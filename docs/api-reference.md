@@ -1750,7 +1750,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 1520 个操作，覆盖 1253 个路径。
+共 1562 个操作，覆盖 1285 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -2004,6 +2004,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/agent/sessions/{id}/grants/revoke-stale` | 批量撤销会话内策略已失效的免审授权 |
 | POST | `/agent/sessions/{id}/messages` | 追加用户消息并续跑 Agent 会话 |
 | GET | `/agent/sessions/{id}/queue` | 某个会话的队列事实（还有没有 job / 是否积压 / 停摆成因） |
+| GET | `/agent/sessions/{id}/read-cursor` | 读取 Agent 会话的已读位点 |
+| POST | `/agent/sessions/{id}/read-cursor` | 上报 Agent 会话的已读位点 |
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
 | POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |
 | GET | `/agent/sessions/{id}/stream` | Agent 会话事件 SSE 流 |
@@ -2195,9 +2197,13 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/applications/{id}/removal-impact` | 预览删除该应用会破坏什么 |
 | POST | `/applications/{id}/rollback/{deploymentId}` | 将应用回滚到历史版本（deprecated alias） |
 | POST | `/applications/{id}/set-current-version` | 将应用当前字段设为指定版本快照（不动部署/设备） |
+| GET | `/applications/{id}/shares` | 列出应用分享成员（仅 ADMIN 或属主） |
+| POST | `/applications/{id}/shares` | 新增/更新应用分享成员（upsert，仅 ADMIN 或属主） |
+| DELETE | `/applications/{id}/shares/{userId}` | 撤销应用分享成员（幂等，仅 ADMIN 或属主） |
 | POST | `/applications/{id}/sync-tasks` | 从 manifest.json 同步任务注册 |
 | POST | `/applications/{id}/upgrade-all` | 触发该应用全部已部署设备升级到最新版本 |
 | GET | `/applications/{id}/versions` | 获取应用版本历史 |
+| POST | `/applications/from-candidate-package` | 把 agent 候选包（executor_packages）转成可部署应用 |
 | POST | `/applications/upload` | 上传应用包（zip） |
 | POST | `/applications/webhook` | 版本发布 Webhook |
 | GET | `/approval-auto-policy/presets` | 获取 3 个规范化原子权限预设（read-only / workspace-standard / elevated-change） |
@@ -2279,6 +2285,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/briefing-schedules/{id}` | 更新定时主动运维简报订阅计划（ADMIN） |
 | POST | `/briefing-schedules/{id}/preview` | 试渲染简报预览（零副作用） |
 | POST | `/briefing-schedules/{id}/run-now` | 一键立即执行并投递简报（ADMIN） |
+| GET | `/builtin-apps/bindings` | 列出当前用户的内置 App 绑定（每个 appId 取最新 applied revision） |
+| POST | `/builtin-apps/bindings` | 绑定内置 App 到自己的员工会话（operationId 幂等 + revision 乐观并发） |
+| GET | `/builtin-apps/manifest` | 内置 App 清单（宿主可信、id 不可变、不可卸载） |
 | POST | `/bulk-ops/delegations` | 委派批量取消 |
 | POST | `/bulk-ops/notifications` | 通知批量标已读 |
 | POST | `/bulk-ops/work-items` | 工作项批量操作（改派 / 改状态 / 改优先级 / 关闭） |
@@ -2327,6 +2336,20 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/change-ledger/{id}` | 变更账本条目详情（非管理员不可见系统配置类条目） |
 | POST | `/change-ledger/{id}/rollback` | 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） |
 | GET | `/change-ledger/asset/{assetType}/{assetId}` | 单个资产的变更时间线（按时间升序，含字段级 diff） |
+| GET | `/chat-groups` | List visible chat groups with unread counts |
+| POST | `/chat-groups` | Create a chat group with human and digital-employee members |
+| GET | `/chat-groups/{id}` | Get chat group detail with members and unread count |
+| PATCH | `/chat-groups/{id}` | Update chat group name or description |
+| POST | `/chat-groups/{id}/archive` | Archive a chat group (read-only) |
+| POST | `/chat-groups/{id}/members` | Add (or reactivate) a human or digital-employee member |
+| DELETE | `/chat-groups/{id}/members/{memberKey}` | Remove a member (soft: active=false) |
+| PATCH | `/chat-groups/{id}/members/{memberKey}` | Update a member's listen mode, notification level, or active flag |
+| GET | `/chat-groups/{id}/messages` | List visible group messages with cursor pagination |
+| POST | `/chat-groups/{id}/messages` | Post a human message; wakes mentioned/active digital employees and returns their replies |
+| POST | `/chat-groups/{id}/messages/{messageId}/delegate` | Convert a group message into a pending delegation between two group employees |
+| GET | `/chat-groups/{id}/read-cursor` | Read the caller's group read cursor and unread count |
+| POST | `/chat-groups/{id}/read-cursor` | Acknowledge the read cursor (GREATEST, monotonic, idempotent) |
+| POST | `/chat-groups/{id}/recipients/preview` | Preview which members would be woken by a draft message |
 | GET | `/compliance-checks/runs` | 巡检运行列表（分页；ADMIN 看全部，普通用户只看自己发起的） |
 | POST | `/compliance-checks/runs` | 按模板发起一次合规巡检 |
 | GET | `/compliance-checks/runs/{id}` | 巡检运行详情（含结果项列表；仅发起人或 ADMIN 可见） |
@@ -2395,8 +2418,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-delegations/{id}/reject` | 拒绝委派（pending → rejected，必填原因） |
 | GET | `/employee-delegations/{rootId}/graph-preview` | 预览委派链映射为多员工编排图的结构（只读，不落库） |
 | POST | `/employee-delegations/{rootId}/save-as-graph` | 将委派链一键固化为可复用的多员工编排图模板（事务落库，重复调用幂等返回既有图） |
+| GET | `/employee-deliveries` | List delivery replies visible to the caller |
+| POST | `/employee-deliveries` | Push a completed delegation's delivery card back to its source conversation |
+| POST | `/employee-deliveries/{id}/notice/replay` | Replay a failed delivery group notice idempotently |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
+| GET | `/employee-desk/{employeeId}/day` | 员工的一天：在岗 / 工作项 / 待审批 / 交付 / 能力健康 / 成本聚合 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
 | PUT | `/employee-desk/{employeeId}/favorite` | 收藏员工（幂等） |
 | GET | `/employee-desk/{employeeId}/memories` | 本人可见的员工记忆（四域聚合只读面，可按 scope 收窄） |
@@ -2447,6 +2474,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
 | POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| POST | `/employee-onboarding/draft` | 根据一句话岗位描述生成数字员工草稿卡（AI + 规则兜底） |
+| POST | `/employee-onboarding/draft/{draftId}/apply` | 确认草稿：创建 draft 员工 + draft 版本（不发布、不授权） |
 | GET | `/employee-proactive/{employeeId}/mute` | 查询我对该员工的主动汇报静音开关 |
 | PUT | `/employee-proactive/{employeeId}/mute` | 设置我对该员工的主动汇报静音开关（幂等） |
 | GET | `/employee-proactive/{employeeId}/reports` | 我的该员工主动汇报记录（含被抑制的记录） |
@@ -2602,6 +2631,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/executors/{id}/rotate-token` | 轮换执行器令牌 |
 | POST | `/executors/{id}/set-offline` | 将执行器标记为离线 |
 | GET | `/executors/artifact/executor-node.tar.gz` | 下载 executor-node 安装产物（tar.gz） |
+| GET | `/executors/bindable` | 列出可申请绑定的无主执行器 |
 | POST | `/executors/binding-requests/{key}/decide` | 处置设备关联申请 |
 | GET | `/executors/capacity/health` | 诊断执行器集群容量水位、心跳老化与 SPOF 高危任务并推荐再均衡节点 |
 | POST | `/executors/command-result` | 上报 pull 控制命令的执行结果 |
@@ -2613,6 +2643,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/executors/mine` | - |
 | POST | `/executors/offline` | 执行器下线通知 |
 | GET | `/executors/picker` | 列出执行器选择器选项（轻量） |
+| GET | `/executors/picker/mine` | 列出当前用户可部署的执行器选择器选项 |
 | POST | `/executors/pull` | 拉取派发载荷（长轮询） |
 | POST | `/executors/pull/ack` | 上报 pull 领取回执（已领取） |
 | POST | `/executors/register` | 注册执行器 |
@@ -2979,6 +3010,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/permission-rules/test` | 只读模拟工具调用权限裁决与逐条规则命中追踪（仅 ADMIN） |
 | GET | `/personal-automation-schedules` | 列出当前用户的个人自动化 cron 调度计划（分页，创建时间倒序） |
 | POST | `/personal-automation-schedules/{id}/run` | 立即运行一次个人自动化调度计划（仅本人） |
+| GET | `/personal-automation-schedules/session` | 列出当前用户在本员工会话内创建的定时（只认调用者自己的会话） |
+| POST | `/personal-automation-schedules/session` | 在员工会话内创建回流定时（到期送回原会话，不新建会话） |
+| DELETE | `/personal-automation-schedules/session/{sessionId}/{id}` | 取消本员工会话内的一条定时（跨会话 / 非本人 / 不存在同形 404） |
 | GET | `/personal-automations` | 列出当前用户的个人自动化规则（创建时间倒序） |
 | POST | `/personal-automations` | 创建个人自动化规则 |
 | DELETE | `/personal-automations/{id}` | 删除个人自动化规则及其运行记录（仅本人） |
@@ -3031,6 +3065,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/registry/npm/packages` | - |
 | GET | `/registry/pypi/packages` | - |
 | POST | `/registry/pypi/upload` | - |
+| POST | `/retention/closures` | 启动一次受控数据导出/销毁操作（仅 ADMIN，按 idempotencyKey 幂等） |
+| GET | `/retention/closures/{id}` | 读取受控数据导出/销毁操作状态（仅 ADMIN） |
+| POST | `/retention/closures/{id}/advance` | 幂等推进一步受控导出/销毁检查点（仅 ADMIN） |
 | GET | `/retention/holds` | 列出全部法律保留单（仅 ADMIN） |
 | POST | `/retention/holds` | 新建法律保留单（仅 ADMIN） |
 | POST | `/retention/holds/{id}/release` | 解除法律保留单：active → released（仅 ADMIN） |
@@ -3042,8 +3079,12 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/roundtables/{id}` | Get roundtable detail with participants, dispatch telemetry, turns, and minutes |
 | POST | `/roundtables/{id}/archive` | Archive a roundtable room (ADMIN or creator) |
 | POST | `/roundtables/{id}/conclude` | Conclude roundtable and persist deterministic Decision Minutes |
+| POST | `/roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate` | Convert a concluded roundtable action item into a pending delegation (idempotent) |
+| POST | `/roundtables/{id}/employee-messages` | Post a digital employee group message (recipients-required) |
 | POST | `/roundtables/{id}/messages` | Post a human prompt and dispatch targeted digital employee turns |
 | GET | `/roundtables/{id}/minutes` | Read persisted Decision Minutes or synthesize a live scrubbed preview |
+| PATCH | `/roundtables/{id}/participants/{employeeId}` | Update a roundtable seat's listening / notification level |
+| POST | `/roundtables/{id}/recipients/preview` | Read-only recipient preview for a prospective roundtable message |
 | GET | `/run-presets` | 列出当前用户可见的运行预设（团队共享 + 本人私有） |
 | POST | `/run-presets` | 保存运行预设（私有或团队共享） |
 | DELETE | `/run-presets/{id}` | 删除预设（仅属主或管理员） |
@@ -3246,6 +3287,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/v1/embeddings` | OpenAI 兼容文本向量（/v1/embeddings 透传） |
 | POST | `/v1/messages` | Anthropic /v1/messages compatible multi-protocol gateway endpoint |
 | GET | `/v1/models` | 列出网关允许的模型与稳定别名（按 Key 白名单过滤） |
+| POST | `/v1/responses` | OpenAI /v1/responses compatible gateway endpoint (non-stream / SSE) |
 | POST | `/webhook-outbox/circuits/{endpointKey}/reset` | Manually close a tripped webhook endpoint circuit breaker (ADMIN only) |
 | GET | `/webhook-outbox/deliveries` | List outbound webhook outbox deliveries / DLQ with sanitized previews (ADMIN only) |
 | POST | `/webhook-outbox/deliveries/{id}/replay` | Re-arm a dead_letter or circuit_open webhook delivery back to pending (ADMIN only) |

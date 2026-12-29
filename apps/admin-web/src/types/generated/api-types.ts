@@ -3980,6 +3980,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/read-cursor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取 Agent 会话的已读位点
+         * @description R16：按当前登录主体返回该会话的会话级 read-cursor（lastReadSeq，单调不回退）与未读事件数 unread（seq 大于 lastReadSeq 的 agent_events 条数，有界上限 10000）。归属口径同 SSE 流：非 ADMIN 仅可读本人/交接给本人的会话，不存在与无权同形 404。
+         */
+        get: operations["AgentInteractionController_getReadCursor"];
+        put?: never;
+        /**
+         * 上报 Agent 会话的已读位点
+         * @description R16：把当前登录主体在该会话的 read-cursor 推进到 seq（GREATEST 单调不回退，重复上报幂等），返回落库后的 lastReadSeq 与未读数 unread。并发 upsert 由 (session_id, subject_key) 主键约束串行化；归属校验同读取接口。
+         */
+        post: operations["AgentInteractionController_ackReadCursor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/resume": {
         parameters: {
             query?: never;
@@ -7980,6 +8004,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/builtin-apps/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出当前用户的内置 App 绑定（每个 appId 取最新 applied revision）
+         * @description 只返回当前 JWT 用户自己的绑定，不接受调用方传入的用户标识。
+         */
+        get: operations["BuiltinAppBindingController_listBindings"];
+        put?: never;
+        /**
+         * 绑定内置 App 到自己的员工会话（operationId 幂等 + revision 乐观并发）
+         * @description 请求体只接受 operationId / revision / appId / sessionId / capabilities 五个字段；夹带 owner/agent/session/chat 等未声明字段回 invalid。回执四态：applied / conflict（回吐 currentRevision）/ missing（会话不存在或越权）/ invalid。
+         */
+        post: operations["BuiltinAppBindingController_bind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/builtin-apps/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 内置 App 清单（宿主可信、id 不可变、不可卸载）
+         * @description 清单随宿主版本发布，只暴露公开能力 id；不返回任何内部实现或密钥。
+         */
+        get: operations["BuiltinAppBindingController_manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/bulk-ops/delegations": {
         parameters: {
             query?: never;
@@ -8645,6 +8713,179 @@ export interface paths {
         put?: never;
         /** 回滚一条普通变更（漂移保护、敏感键白名单、并发防二次回滚） */
         post: operations["ChangeLedgerController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List visible chat groups with unread counts
+         * @description Visible groups: active members, creator, or ADMIN. Sorted by lastMessageAt desc nulls last, then updatedAt desc.
+         */
+        get: operations["GroupChatController_listGroups"];
+        put?: never;
+        /**
+         * Create a chat group with human and digital-employee members
+         * @description Creator is added automatically as a human member. Employees are resolved by UUID and must not be archived.
+         */
+        post: operations["GroupChatController_createGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get chat group detail with members and unread count */
+        get: operations["GroupChatController_getGroupDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update chat group name or description */
+        patch: operations["GroupChatController_updateGroup"];
+        trace?: never;
+    };
+    "/chat-groups/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive a chat group (read-only) */
+        post: operations["GroupChatController_archiveGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add (or reactivate) a human or digital-employee member */
+        post: operations["GroupChatController_addMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}/members/{memberKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a member (soft: active=false) */
+        delete: operations["GroupChatController_removeMember"];
+        options?: never;
+        head?: never;
+        /** Update a member's listen mode, notification level, or active flag */
+        patch: operations["GroupChatController_updateMember"];
+        trace?: never;
+    };
+    "/chat-groups/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List visible group messages with cursor pagination
+         * @description Returns messages ascending by seq. Whisper messages are visible only to the sender and listed recipients. q filters content (case-insensitive).
+         */
+        get: operations["GroupChatController_listMessages"];
+        put?: never;
+        /**
+         * Post a human message; wakes mentioned/active digital employees and returns their replies
+         * @description Writes the human message and any synchronous employee replies (AI or deterministic offline fallback). mode=notice messages never wake anyone.
+         */
+        post: operations["GroupChatController_postMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}/messages/{messageId}/delegate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert a group message into a pending delegation between two group employees
+         * @description Both fromEmployeeId and toEmployeeId must be active employee members of the group. Keeps the pending → accept human gate.
+         */
+        post: operations["GroupChatController_delegateMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}/read-cursor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the caller's group read cursor and unread count */
+        get: operations["GroupChatController_getReadCursor"];
+        put?: never;
+        /** Acknowledge the read cursor (GREATEST, monotonic, idempotent) */
+        post: operations["GroupChatController_ackReadCursor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}/recipients/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview which members would be woken by a draft message */
+        post: operations["GroupChatController_previewRecipients"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9710,6 +9951,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List delivery replies visible to the caller
+         * @description Filters: delegationId / sourceKind / sourceRef / limit (<=50). ADMIN sees all; other users only see replies of delegations they proposed or hold an active grant on.
+         */
+        get: operations["EmployeeDeliveryController_list"];
+        put?: never;
+        /**
+         * Push a completed delegation's delivery card back to its source conversation
+         * @description The delegation must be visible and completed. Idempotent per (delegationId, sourceKind, sourceRef): a duplicate returns duplicated=true and does not insert another group message.
+         */
+        post: operations["EmployeeDeliveryController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-deliveries/{id}/notice/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay a failed delivery group notice idempotently
+         * @description Only chat_group sources with noticeStatus pending/failed can be replayed. A reply already in sent state returns duplicated=true without posting another group message; concurrent replays are serialized by a conditional status claim (409 while in progress).
+         */
+        post: operations["EmployeeDeliveryController_replayNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk": {
         parameters: {
             query?: never;
@@ -9874,6 +10159,23 @@ export interface paths {
         put?: never;
         /** 申请开通员工授权 */
         post: operations["EmployeeDeskController_createAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工的一天：在岗 / 工作项 / 待审批 / 交付 / 能力健康 / 成本聚合 */
+        get: operations["EmployeeDeskController_getDay"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10458,6 +10760,40 @@ export interface paths {
         put?: never;
         /** 拒绝授权申请（仅 pending 可拒） */
         post: operations["EmployeeGrantRequestController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-onboarding/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 根据一句话岗位描述生成数字员工草稿卡（AI + 规则兜底） */
+        post: operations["EmployeeOnboardingController_createDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-onboarding/draft/{draftId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认草稿：创建 draft 员工 + draft 版本（不发布、不授权） */
+        post: operations["EmployeeOnboardingController_applyDraft"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18806,6 +19142,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personal-automation-schedules/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出当前用户在本员工会话内创建的定时（只认调用者自己的会话）
+         * @description 强制 automation.employeeSessionId === sessionId 且规则归当前用户；会话不存在或越权一律 404。
+         */
+        get: operations["PersonalAutomationScheduleController_listSessionSchedules"];
+        put?: never;
+        /**
+         * 在员工会话内创建回流定时（到期送回原会话，不新建会话）
+         * @description 每会话活跃上限 50 条；拒绝没有下一次落点的 cron；创建即预排下一次 run 并冻结触发快照。
+         */
+        post: operations["PersonalAutomationScheduleController_createSessionSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-automation-schedules/session/{sessionId}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消本员工会话内的一条定时（跨会话 / 非本人 / 不存在同形 404） */
+        delete: operations["PersonalAutomationScheduleController_cancelSessionSchedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/personal-automation-schedules/{id}/run": {
         parameters: {
             query?: never;
@@ -19532,6 +19909,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/retention/closures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启动一次受控数据导出/销毁操作（仅 ADMIN，按 idempotencyKey 幂等）
+         * @description subjectType 支持 user（数字 id）/ employee（uuid）/ task（uuid）；同一 idempotencyKey + 相同内容返回同一操作，异内容 400；同主体已有进行中的 delete 操作 409。
+         */
+        post: operations["ClosureOperationsController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/closures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取受控数据导出/销毁操作状态（仅 ADMIN）
+         * @description 返回步骤链、下一步、检查点、首份备份引用与完成摘要。
+         */
+        get: operations["ClosureOperationsController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/retention/closures/{id}/advance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 幂等推进一步受控导出/销毁检查点（仅 ADMIN）
+         * @description 只在下一个尚未完成的步骤上执行（backup → purge → verify → finalize；export 为 backup → collect → finalize）；已完成则原样返回。步骤失败会把该步标未完成，再次调用沿原操作重试。
+         */
+        post: operations["ClosureOperationsController_advance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/retention/holds": {
         parameters: {
             query?: never;
@@ -19714,6 +20151,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert a concluded roundtable action item into a pending delegation (idempotent)
+         * @description Requires a persisted Decision Minutes action item with ownerEmployeeId. Creates (or returns the existing) pending delegation via EmployeeDelegationService.propose; repeated calls return the same delegation id. The pending→accept human acceptance gate is preserved.
+         */
+        post: operations["RoundtableController_delegateActionItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/roundtables/{id}/employee-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post a digital employee group message (recipients-required)
+         * @description R16 write-side rule: digital-employee group messages must declare toMemberIds explicitly ([] = notice-only, no wake). Missing recipients, self-wake and unknown recipients are rejected. Wake ids are computed by the same selectWakeRecipients predicate as the preview endpoint.
+         */
+        post: operations["RoundtableController_postEmployeeMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/roundtables/{id}/messages": {
         parameters: {
             query?: never;
@@ -19745,6 +20222,46 @@ export interface paths {
         get: operations["RoundtableController_getMinutes"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/roundtables/{id}/participants/{employeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update a roundtable seat's listening / notification level
+         * @description R16 seat persistence: sets listen_mode (passive|active) and/or notification_level (all|important|none) for one seated digital employee. Requires ADMIN or room creator. At least one field is required.
+         */
+        patch: operations["RoundtableController_updateSeat"];
+        trace?: never;
+    };
+    "/roundtables/{id}/recipients/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read-only recipient preview for a prospective roundtable message
+         * @description Projects the seated participants into a wake roster and returns who would be woken by the same selectWakeRecipients predicate used on write paths. No rows are written and no turn is dispatched. Incomplete rosters (unknown member ids / empty roster) return incomplete=true and omit activeIds.
+         */
+        post: operations["RoundtableController_previewRecipients"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23709,6 +24226,10 @@ export interface components {
         AccessibleEmployeeListDto: {
             data: components["schemas"]["AccessibleEmployeeDto"][];
         };
+        AckChatGroupReadDto: {
+            /** @description 已读到的群消息 seq */
+            seq: number;
+        };
         ActivationLogViewDto: {
             /** @description N5 基线指标名；NULL 表示未采集 */
             baselineMetric?: string | null;
@@ -24005,6 +24526,21 @@ export interface components {
             to: string;
             totalFrames: number;
         };
+        AddChatGroupMemberDto: {
+            /** @enum {string} */
+            listenMode?: "active" | "passive";
+            /** @description 成员引用：human 为 userId（数字），employee 为员工 UUID */
+            memberRef: string;
+            /**
+             * @description 成员类型
+             * @enum {string}
+             */
+            memberType: "human" | "employee";
+            /** @enum {string} */
+            notificationLevel?: "all" | "important" | "none";
+            /** @description 可选角色标签 */
+            roleLabel?: string;
+        };
         AddFolderSessionsDto: {
             /** @description 拖拽移动场景下的源文件夹 ID；若提供则在放入目标文件夹后同步从源文件夹移出 */
             moveFromFolderId?: string | null;
@@ -24063,6 +24599,10 @@ export interface components {
             targetKind: "sop" | "task_template";
             /** @description 默认参数值（键与参数模式字段名对齐） */
             values?: Record<string, never>;
+        };
+        AdvanceClosureDto: {
+            /** @description 可选代际防呆：与操作当前 generation 不符时拒绝（409），防止迟到/过期推进者写旧代际 */
+            expectedGeneration?: number;
         };
         AgentApprovalDecisionResponseDto: {
             /** @description 处置后的审批单行快照（含最新 status / decidedBy / decidedAt） */
@@ -24834,6 +25374,21 @@ export interface components {
             stalled: boolean;
             /** @description workers 是否读到了。false 时 snapshot 里的 workers=0 **不是事实**，只是回落值 */
             workersKnown: boolean;
+        };
+        AgentReadCursorDto: {
+            /** @description 客户端已读到的最大事件 seq（非负整数，0 表示尚未读）；上报后服务端按 GREATEST 单调前进，不回退 */
+            seq: number;
+        };
+        AgentReadCursorResponseDto: {
+            /** @description 当前主体在该会话的已读位点（最大已读 seq，单调不回退） */
+            lastReadSeq: number;
+            /**
+             * Format: uuid
+             * @description 会话 id
+             */
+            sessionId: string;
+            /** @description seq 大于 lastReadSeq 的未读事件条数（有界上限 10000；达到上限表示「至少这么多」） */
+            unread: number;
         };
         AgentRewindCheckpointDto: {
             affectedArtifacts: string[];
@@ -26813,6 +27368,20 @@ export interface components {
         ApplyMindMapOpsDto: {
             /** @description 按顺序应用的探索图操作（1..100 条） */
             ops: components["schemas"]["MindMapOpDto"][];
+        };
+        ApplyOnboardingDraftDto: {
+            /** @description 接受的能力 key 子集；省略 = 接受草稿全集，空数组 = 一个都不接受；含草稿之外的 key 返回 400 */
+            acceptCapabilityKeys?: string[];
+            /** @description 确认后的岗位名（缺省沿用草稿 name） */
+            confirmName?: string;
+        };
+        ApplyOnboardingDraftResponseDto: {
+            /** Format: uuid */
+            employeeId: string;
+            /** @description 发布后仍需使用者逐项申请授权的能力 key */
+            pendingGrants: string[];
+            /** Format: uuid */
+            versionId: string;
         };
         ApplyOperatorMindMapOpsDto: {
             /**
@@ -29203,6 +29772,61 @@ export interface components {
             /** @description 需关注池数量（watch） */
             watchCount: number;
         };
+        BuiltinAppBindingListDto: {
+            items: components["schemas"]["BuiltinAppBindingViewDto"][];
+            total: number;
+        };
+        BuiltinAppBindingReceiptDto: {
+            /** @description 绑定会话当前活跃定时数量（来自既有员工会话服务，便于调用方核对） */
+            activeScheduleCount?: number | null;
+            appId?: string | null;
+            appliedAt?: string | null;
+            capabilities: string[];
+            /** @description conflict 时给出当前生效 revision；其余态可空 */
+            currentRevision?: number | null;
+            /** @description 附加说明（如 field:owner） */
+            detail?: string | null;
+            operationId?: string | null;
+            /** @description 稳定原因码（成功为 null） */
+            reasonCode?: string | null;
+            /** @description 是否为同一 operationId + 同内容的幂等重放 */
+            replayed: boolean;
+            /** @description applied 时为生效后的新 revision；conflict 时为请求声明的 revision */
+            revision?: number | null;
+            sessionId?: string | null;
+            /** @enum {string} */
+            status: "applied" | "conflict" | "missing" | "invalid";
+        };
+        BuiltinAppBindingViewDto: {
+            appId: string;
+            appliedAt: string;
+            capabilities: string[];
+            revision: number;
+            sessionId?: string | null;
+        };
+        BuiltinAppCapabilityDto: {
+            description: string;
+            /** @description 能力稳定 id（逐项授权用） */
+            id: string;
+            /** @description 是否必须绑定到具体员工会话才能使用 */
+            requiresSessionBinding: boolean;
+            title: string;
+        };
+        BuiltinAppManifestDto: {
+            apps: components["schemas"]["BuiltinAppManifestItemDto"][];
+            manifestVersion: string;
+        };
+        BuiltinAppManifestItemDto: {
+            capabilities: components["schemas"]["BuiltinAppCapabilityDto"][];
+            /** @description 内置 App 的不可变 id */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            origin: "builtin";
+            /** @description 内置 App 为 false（不可卸载）；版本升级移除后转 released */
+            uninstallable: boolean;
+            version: string;
+        };
         BulkDelegationsDto: {
             /**
              * @description 批量动作
@@ -30434,6 +31058,101 @@ export interface components {
             prompt_tokens: number;
             total_tokens: number;
         };
+        ChatGroupDetailDto: {
+            /** Format: date-time */
+            createdAt: string;
+            description: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lastMessageAt: string | null;
+            lastMessagePreview: string | null;
+            memberCount: number;
+            members: components["schemas"]["ChatGroupMemberDto"][];
+            name: string;
+            /** @enum {string} */
+            status: "active" | "archived";
+            unreadCount: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ChatGroupListResponseDto: {
+            items: components["schemas"]["ChatGroupSummaryDto"][];
+        };
+        ChatGroupMemberDto: {
+            active: boolean;
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            lastReadSeq: number;
+            /** @enum {string} */
+            listenMode: "active" | "passive";
+            memberKey: string;
+            memberRef: string;
+            /** @enum {string} */
+            memberType: "human" | "employee";
+            /** @enum {string} */
+            notificationLevel: "all" | "important" | "none";
+            roleLabel: string | null;
+        };
+        ChatGroupMessageDto: {
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            important: boolean;
+            mentionAll: boolean;
+            mentionedMemberKeys: string[];
+            /** @enum {string} */
+            mode: "request" | "notice";
+            /** Format: uuid */
+            replyToMessageId: string | null;
+            senderKey: string;
+            senderLabel: string;
+            /** @enum {string} */
+            senderType: "human" | "employee" | "system";
+            seq: number;
+            toMemberKeys: string[] | null;
+            whisperToMemberKeys: string[] | null;
+        };
+        ChatGroupMessageListDto: {
+            hasMore: boolean;
+            items: components["schemas"]["ChatGroupMessageDto"][];
+            lastSeq: number;
+        };
+        ChatGroupReadCursorDto: {
+            /** Format: uuid */
+            groupId: string;
+            lastReadSeq: number;
+            unreadCount: number;
+        };
+        ChatGroupRecipientPreviewDto: {
+            activeIds: string[];
+            blockedCount: number;
+            directed: boolean;
+            everyone: boolean;
+            incomplete: boolean;
+            recipientIds: string[];
+            unknownMemberKeys: string[];
+        };
+        ChatGroupSummaryDto: {
+            /** Format: date-time */
+            createdAt: string;
+            description: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lastMessageAt: string | null;
+            lastMessagePreview: string | null;
+            memberCount: number;
+            name: string;
+            /** @enum {string} */
+            status: "active" | "archived";
+            unreadCount: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         CheckDutyOverlapDto: {
             /** @description 职责描述/巡检目标说明 */
             description?: string;
@@ -30566,6 +31285,40 @@ export interface components {
             hadPreference: boolean;
             /** @description 会话编号 */
             sessionId: string;
+        };
+        ClosureCheckpointsViewDto: {
+            lastError?: string;
+            steps: Record<string, never>;
+        };
+        ClosureOperationViewDto: {
+            backupRef?: string | null;
+            checkpoints: components["schemas"]["ClosureCheckpointsViewDto"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            doneAt?: string | null;
+            generation: number;
+            id: string;
+            /** @enum {string} */
+            kind: "export" | "delete";
+            nextStep?: string | null;
+            retainedItems: string[];
+            /** @enum {string} */
+            state: "running" | "completed" | "failed";
+            steps: string[];
+            subjectKey: string;
+            /** @enum {string} */
+            subjectType: "user" | "employee" | "task";
+            summary?: components["schemas"]["ClosureSummaryViewDto"] | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ClosureSummaryViewDto: {
+            /** @enum {string} */
+            action: "deleted" | "exported";
+            counts: Record<string, never>;
+            retainedItems: string[];
+            snapshot: Record<string, never>;
         };
         CodeSafetyFileInputDto: {
             /**
@@ -32852,6 +33605,21 @@ export interface components {
              */
             replyWebhookUrl?: string | null;
         };
+        CreateChatGroupDto: {
+            /** @description 群说明 */
+            description?: string;
+            /** @description 初始数字员工 UUID 列表 */
+            memberEmployeeIds?: string[];
+            /** @description 初始人类成员 userId 列表（创建者自动入群） */
+            memberUserIds?: number[];
+            /** @description 群名称 */
+            name: string;
+            /**
+             * Format: uuid
+             * @description 可选：归属项目 id
+             */
+            projectId?: string;
+        };
         CreateComplianceCheckRunDto: {
             /**
              * Format: uuid
@@ -33000,6 +33768,33 @@ export interface components {
             /** @description 业务人员 users.id（正整数） */
             userId: number;
         };
+        CreateEmployeeDeliveryReplyDto: {
+            /**
+             * Format: uuid
+             * @description 已完成的委派单 id
+             */
+            delegationId: string;
+            /** @description 交付物 id / 路径列表（可空，缺省取委派单上的 deliverableIds） */
+            deliverableIds?: string[];
+            /**
+             * @description 来源会话类型：chat_group 群聊 / employee_session 员工会话
+             * @enum {string}
+             */
+            sourceKind: "chat_group" | "employee_session";
+            /** @description 发起人 memberKey（user:<id> | employee:<uuid>，回推 @ 用） */
+            sourceMemberKey?: string;
+            /** @description 来源会话 id（群 id / 会话 id） */
+            sourceRef: string;
+            /** @description 交付摘要（可空） */
+            summary?: string;
+        };
+        CreateEmployeeDeliveryReplyResponseDto: {
+            /** @description true = 同一委派同一来源已回推过，本次未重复写 */
+            duplicated: boolean;
+            /** Format: uuid */
+            messageId?: string | null;
+            reply: components["schemas"]["EmployeeDeliveryReplyDto"];
+        };
         CreateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
@@ -33113,6 +33908,19 @@ export interface components {
             summary?: string;
             /** @description 被归档的 agent_thread.id（uuid） */
             threadId: string;
+        };
+        CreateEmployeeSessionScheduleDto: {
+            /** @description 严格 5 字段标准 cron；必须存在下一次落点（永远不触发的表达式拒绝创建） */
+            cron: string;
+            /** @description 规则展示名（缺省取 prompt 首行） */
+            name?: string;
+            /** @description 到期回流到原会话的 prompt（trim 后 1..4000 字） */
+            prompt: string;
+            /**
+             * Format: uuid
+             * @description 调用者所在员工会话 ID
+             */
+            sessionId: string;
         };
         CreateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
@@ -34015,6 +34823,15 @@ export interface components {
              *     ]
              */
             requestedCommands?: string[];
+        };
+        CreateOnboardingDraftDto: {
+            /** @description 一句话岗位描述（自然语言） */
+            description: string;
+            /**
+             * Format: uuid
+             * @description 归属项目 id（可空）
+             */
+            projectId?: string;
         };
         CreateOncallScheduleDto: {
             /** @description 轮换锚点起始时刻（ISO 8601） */
@@ -36181,6 +36998,53 @@ export interface components {
             /** @description 工具名 */
             toolName: string;
         };
+        DelegateChatGroupMessageDto: {
+            /** @description 期望产出 */
+            expectedOutcome?: string;
+            /**
+             * Format: uuid
+             * @description 委派方员工 id（须为群内 active 员工）
+             */
+            fromEmployeeId: string;
+            /** @description 委派标题（缺省取消息正文前 60 字） */
+            title?: string;
+            /**
+             * Format: uuid
+             * @description 接收方员工 id（须为群内 active 员工）
+             */
+            toEmployeeId: string;
+        };
+        DelegateChatGroupMessageResponseDto: {
+            /** Format: uuid */
+            delegationId: string;
+            /** @enum {string} */
+            status: "pending";
+        };
+        DelegateRoundtableActionItemDto: {
+            /**
+             * Format: uuid
+             * @description 可选：指定委派方员工 id（必须是本圆桌在座员工且不是行动项 owner）
+             */
+            fromEmployeeId?: string;
+        };
+        DelegateRoundtableActionItemResponseDto: {
+            actionItemId: string;
+            /** @description true = 该行动项此前已转为委派，本次返回同一委派单（未新建） */
+            alreadyDelegated: boolean;
+            /** @description 决议纪要内容 SHA-256（即 conclusionId） */
+            conclusionId: string;
+            /**
+             * Format: uuid
+             * @description 既有或新建的委派单 id（幂等同一 ID）
+             */
+            delegationId: string;
+            /** @enum {string} */
+            delegationStatus: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
+            /** Format: uuid */
+            projectId?: string | null;
+            /** Format: uuid */
+            roomId: string;
+        };
         DelegationChainStepSummaryDto: {
             /** Format: uuid */
             delegationId: string;
@@ -36251,6 +37115,13 @@ export interface components {
             returnReason?: string | null;
             /** Format: uuid */
             rootId?: string | null;
+            roundtableActionItemId?: string | null;
+            /** Format: uuid */
+            roundtableProjectId?: string | null;
+            /** Format: uuid */
+            roundtableRoomId?: string | null;
+            /** Format: uuid */
+            roundtableTurnId?: string | null;
             /** @enum {string} */
             status: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
             title: string;
@@ -36525,6 +37396,13 @@ export interface components {
             returnReason?: string | null;
             /** Format: uuid */
             rootId?: string | null;
+            roundtableActionItemId?: string | null;
+            /** Format: uuid */
+            roundtableProjectId?: string | null;
+            /** Format: uuid */
+            roundtableRoomId?: string | null;
+            /** Format: uuid */
+            roundtableTurnId?: string | null;
             /** @enum {string} */
             status: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
             title: string;
@@ -38332,6 +39210,133 @@ export interface components {
             /** @description 过滤集合的金额合计（RU） */
             totalRu: number;
         };
+        EmployeeDayApprovalSummaryDto: {
+            /** @description 创建时间（ISO，可空） */
+            createdAt?: string | null;
+            /** @description 待办 id（agent_approval=approvalKey；其余=行 id） */
+            id: string;
+            /** @description 来源：agent_approval | employee_grant_request | employee_decision */
+            source: string;
+            /** @description 状态（pending / proposed） */
+            status?: string | null;
+            /** @description 标题（工具名 / 员工名 / 请示问题） */
+            title: string;
+        };
+        EmployeeDayApprovalsDto: {
+            /** @description 与该员工相关的待审批总数（仅 ADMIN 可见；其他角色恒 0） */
+            pending: number;
+            /** @description 最近 5 条待审批（仅 ADMIN 可见） */
+            recent: components["schemas"]["EmployeeDayApprovalSummaryDto"][];
+        };
+        EmployeeDayCapabilityHealthDto: {
+            /** @description 凭据引用失效（缺失/撤销/过期/刷新失败）的环境变量键名 */
+            missingCredentials: string[];
+            /** @description 未被任何有效授权覆盖的能力 key */
+            missingGrants: string[];
+            /** @description 就绪能力数：能力存在（enabled）且被至少一条有效授权覆盖 */
+            ready: number;
+            /** @description 当前版本能力集大小 */
+            total: number;
+        };
+        EmployeeDayCostDto: {
+            /** @description 本月成本（RU，可空=不可得） */
+            monthUsd?: number | null;
+            /** @description 今日成本（RU，可空=不可得） */
+            todayUsd?: number | null;
+        };
+        EmployeeDayDeliverySummaryDto: {
+            /** @description 创建时间（ISO，可空） */
+            createdAt?: string | null;
+            /** @description 交付状态（delivered | returned；turn deliverable 为 delivered） */
+            deliveryStatus?: string | null;
+            /** @description 交付 id（delivery reply id 或 turn deliverable id） */
+            id: string;
+            /** @description 交付摘要/路径（可空） */
+            summary?: string | null;
+            /** @description 交付标题 */
+            title: string;
+        };
+        EmployeeDayDto: {
+            approvals: components["schemas"]["EmployeeDayApprovalsDto"];
+            capabilityHealth: components["schemas"]["EmployeeDayCapabilityHealthDto"];
+            cost: components["schemas"]["EmployeeDayCostDto"];
+            /** @description 读取失败被降级的区块名（如「cost」） */
+            degraded: string[];
+            /** @description 最近交付（≤5） */
+            deliveries: components["schemas"]["EmployeeDayDeliverySummaryDto"][];
+            employee: components["schemas"]["EmployeeDayEmployeeDto"];
+            presence: components["schemas"]["EmployeeDayPresenceDto"];
+            quickActions: components["schemas"]["EmployeeDayQuickActionsDto"];
+            workItems: components["schemas"]["EmployeeDayWorkItemsDto"];
+        };
+        EmployeeDayEmployeeDto: {
+            /** @description 级别：L1 | L2（可空） */
+            grade?: string | null;
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 岗位名 */
+            name: string;
+            /** @description 归属项目 id（可空） */
+            projectId?: string | null;
+            /** @description 员工状态：draft | published | archived */
+            status: string;
+            /** @description 岗位头衔（可空） */
+            title?: string | null;
+        };
+        EmployeeDayPresenceDto: {
+            /** @description 下一次班次开始时刻（ISO，可空） */
+            nextShiftAt?: string | null;
+            /** @description 是否在岗/值守：当前有生效班次或有启用的值守章程 */
+            onDuty: boolean;
+            /** @description 生效/即将生效的班次窗口（最多 10 条） */
+            shifts: components["schemas"]["EmployeeDayShiftSummaryDto"][];
+        };
+        EmployeeDayQuickActionsDto: {
+            /** @description 当前用户可否从该员工发起委派（未归档 + 有效授权/ADMIN） */
+            proposeDelegation: boolean;
+            /** @description 当前用户可否立即以该员工身份开会话（已发布 + 有效授权/ADMIN） */
+            startSession: boolean;
+        };
+        EmployeeDayShiftSummaryDto: {
+            /**
+             * Format: date-time
+             * @description 窗口结束（ISO）
+             */
+            endsAt: string;
+            /** @description 排班行 id（employee_shift_rosters.id） */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 窗口开始（ISO）
+             */
+            startsAt: string;
+            /** @description active = 正在该窗口内；upcoming = 下一窗口 */
+            status?: string | null;
+            /** @description 排班名称 */
+            title: string;
+        };
+        EmployeeDayWorkItemSummaryDto: {
+            /** @description 截止时间（ISO，可空） */
+            dueAt?: string | null;
+            /** @description 工作项 id（uuid） */
+            id: string;
+            /** @description 优先级（整数，可空） */
+            priority?: number | null;
+            /** @description 工作项状态（work_item.state） */
+            status: string;
+            /** @description 工作项标题（business_object.name） */
+            title: string;
+        };
+        EmployeeDayWorkItemsDto: {
+            /** @description 24 小时内到期的在办工作项数 */
+            dueSoon: number;
+            /** @description 在办工作项数（state 非终态） */
+            open: number;
+            /** @description 已逾期的在办工作项数 */
+            overdue: number;
+            /** @description 最近更新的在办工作项（≤5） */
+            recent: components["schemas"]["EmployeeDayWorkItemSummaryDto"][];
+        };
         EmployeeDecisionListDto: {
             data: components["schemas"]["EmployeeDecisionResponseDto"][];
             page: number;
@@ -38419,6 +39424,45 @@ export interface components {
             offset: number;
             /** @description 同窗口（days）内的真实总行数，不是当前页行数 */
             total: number;
+        };
+        EmployeeDeliveryReplyDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            delegationId: string;
+            deliverableIds: string[];
+            /** @enum {string} */
+            deliveryStatus: "delivered" | "returned";
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近一次回执尝试时间（未尝试为 null）
+             */
+            noticeAttemptedAt?: string | null;
+            /** @description 最近一次回执失败原因（成功/未尝试为 null） */
+            noticeError?: string | null;
+            /**
+             * @description 群回执状态：pending = 未尝试/未知；sent = 已写入来源会话；failed = 尝试失败，可重放
+             * @enum {string}
+             */
+            noticeStatus: "pending" | "sent" | "failed";
+            /** Format: uuid */
+            replyMessageId?: string | null;
+            requestedByUserId?: number | null;
+            /** @enum {string} */
+            sourceKind: "chat_group" | "employee_session";
+            sourceMemberKey?: string | null;
+            sourceRef: string;
+            summary?: string | null;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: uuid */
+            workItemId?: string | null;
+        };
+        EmployeeDeliveryReplyListDto: {
+            items: components["schemas"]["EmployeeDeliveryReplyDto"][];
         };
         EmployeeDeskCapabilityDto: {
             /** @description 能力 key（Capability.key） */
@@ -39121,6 +40165,25 @@ export interface components {
             expiresAt: string;
             /** Format: uuid */
             requestId: string;
+        };
+        EmployeeOnboardingDraftDto: {
+            approvalPolicy: {
+                [key: string]: unknown;
+            };
+            capabilitySet: string[];
+            /** @description HMAC 签名草稿令牌（base64url.base64url，≤30 分钟有效） */
+            draftId: string;
+            grantRequests: components["schemas"]["OnboardingGrantRequestDto"][];
+            memoryPolicy: {
+                [key: string]: unknown;
+            };
+            name: string;
+            personaPrompt: string;
+            risks: string[];
+            /** @enum {string} */
+            source: "ai" | "heuristic";
+            title: string;
+            triggerConfig: components["schemas"]["OnboardingTriggerConfigDto"][];
         };
         EmployeeOrgTreeDto: {
             nodes: components["schemas"]["EmployeeOrgTreeNodeDto"][];
@@ -40047,6 +41110,15 @@ export interface components {
             pageSize: number;
             total: number;
         };
+        EmployeeScheduleSnapshotDto: {
+            /** @description 快照时刻（ISO-8601） */
+            capturedAt: string;
+            employeeId?: string | null;
+            projectId?: string | null;
+            /** Format: uuid */
+            sessionId: string;
+            sessionKind?: string | null;
+        };
         EmployeeSelfUsageResponseDto: {
             /** @description 统计截止时刻（响应生成时间，ISO 时间串） */
             asOf: string;
@@ -40096,6 +41168,48 @@ export interface components {
             page: number;
             pageSize: number;
             total: number;
+        };
+        EmployeeSessionScheduleListDto: {
+            items: components["schemas"]["EmployeeSessionScheduleViewDto"][];
+            total: number;
+        };
+        EmployeeSessionScheduleViewDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 5 字段标准 cron */
+            cron: string;
+            enabled: boolean;
+            /**
+             * Format: uuid
+             * @description 个人自动化规则 ID（取消用）
+             */
+            id: string;
+            /** @description 最近一次漏送 / 失败原因摘要（含 deadline_exceeded / previous_running / failed 码） */
+            lastError?: string | null;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            /** @enum {string|null} */
+            lastStatus?: "ok" | "failed" | null;
+            name: string;
+            /** Format: date-time */
+            nextRunAt?: string | null;
+            /** @description 规则所有者（用户 id 字符串） */
+            ownerUserId: string;
+            /** @description 到期回流到原会话的 prompt */
+            prompt: string;
+            /**
+             * Format: uuid
+             * @description 调度计划 ID
+             */
+            scheduleId?: string | null;
+            /**
+             * Format: uuid
+             * @description 绑定的员工会话 ID
+             */
+            sessionId: string;
+            snapshot?: components["schemas"]["EmployeeScheduleSnapshotDto"] | null;
+            /** Format: date-time */
+            updatedAt: string;
         };
         EmployeeTaskBoardItemDto: {
             /** Format: date-time */
@@ -43766,6 +44880,28 @@ export interface components {
              */
             tier?: "fast" | "balanced" | "reasoning";
         };
+        FacetedSearchDegradationDto: {
+            /**
+             * @description 降级的资源类型
+             * @example kb
+             */
+            kind: string;
+            /**
+             * @description 稳定原因短码（timeout=查询超时；source_query_failed=源查询失败）
+             * @enum {string}
+             */
+            reason: "timeout" | "source_query_failed";
+            /**
+             * @description 可执行的恢复动作（retry=重跑同一搜索）
+             * @enum {string}
+             */
+            repair: "retry";
+            /**
+             * @description 严重度（warning=瞬时、可重试；degraded=结果不完整）
+             * @enum {string}
+             */
+            severity: "warning" | "degraded";
+        };
         FacetedSearchItemDto: {
             id: string;
             /** @enum {string} */
@@ -43794,6 +44930,8 @@ export interface components {
             countsByKind: {
                 [key: string]: number;
             };
+            /** @description 结构化降级事实（kind/reason/severity/repair）；全源正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds */
+            degradations?: components["schemas"]["FacetedSearchDegradationDto"][];
             /** @description 查询失败被安全降级的资源类型列表（其它类型照常返回） */
             degradedKinds: string[];
             items: components["schemas"]["FacetedSearchItemDto"][];
@@ -50228,6 +51366,24 @@ export interface components {
             /** @description false = OIDC 未配置，登录页隐藏 SSO 入口 */
             enabled: boolean;
         };
+        OnboardingGrantRequestDto: {
+            capabilityKey: string;
+            reason: string;
+        };
+        OnboardingTriggerConfigDto: {
+            /** @description 5 段 cron 表达式 */
+            expression: string;
+            /**
+             * @description 触发器类型（固定 cron）
+             * @enum {string}
+             */
+            kind: "cron";
+            params?: {
+                [key: string]: unknown;
+            };
+            /** @description IANA 时区 */
+            timezone: string;
+        };
         OperationQualitySnapshotListDto: {
             items: components["schemas"]["OperationQualitySnapshotViewDto"][];
             page: number;
@@ -51941,6 +53097,62 @@ export interface components {
             /** @enum {string|null} */
             spendCapPeriod: "day" | "month" | "total" | null;
         };
+        PostChatGroupMessageDto: {
+            /**
+             * Format: uuid
+             * @description 客户端幂等键：超时重试/双击复用同一值，服务端只落一行、只唤醒一次
+             */
+            clientMessageId?: string;
+            /** @description 消息正文 */
+            content: string;
+            /** @description 重要消息（通知档位 important 的成员会醒） */
+            important?: boolean;
+            /** @description @all 全体成员 */
+            mentionAll?: boolean;
+            /** @description 显式 @ 的成员 memberKey 列表 */
+            mentionedMemberKeys?: string[];
+            /**
+             * @description notice = 系统告知（不唤醒任何成员、不产生待办）
+             * @default request
+             * @enum {string}
+             */
+            mode?: "request" | "notice";
+            /**
+             * Format: uuid
+             * @description 回复目标消息 id
+             */
+            replyToMessageId?: string;
+            /** @description 信封收件人 memberKey 列表（[] = 仅告知不唤醒） */
+            toMemberKeys?: string[];
+            /** @description 私语收件人 memberKey 列表（仅这些人可见/可唤醒） */
+            whisperToMemberKeys?: string[];
+        };
+        PostChatGroupMessageResponseDto: {
+            /** @description 幂等重放标记：同一 clientMessageId 的第二次及以后请求为 true（不产生新行/新唤醒） */
+            duplicated: boolean;
+            message: components["schemas"]["ChatGroupMessageDto"];
+            replies: components["schemas"]["ChatGroupMessageDto"][];
+            /** @description 幂等回读标记（R82-X3）：true 表示本次响应来自 DB 回读，replies 无法确认是否完整（空数组不等于「没有回帖」）；缺省表示 replies 为当次真实结果 */
+            repliesOmitted?: boolean;
+            wakeMemberKeys: string[];
+        };
+        PostRoundtableEmployeeMessageDto: {
+            /** @description Scrubbed message content */
+            content: string;
+            /**
+             * Format: uuid
+             * @description Seated digital employee UUID that authors the message
+             */
+            employeeId: string;
+            /** @description Optional important marker */
+            important?: boolean;
+            /** @description Optional explicit @mentions (merged into the wake predicate) */
+            mentionedEmployeeIds?: string[];
+            /** @enum {string} */
+            stance?: "support" | "concern" | "proposal" | "neutral";
+            /** @description Explicit recipient member ids (required; [] = notice-only, no wake) */
+            toMemberIds: string[];
+        };
         PostRoundtableMessageDto: {
             /** @description Human operator prompt or decision question (supports @mention targeting; scrubbed) */
             content: string;
@@ -52317,6 +53529,19 @@ export interface components {
             /** @enum {string} */
             type: "text" | "number" | "boolean" | "select" | "textarea";
         };
+        PreviewChatGroupRecipientsDto: {
+            content?: string;
+            important?: boolean;
+            mentionAll?: boolean;
+            mentionedMemberKeys?: string[];
+            /**
+             * Format: uuid
+             * @description 回复目标消息 id
+             */
+            replyToMessageId?: string;
+            toMemberKeys?: string[];
+            whisperToMemberKeys?: string[];
+        };
         PreviewImWarRoomCardDto: {
             /**
              * Format: uuid
@@ -52481,6 +53706,29 @@ export interface components {
              * @default false
              */
             useAi?: boolean;
+        };
+        PreviewRoundtableRecipientsDto: {
+            /** @description 可选：重要消息标记 */
+            important?: boolean;
+            /** @description 可选：私语（仅 whisperToMemberIds / toMemberIds 可见） */
+            isWhisper?: boolean;
+            /** @description 可选：显式 @all（正文中的 @all 也会被识别） */
+            mentionAll?: boolean;
+            /** @description 可选：显式 @ 的员工 UUID（与正文解析合并） */
+            mentionedEmployeeIds?: string[];
+            /** @description 可选：草稿消息正文（用于解析 @displayName 提及；不落库） */
+            message?: string;
+            /**
+             * Format: uuid
+             * @description 可选：回复目标消息的发送者成员 id
+             */
+            replyToId?: string;
+            /** @description 可选：以哪个成员身份预览发送（缺省为当前登录用户） */
+            senderId?: string;
+            /** @description 可选：显式收件人（空数组 = 仅告知不唤醒；未传 = 普通群发） */
+            toMemberIds?: string[];
+            /** @description 可选：私语显式收件人（isWhisper=true 时缺省复用 toMemberIds） */
+            whisperToMemberIds?: string[];
         };
         PreviewSopFromMemoryDto: {
             /** @description 可选情景聚类 ID（来自 radar 返回的 episodicClusters[].clusterId） */
@@ -54612,6 +55860,13 @@ export interface components {
              */
             warnings: string[];
         };
+        ReplayEmployeeDeliveryNoticeResponseDto: {
+            /** @description true = 回执已处于 sent 或并发重放已抢先完成，本次未再发群消息 */
+            duplicated: boolean;
+            /** Format: uuid */
+            messageId?: string | null;
+            reply: components["schemas"]["EmployeeDeliveryReplyDto"];
+        };
         ReplayFixtureAssertionsDto: {
             /**
              * @description 断言应当触发人工审批闸门的工具名列表
@@ -55866,6 +57121,23 @@ export interface components {
                 [key: string]: string;
             };
         };
+        RoundtableActionItemDelegationDto: {
+            /** @description Decision Minutes 内的行动项 id */
+            actionItemId: string;
+            /** Format: uuid */
+            delegationId: string;
+            /** Format: uuid */
+            projectId?: string | null;
+            /** @enum {string} */
+            status: "pending" | "accepted" | "completed" | "rejected" | "cancelled";
+            /** Format: uuid */
+            turnId?: string | null;
+        };
+        RoundtableEmployeeMessageResponseDto: {
+            turn: components["schemas"]["RoundtableTurnDto"];
+            /** @description Wake target ids computed by the shared selectWakeRecipients predicate */
+            wakeIds: string[];
+        };
         RoundtableMinutesActionItemDto: {
             id: string;
             /** Format: uuid */
@@ -55913,6 +57185,8 @@ export interface components {
             turnCount: number;
         };
         RoundtableMinutesReadResponseDto: {
+            /** @description 决议行动项已生成的委派链接（未委派为空数组） */
+            actionItemDelegations: components["schemas"]["RoundtableActionItemDelegationDto"][];
             minutes: components["schemas"]["RoundtableMinutesDto"];
             minutesSha256: string;
             persisted: boolean;
@@ -55938,13 +57212,37 @@ export interface components {
             /** Format: uuid */
             id: string;
             lastLatencyMs?: number | null;
+            /** @enum {string} */
+            listenMode: "passive" | "active";
+            /** @enum {string} */
+            notificationLevel: "all" | "important" | "none";
             roleLabel: string;
             /** Format: uuid */
             roomId: string;
             sortOrder: number;
             turnCount: number;
         };
+        RoundtableRecipientPreviewResponseDto: {
+            /** @description 在册且启用的成员 id；incomplete=true 时缺省 */
+            activeIds?: string[];
+            /** @description 在册但未被唤醒的成员数 */
+            blockedCount: number;
+            /** @description 消息是否带显式定向信号（@ / 回复 / 私语 / 收件人信封 / @all） */
+            directed: boolean;
+            /** @description 是否面向全体的普通群发（名单不完整时恒为 false） */
+            everyone: boolean;
+            /** @description 引用了花名册之外的成员（或花名册为空） */
+            incomplete: boolean;
+            /** @description 谓词选中的唤醒对象 id */
+            recipientIds: string[];
+            /** Format: uuid */
+            roomId: string;
+            /** @description 被引用但不在花名册内的成员 id */
+            unknownMemberIds: string[];
+        };
         RoundtableRoomDetailDto: {
+            /** @description 决议行动项已生成的委派链接（未委派为空数组） */
+            actionItemDelegations: components["schemas"]["RoundtableActionItemDelegationDto"][];
             /** Format: date-time */
             concludedAt?: string | null;
             /** Format: date-time */
@@ -60642,6 +61940,22 @@ export interface components {
             title?: string | null;
             version?: number | null;
         };
+        StartClosureDto: {
+            /** @description 调用方幂等键：相同键 + 相同内容返回同一操作；相同键 + 不同内容拒绝（400） */
+            idempotencyKey: string;
+            /**
+             * @description 操作类型：export 导出快照计数；delete 受控销毁（保留固定账本项）
+             * @enum {string}
+             */
+            kind: "export" | "delete";
+            /** @description 主体标识（user 为数字 id，employee/task 为 uuid） */
+            subjectKey: string;
+            /**
+             * @description 主体类型：user（数字 id）/ employee（uuid）/ task（uuid）
+             * @enum {string}
+             */
+            subjectType: "user" | "employee" | "task";
+        };
         StartGoalControllerDto: {
             /**
              * @description 显式确认启动自主目标推进（必须严格为 true）
@@ -63634,6 +64948,20 @@ export interface components {
             /** @description 可选定向回执 Webhook URL；传 null 或空串清空，非空值经 SSRF 防护校验 */
             replyWebhookUrl?: string | null;
         };
+        UpdateChatGroupDto: {
+            /** @description 群说明 */
+            description?: string;
+            /** @description 群名称 */
+            name?: string;
+        };
+        UpdateChatGroupMemberDto: {
+            /** @description 是否启用（false = 停用/退群） */
+            active?: boolean;
+            /** @enum {string} */
+            listenMode?: "active" | "passive";
+            /** @enum {string} */
+            notificationLevel?: "all" | "important" | "none";
+        };
         UpdateCognitiveProfilesDto: {
             /** @description 更新组织级默认辅助模型落点（缺省保持现有配置） */
             defaultAuxiliary?: components["schemas"]["DefaultAuxiliaryTargetDto"];
@@ -64473,6 +65801,18 @@ export interface components {
             /** @enum {string} */
             scopeType?: "org" | "project" | "employee" | "user";
             softWarnPct?: number;
+        };
+        UpdateRoundtableSeatDto: {
+            /**
+             * @description Seat listening mode: passive = only directed signals, active = also plain group messages
+             * @enum {string}
+             */
+            listenMode?: "passive" | "active";
+            /**
+             * @description Seat notification level: all = every message, important = important/directed only, none = muted
+             * @enum {string}
+             */
+            notificationLevel?: "all" | "important" | "none";
         };
         UpdateRunPresetDto: {
             /** @description 预设说明（可选） */
@@ -66477,6 +67817,25 @@ export interface components {
             /** @description 会话初始状态（pending） */
             status: string;
         };
+        WorkbenchMentionDegradationDto: {
+            /** @enum {string} */
+            kind: "task" | "execution" | "kb" | "preset" | "employee";
+            /**
+             * @description 降级原因稳定短码（timeout=瞬时超时；source_query_failed=源查询失败）
+             * @enum {string}
+             */
+            reason: "timeout" | "source_query_failed";
+            /**
+             * @description 可执行的修复动作（重跑同一检索）
+             * @enum {string}
+             */
+            repair: "retry";
+            /**
+             * @description 严重度：warning=瞬时超时可重试；degraded=源查询失败、结果不完整
+             * @enum {string}
+             */
+            severity: "warning" | "degraded";
+        };
         WorkbenchMentionItemDto: {
             /** @description 角标标签（如 active/failed/internal/sop/L1） */
             badge: string | null;
@@ -66507,6 +67866,8 @@ export interface components {
             kind: "task" | "execution" | "kb" | "preset" | "employee";
         };
         WorkbenchMentionSearchResponseDto: {
+            /** @description 结构化降级事实（kind/reason/severity/repair）；全路正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds */
+            degradations?: components["schemas"]["WorkbenchMentionDegradationDto"][];
             /** @description 单路查询降级失败的实体类型列表（空数组表示全路正常） */
             degradedKinds: ("task" | "execution" | "kb" | "preset" | "employee")[];
             items: components["schemas"]["WorkbenchMentionItemDto"][];
@@ -74111,6 +75472,56 @@ export interface operations {
             };
         };
     };
+    AgentInteractionController_getReadCursor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前主体的读位点与未读数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentReadCursorResponseDto"];
+                };
+            };
+        };
+    };
+    AgentInteractionController_ackReadCursor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会话 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentReadCursorDto"];
+            };
+        };
+        responses: {
+            /** @description 落库后的读位点与未读数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentReadCursorResponseDto"];
+                };
+            };
+        };
+    };
     AgentController_resume: {
         parameters: {
             query?: never;
@@ -74166,6 +75577,12 @@ export interface operations {
                 ticket?: string;
                 /** @description 断点续传起点：只推送 seq 大于该值的事件，缺省从头开始 */
                 fromSeq?: number;
+                /** @description R16：客户端能力声明（逗号分隔）：read_cursor / dual_cursor。缺省=旧客户端兼容口径（可选增强字段照常下发，忽略即可）；显式声明时只下发声明过的增强字段。 */
+                capabilities?: string;
+                /** @description R16 双游标：上次 synced 下发的流世代；缺省=老客户端，不校验。 */
+                generation?: string;
+                /** @description R16 双游标：上次 synced 下发的可回放窗口起点（含）；缺省=老客户端，不校验。 */
+                baseSequence?: number;
             };
             header?: never;
             path: {
@@ -81623,6 +83040,63 @@ export interface operations {
             };
         };
     };
+    BuiltinAppBindingController_listBindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuiltinAppBindingListDto"];
+                };
+            };
+        };
+    };
+    BuiltinAppBindingController_bind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuiltinAppBindingReceiptDto"];
+                };
+            };
+        };
+    };
+    BuiltinAppBindingController_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuiltinAppManifestDto"];
+                };
+            };
+        };
+    };
     BulkOpsController_runDelegations: {
         parameters: {
             query?: never;
@@ -83088,6 +84562,412 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgerEntryDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_listGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupListResponseDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_createGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChatGroupDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupDetailDto"];
+                };
+            };
+            /** @description Invalid chat group payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_getGroupDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupDetailDto"];
+                };
+            };
+            /** @description Chat group not found or caller lacks access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_updateGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChatGroupDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupDetailDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_archiveGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupDetailDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_addMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddChatGroupMemberDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupDetailDto"];
+                };
+            };
+            /** @description Unknown member reference */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_removeMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+                /** @description user:<id> or employee:<uuid> */
+                memberKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok?: boolean;
+                    };
+                };
+            };
+        };
+    };
+    GroupChatController_updateMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+                /** @description user:<id> or employee:<uuid> */
+                memberKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChatGroupMemberDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupMemberDto"];
+                };
+            };
+            /** @description Group member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_listMessages: {
+        parameters: {
+            query?: {
+                /** @description 只取 seq 大于该值的消息 */
+                afterSeq?: number;
+                /** @description 只取 seq 小于该值的消息 */
+                beforeSeq?: number;
+                limit?: number;
+                /** @description 按正文模糊搜索 */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupMessageListDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_postMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostChatGroupMessageDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostChatGroupMessageResponseDto"];
+                };
+            };
+            /** @description Invalid message payload or unknown member keys */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caller is not an active human member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Chat group is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_delegateMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+                /** @description Group message UUID */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegateChatGroupMessageDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelegateChatGroupMessageResponseDto"];
+                };
+            };
+            /** @description Group or message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GroupChatController_getReadCursor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupReadCursorDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_ackReadCursor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AckChatGroupReadDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupReadCursorDto"];
+                };
+            };
+        };
+    };
+    GroupChatController_previewRecipients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat group UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewChatGroupRecipientsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatGroupRecipientPreviewDto"];
                 };
             };
         };
@@ -85151,6 +87031,114 @@ export interface operations {
             };
         };
     };
+    EmployeeDeliveryController_list: {
+        parameters: {
+            query?: {
+                /** @description 按委派单过滤 */
+                delegationId?: string;
+                /** @description 按来源类型过滤 */
+                sourceKind?: "chat_group" | "employee_session";
+                /** @description 按来源会话 id 过滤 */
+                sourceRef?: string;
+                /** @description 返回条数上限（≤50） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeliveryReplyListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeliveryController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeDeliveryReplyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateEmployeeDeliveryReplyResponseDto"];
+                };
+            };
+            /** @description Invalid sourceRef for the given sourceKind */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delegation not found or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delegation is not completed yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeDeliveryController_replayNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Delivery reply UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayEmployeeDeliveryNoticeResponseDto"];
+                };
+            };
+            /** @description Delivery reply not found or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source has no group notice channel, or replay already in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeDeskController_listDesk: {
         parameters: {
             query?: {
@@ -85398,6 +87386,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_getDay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDayDto"];
                 };
             };
         };
@@ -86398,6 +88407,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestRejectResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeOnboardingController_createDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOnboardingDraftDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeOnboardingDraftDto"];
+                };
+            };
+        };
+    };
+    EmployeeOnboardingController_applyDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 草稿签名令牌（base64url.base64url） */
+                draftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyOnboardingDraftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyOnboardingDraftResponseDto"];
                 };
             };
         };
@@ -103187,6 +105245,72 @@ export interface operations {
             };
         };
     };
+    PersonalAutomationScheduleController_listSessionSchedules: {
+        parameters: {
+            query: {
+                /** @description 调用者所在员工会话 ID */
+                sessionId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionScheduleListDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationScheduleController_createSessionSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeSessionScheduleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionScheduleViewDto"];
+                };
+            };
+        };
+    };
+    PersonalAutomationScheduleController_cancelSessionSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PersonalAutomationScheduleController_runNow: {
         parameters: {
             query?: never;
@@ -104565,6 +106689,117 @@ export interface operations {
             };
         };
     };
+    ClosureOperationsController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartClosureDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureOperationViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClosureOperationsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureOperationViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DATA_RETENTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClosureOperationsController_advance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdvanceClosureDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureOperationViewDto"];
+                };
+            };
+            /** @description DATA_RETENTION_FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DATA_RETENTION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description DATA_RETENTION_INVALID_STATE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     DataRetentionController_listHolds: {
         parameters: {
             query?: never;
@@ -104942,6 +107177,104 @@ export interface operations {
             };
         };
     };
+    RoundtableController_delegateActionItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Roundtable room UUID */
+                id: string;
+                /** @description Persisted Decision Minutes content SHA-256 (64-char lowercase hex) */
+                conclusionId: string;
+                /** @description Decision Minutes action item id (for example act-1) */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegateRoundtableActionItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelegateRoundtableActionItemResponseDto"];
+                };
+            };
+            /** @description Roundtable room or action item not found, or caller lacks access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Roundtable not concluded, conclusionId mismatch, or delegation service unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RoundtableController_postEmployeeMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Roundtable room UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostRoundtableEmployeeMessageDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundtableEmployeeMessageResponseDto"];
+                };
+            };
+            /** @description Invalid payload, missing recipients, self-wake or unknown recipient */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only seated digital employees can post employee messages */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Roundtable room not found or caller lacks access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Roundtable room is not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     RoundtableController_postMessage: {
         parameters: {
             query?: never;
@@ -105008,6 +107341,95 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RoundtableMinutesReadResponseDto"];
                 };
+            };
+            /** @description Roundtable room not found or caller lacks access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RoundtableController_updateSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Roundtable room UUID */
+                id: string;
+                /** @description Seated employee UUID */
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRoundtableSeatDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundtableParticipantDto"];
+                };
+            };
+            /** @description Invalid seat settings or empty patch */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only ADMIN or the roundtable creator can update seats */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Roundtable room / participant not found or caller lacks access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RoundtableController_previewRecipients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Roundtable room UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRoundtableRecipientsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundtableRecipientPreviewResponseDto"];
+                };
+            };
+            /** @description Invalid preview payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Roundtable room not found or caller lacks access */
             404: {

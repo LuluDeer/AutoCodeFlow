@@ -761,6 +761,20 @@
         ],
         "type": "object"
       },
+      "AckChatGroupReadDto": {
+        "properties": {
+          "seq": {
+            "description": "已读到的群消息 seq",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Group message seq that has been read"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "type": "object"
+      },
       "ActivationLogViewDto": {
         "properties": {
           "baselineMetric": {
@@ -1563,6 +1577,50 @@
         ],
         "type": "object"
       },
+      "AddChatGroupMemberDto": {
+        "properties": {
+          "listenMode": {
+            "enum": [
+              "active",
+              "passive"
+            ],
+            "type": "string"
+          },
+          "memberRef": {
+            "description": "成员引用：human 为 userId（数字），employee 为员工 UUID",
+            "type": "string",
+            "x-i18n-en": "Member reference: userId (number) for human, employee UUID for employee"
+          },
+          "memberType": {
+            "description": "成员类型",
+            "enum": [
+              "human",
+              "employee"
+            ],
+            "type": "string",
+            "x-i18n-en": "Member type"
+          },
+          "notificationLevel": {
+            "enum": [
+              "all",
+              "important",
+              "none"
+            ],
+            "type": "string"
+          },
+          "roleLabel": {
+            "description": "可选角色标签",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Optional role label"
+          }
+        },
+        "required": [
+          "memberType",
+          "memberRef"
+        ],
+        "type": "object"
+      },
       "AddFolderSessionsDto": {
         "properties": {
           "moveFromFolderId": {
@@ -1713,6 +1771,17 @@
           "targetId",
           "paramsSchema"
         ],
+        "type": "object"
+      },
+      "AdvanceClosureDto": {
+        "properties": {
+          "expectedGeneration": {
+            "description": "可选代际防呆：与操作当前 generation 不符时拒绝（409），防止迟到/过期推进者写旧代际",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Optional generation guard: rejected (409) when it does not match the operation's current generation, preventing late/stale advancers from writing an old generation"
+          }
+        },
         "type": "object"
       },
       "AgentApprovalDecisionResponseDto": {
@@ -4065,6 +4134,46 @@
           "degraded",
           "degradedCounts",
           "workersKnown"
+        ],
+        "type": "object"
+      },
+      "AgentReadCursorDto": {
+        "properties": {
+          "seq": {
+            "description": "客户端已读到的最大事件 seq（非负整数，0 表示尚未读）；上报后服务端按 GREATEST 单调前进，不回退",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Highest event seq the client has read (non-negative integer, 0 = not yet read); reported values advance monotonically via GREATEST on the server and never move back"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "type": "object"
+      },
+      "AgentReadCursorResponseDto": {
+        "properties": {
+          "lastReadSeq": {
+            "description": "当前主体在该会话的已读位点（最大已读 seq，单调不回退）",
+            "type": "number",
+            "x-i18n-en": "Current subject's read position in this session (highest read seq, monotonic, never moves back)"
+          },
+          "sessionId": {
+            "description": "会话 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Session id"
+          },
+          "unread": {
+            "description": "seq 大于 lastReadSeq 的未读事件条数（有界上限 10000；达到上限表示「至少这么多」）",
+            "type": "number",
+            "x-i18n-en": "Number of unread events with seq greater than lastReadSeq (bounded at 10000; hitting the cap means \"at least this many\")"
+          }
+        },
+        "required": [
+          "sessionId",
+          "lastReadSeq",
+          "unread"
         ],
         "type": "object"
       },
@@ -9472,6 +9581,52 @@
         },
         "required": [
           "ops"
+        ],
+        "type": "object"
+      },
+      "ApplyOnboardingDraftDto": {
+        "properties": {
+          "acceptCapabilityKeys": {
+            "description": "接受的能力 key 子集；省略 = 接受草稿全集，空数组 = 一个都不接受；含草稿之外的 key 返回 400",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array",
+            "x-i18n-en": "Accepted capability key subset; omitted = accept all draft capabilities, empty array = accept none; keys outside the draft return 400"
+          },
+          "confirmName": {
+            "description": "确认后的岗位名（缺省沿用草稿 name）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Confirmed job name (defaults to the draft name)"
+          }
+        },
+        "type": "object"
+      },
+      "ApplyOnboardingDraftResponseDto": {
+        "properties": {
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pendingGrants": {
+            "description": "发布后仍需使用者逐项申请授权的能力 key",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability keys that users still need to request item by item after publication"
+          },
+          "versionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId",
+          "versionId",
+          "pendingGrants"
         ],
         "type": "object"
       },
@@ -15612,6 +15767,216 @@
         ],
         "type": "object"
       },
+      "BuiltinAppBindingListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinAppBindingViewDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "BuiltinAppBindingReceiptDto": {
+        "properties": {
+          "activeScheduleCount": {
+            "description": "绑定会话当前活跃定时数量（来自既有员工会话服务，便于调用方核对）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Number of active schedules in the bound session (from the existing employee session service, for caller verification)"
+          },
+          "appId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "currentRevision": {
+            "description": "conflict 时给出当前生效 revision；其余态可空",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Current effective revision on conflict; nullable otherwise"
+          },
+          "detail": {
+            "description": "附加说明（如 field:owner）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Additional detail (e.g. field:owner)"
+          },
+          "operationId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reasonCode": {
+            "description": "稳定原因码（成功为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Stable reason code (null on success)"
+          },
+          "replayed": {
+            "description": "是否为同一 operationId + 同内容的幂等重放",
+            "type": "boolean",
+            "x-i18n-en": "Whether this is an idempotent replay of the same operationId + same content"
+          },
+          "revision": {
+            "description": "applied 时为生效后的新 revision；conflict 时为请求声明的 revision",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "New revision after apply when applied; the requested revision when conflict"
+          },
+          "sessionId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "applied",
+              "conflict",
+              "missing",
+              "invalid"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "capabilities",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "BuiltinAppBindingViewDto": {
+        "properties": {
+          "appId": {
+            "type": "string"
+          },
+          "appliedAt": {
+            "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "sessionId": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "capabilities",
+          "revision",
+          "appliedAt"
+        ],
+        "type": "object"
+      },
+      "BuiltinAppCapabilityDto": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "description": "能力稳定 id（逐项授权用）",
+            "type": "string",
+            "x-i18n-en": "Stable capability id (used for per-item grants)"
+          },
+          "requiresSessionBinding": {
+            "description": "是否必须绑定到具体员工会话才能使用",
+            "type": "boolean",
+            "x-i18n-en": "Whether using it requires binding to a specific employee session"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "requiresSessionBinding"
+        ],
+        "type": "object"
+      },
+      "BuiltinAppManifestDto": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinAppManifestItemDto"
+            },
+            "type": "array"
+          },
+          "manifestVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifestVersion",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "BuiltinAppManifestItemDto": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinAppCapabilityDto"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "内置 App 的不可变 id",
+            "type": "string",
+            "x-i18n-en": "Immutable id of the built-in app"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "builtin"
+            ],
+            "type": "string"
+          },
+          "uninstallable": {
+            "description": "内置 App 为 false（不可卸载）；版本升级移除后转 released",
+            "type": "boolean",
+            "x-i18n-en": "false for built-in apps (cannot be uninstalled); becomes released after a version upgrade removes it"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "origin",
+          "version",
+          "uninstallable",
+          "capabilities"
+        ],
+        "type": "object"
+      },
       "BulkDelegationsDto": {
         "properties": {
           "action": {
@@ -18976,6 +19341,378 @@
         ],
         "type": "object"
       },
+      "ChatGroupDetailDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastMessageAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastMessagePreview": {
+            "nullable": true,
+            "type": "string"
+          },
+          "memberCount": {
+            "type": "number"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ChatGroupMemberDto"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "unreadCount": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "status",
+          "memberCount",
+          "unreadCount",
+          "lastMessageAt",
+          "lastMessagePreview",
+          "createdAt",
+          "updatedAt",
+          "members"
+        ],
+        "type": "object"
+      },
+      "ChatGroupListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChatGroupSummaryDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ChatGroupMemberDto": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastReadSeq": {
+            "type": "number"
+          },
+          "listenMode": {
+            "enum": [
+              "active",
+              "passive"
+            ],
+            "type": "string"
+          },
+          "memberKey": {
+            "type": "string"
+          },
+          "memberRef": {
+            "type": "string"
+          },
+          "memberType": {
+            "enum": [
+              "human",
+              "employee"
+            ],
+            "type": "string"
+          },
+          "notificationLevel": {
+            "enum": [
+              "all",
+              "important",
+              "none"
+            ],
+            "type": "string"
+          },
+          "roleLabel": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "memberType",
+          "memberKey",
+          "memberRef",
+          "displayName",
+          "roleLabel",
+          "listenMode",
+          "notificationLevel",
+          "active",
+          "lastReadSeq"
+        ],
+        "type": "object"
+      },
+      "ChatGroupMessageDto": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "important": {
+            "type": "boolean"
+          },
+          "mentionAll": {
+            "type": "boolean"
+          },
+          "mentionedMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "request",
+              "notice"
+            ],
+            "type": "string"
+          },
+          "replyToMessageId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "senderKey": {
+            "type": "string"
+          },
+          "senderLabel": {
+            "type": "string"
+          },
+          "senderType": {
+            "enum": [
+              "human",
+              "employee",
+              "system"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "type": "number"
+          },
+          "toMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "whisperToMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "senderType",
+          "senderKey",
+          "senderLabel",
+          "content",
+          "mode",
+          "mentionedMemberKeys",
+          "mentionAll",
+          "whisperToMemberKeys",
+          "toMemberKeys",
+          "replyToMessageId",
+          "important",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ChatGroupMessageListDto": {
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChatGroupMessageDto"
+            },
+            "type": "array"
+          },
+          "lastSeq": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "lastSeq",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "ChatGroupReadCursorDto": {
+        "properties": {
+          "groupId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastReadSeq": {
+            "type": "number"
+          },
+          "unreadCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "groupId",
+          "lastReadSeq",
+          "unreadCount"
+        ],
+        "type": "object"
+      },
+      "ChatGroupRecipientPreviewDto": {
+        "properties": {
+          "activeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "blockedCount": {
+            "type": "number"
+          },
+          "directed": {
+            "type": "boolean"
+          },
+          "everyone": {
+            "type": "boolean"
+          },
+          "incomplete": {
+            "type": "boolean"
+          },
+          "recipientIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unknownMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "directed",
+          "everyone",
+          "recipientIds",
+          "activeIds",
+          "blockedCount",
+          "incomplete",
+          "unknownMemberKeys"
+        ],
+        "type": "object"
+      },
+      "ChatGroupSummaryDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastMessageAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastMessagePreview": {
+            "nullable": true,
+            "type": "string"
+          },
+          "memberCount": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "unreadCount": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "status",
+          "memberCount",
+          "unreadCount",
+          "lastMessageAt",
+          "lastMessagePreview",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "CheckDutyOverlapDto": {
         "properties": {
           "description": {
@@ -19324,6 +20061,145 @@
           "sessionId",
           "cleared",
           "hadPreference"
+        ],
+        "type": "object"
+      },
+      "ClosureCheckpointsViewDto": {
+        "properties": {
+          "lastError": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "ClosureOperationViewDto": {
+        "properties": {
+          "backupRef": {
+            "nullable": true,
+            "type": "string"
+          },
+          "checkpoints": {
+            "$ref": "#/components/schemas/ClosureCheckpointsViewDto"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "doneAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "generation": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "export",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "nextStep": {
+            "nullable": true,
+            "type": "string"
+          },
+          "retainedItems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subjectKey": {
+            "type": "string"
+          },
+          "subjectType": {
+            "enum": [
+              "user",
+              "employee",
+              "task"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ClosureSummaryViewDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subjectType",
+          "subjectKey",
+          "state",
+          "generation",
+          "steps",
+          "checkpoints",
+          "retainedItems",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ClosureSummaryViewDto": {
+        "properties": {
+          "action": {
+            "enum": [
+              "deleted",
+              "exported"
+            ],
+            "type": "string"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "retainedItems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "snapshot": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "counts",
+          "retainedItems",
+          "snapshot"
         ],
         "type": "object"
       },
@@ -25383,6 +26259,50 @@
         ],
         "type": "object"
       },
+      "CreateChatGroupDto": {
+        "properties": {
+          "description": {
+            "description": "群说明",
+            "maxLength": 2000,
+            "type": "string",
+            "x-i18n-en": "Group description"
+          },
+          "memberEmployeeIds": {
+            "description": "初始数字员工 UUID 列表",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Initial digital employee UUID list"
+          },
+          "memberUserIds": {
+            "description": "初始人类成员 userId 列表（创建者自动入群）",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Initial human member userId list (the creator joins automatically)"
+          },
+          "name": {
+            "description": "群名称",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Group name"
+          },
+          "projectId": {
+            "description": "可选：归属项目 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Optional: owning project id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateComplianceCheckRunDto": {
         "properties": {
           "templateId": {
@@ -25719,6 +26639,80 @@
         ],
         "type": "object"
       },
+      "CreateEmployeeDeliveryReplyDto": {
+        "properties": {
+          "delegationId": {
+            "description": "已完成的委派单 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Completed delegation id"
+          },
+          "deliverableIds": {
+            "description": "交付物 id / 路径列表（可空，缺省取委派单上的 deliverableIds）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Deliverable id / path list (nullable; defaults to deliverableIds on the delegation)"
+          },
+          "sourceKind": {
+            "description": "来源会话类型：chat_group 群聊 / employee_session 员工会话",
+            "enum": [
+              "chat_group",
+              "employee_session"
+            ],
+            "type": "string",
+            "x-i18n-en": "Source session type: chat_group group chat / employee_session employee session"
+          },
+          "sourceMemberKey": {
+            "description": "发起人 memberKey（user:<id> | employee:<uuid>，回推 @ 用）",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Initiator memberKey (user:<id> | employee:<uuid>, used for the @ in the push-back)"
+          },
+          "sourceRef": {
+            "description": "来源会话 id（群 id / 会话 id）",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Source session id (group id / session id)"
+          },
+          "summary": {
+            "description": "交付摘要（可空）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Delivery summary (nullable)"
+          }
+        },
+        "required": [
+          "delegationId",
+          "sourceKind",
+          "sourceRef"
+        ],
+        "type": "object"
+      },
+      "CreateEmployeeDeliveryReplyResponseDto": {
+        "properties": {
+          "duplicated": {
+            "description": "true = 同一委派同一来源已回推过，本次未重复写",
+            "type": "boolean",
+            "x-i18n-en": "true = this delegation was already pushed back for this source; nothing was written again"
+          },
+          "messageId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "reply": {
+            "$ref": "#/components/schemas/EmployeeDeliveryReplyDto"
+          }
+        },
+        "required": [
+          "reply",
+          "duplicated"
+        ],
+        "type": "object"
+      },
       "CreateEmployeeDto": {
         "properties": {
           "avatar": {
@@ -26010,6 +27004,40 @@
         },
         "required": [
           "threadId"
+        ],
+        "type": "object"
+      },
+      "CreateEmployeeSessionScheduleDto": {
+        "properties": {
+          "cron": {
+            "description": "严格 5 字段标准 cron；必须存在下一次落点（永远不触发的表达式拒绝创建）",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Strict 5-field standard cron; must have a next fire point (expressions that never fire are rejected)"
+          },
+          "name": {
+            "description": "规则展示名（缺省取 prompt 首行）",
+            "maxLength": 160,
+            "type": "string",
+            "x-i18n-en": "Rule display name (defaults to the first line of the prompt)"
+          },
+          "prompt": {
+            "description": "到期回流到原会话的 prompt（trim 后 1..4000 字）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Prompt delivered back to the original session when due (1..4000 chars after trim)"
+          },
+          "sessionId": {
+            "description": "调用者所在员工会话 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Employee session ID of the caller"
+          }
+        },
+        "required": [
+          "sessionId",
+          "prompt",
+          "cron"
         ],
         "type": "object"
       },
@@ -27722,6 +28750,26 @@
           "deviceFingerprint",
           "deviceName",
           "platform"
+        ],
+        "type": "object"
+      },
+      "CreateOnboardingDraftDto": {
+        "properties": {
+          "description": {
+            "description": "一句话岗位描述（自然语言）",
+            "maxLength": 2000,
+            "type": "string",
+            "x-i18n-en": "One-sentence job description (natural language)"
+          },
+          "projectId": {
+            "description": "归属项目 id（可空）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning project id (nullable)"
+          }
+        },
+        "required": [
+          "description"
         ],
         "type": "object"
       },
@@ -32430,6 +33478,120 @@
         ],
         "type": "object"
       },
+      "DelegateChatGroupMessageDto": {
+        "properties": {
+          "expectedOutcome": {
+            "description": "期望产出",
+            "maxLength": 2000,
+            "type": "string",
+            "x-i18n-en": "Expected output"
+          },
+          "fromEmployeeId": {
+            "description": "委派方员工 id（须为群内 active 员工）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Delegating employee id (must be an active member of the group)"
+          },
+          "title": {
+            "description": "委派标题（缺省取消息正文前 60 字）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Delegation title (defaults to the first 60 chars of the message body)"
+          },
+          "toEmployeeId": {
+            "description": "接收方员工 id（须为群内 active 员工）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Receiving employee id (must be an active member of the group)"
+          }
+        },
+        "required": [
+          "fromEmployeeId",
+          "toEmployeeId"
+        ],
+        "type": "object"
+      },
+      "DelegateChatGroupMessageResponseDto": {
+        "properties": {
+          "delegationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegationId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DelegateRoundtableActionItemDto": {
+        "properties": {
+          "fromEmployeeId": {
+            "description": "可选：指定委派方员工 id（必须是本圆桌在座员工且不是行动项 owner）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Optional: specify the delegating employee id (must be a seated employee of this roundtable and not the action item owner)"
+          }
+        },
+        "type": "object"
+      },
+      "DelegateRoundtableActionItemResponseDto": {
+        "properties": {
+          "actionItemId": {
+            "type": "string"
+          },
+          "alreadyDelegated": {
+            "description": "true = 该行动项此前已转为委派，本次返回同一委派单（未新建）",
+            "type": "boolean",
+            "x-i18n-en": "true = this action item was already converted to a delegation; the same delegation id is returned (nothing new created)"
+          },
+          "conclusionId": {
+            "description": "决议纪要内容 SHA-256（即 conclusionId）",
+            "type": "string",
+            "x-i18n-en": "SHA-256 of the decision minutes content (i.e. conclusionId)"
+          },
+          "delegationId": {
+            "description": "既有或新建的委派单 id（幂等同一 ID）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Existing or newly created delegation id (same ID when idempotent)"
+          },
+          "delegationStatus": {
+            "enum": [
+              "pending",
+              "accepted",
+              "completed",
+              "rejected",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roomId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegationId",
+          "delegationStatus",
+          "roomId",
+          "actionItemId",
+          "conclusionId",
+          "alreadyDelegated"
+        ],
+        "type": "object"
+      },
       "DelegationChainStepSummaryDto": {
         "properties": {
           "delegationId": {
@@ -32622,6 +33784,25 @@
             "type": "string"
           },
           "rootId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableActionItemId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableProjectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableRoomId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableTurnId": {
             "format": "uuid",
             "nullable": true,
             "type": "string"
@@ -33257,6 +34438,25 @@
             "type": "string"
           },
           "rootId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableActionItemId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableProjectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableRoomId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "roundtableTurnId": {
             "format": "uuid",
             "nullable": true,
             "type": "string"
@@ -38811,6 +40011,409 @@
         ],
         "type": "object"
       },
+      "EmployeeDayApprovalSummaryDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间（ISO，可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Created time (ISO, nullable)"
+          },
+          "id": {
+            "description": "待办 id（agent_approval=approvalKey；其余=行 id）",
+            "type": "string",
+            "x-i18n-en": "Todo id (agent_approval = approvalKey; otherwise = row id)"
+          },
+          "source": {
+            "description": "来源：agent_approval | employee_grant_request | employee_decision",
+            "type": "string",
+            "x-i18n-en": "Source: agent_approval | employee_grant_request | employee_decision"
+          },
+          "status": {
+            "description": "状态（pending / proposed）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Status (pending / proposed)"
+          },
+          "title": {
+            "description": "标题（工具名 / 员工名 / 请示问题）",
+            "type": "string",
+            "x-i18n-en": "Title (tool name / employee name / question asked)"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "title"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayApprovalsDto": {
+        "properties": {
+          "pending": {
+            "description": "与该员工相关的待审批总数（仅 ADMIN 可见；其他角色恒 0）",
+            "type": "number",
+            "x-i18n-en": "Total pending approvals related to this employee (ADMIN only; always 0 for other roles)"
+          },
+          "recent": {
+            "description": "最近 5 条待审批（仅 ADMIN 可见）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDayApprovalSummaryDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Latest 5 pending approvals (ADMIN only)"
+          }
+        },
+        "required": [
+          "pending",
+          "recent"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayCapabilityHealthDto": {
+        "properties": {
+          "missingCredentials": {
+            "description": "凭据引用失效（缺失/撤销/过期/刷新失败）的环境变量键名",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Environment variable keys whose credential reference is invalid (missing/revoked/expired/refresh failed)"
+          },
+          "missingGrants": {
+            "description": "未被任何有效授权覆盖的能力 key",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability keys not covered by any active grant"
+          },
+          "ready": {
+            "description": "就绪能力数：能力存在（enabled）且被至少一条有效授权覆盖",
+            "type": "number",
+            "x-i18n-en": "Ready capabilities: capability exists (enabled) and is covered by at least one active grant"
+          },
+          "total": {
+            "description": "当前版本能力集大小",
+            "type": "number",
+            "x-i18n-en": "Size of the current version's capability set"
+          }
+        },
+        "required": [
+          "total",
+          "ready",
+          "missingGrants",
+          "missingCredentials"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayCostDto": {
+        "properties": {
+          "monthUsd": {
+            "description": "本月成本（RU，可空=不可得）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "This month's cost (RU, nullable = unavailable)"
+          },
+          "todayUsd": {
+            "description": "今日成本（RU，可空=不可得）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Today's cost (RU, nullable = unavailable)"
+          }
+        },
+        "type": "object"
+      },
+      "EmployeeDayDeliverySummaryDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间（ISO，可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Created time (ISO, nullable)"
+          },
+          "deliveryStatus": {
+            "description": "交付状态（delivered | returned；turn deliverable 为 delivered）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Delivery status (delivered | returned; turn deliverable is delivered)"
+          },
+          "id": {
+            "description": "交付 id（delivery reply id 或 turn deliverable id）",
+            "type": "string",
+            "x-i18n-en": "Delivery id (delivery reply id or turn deliverable id)"
+          },
+          "summary": {
+            "description": "交付摘要/路径（可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Delivery summary/path (nullable)"
+          },
+          "title": {
+            "description": "交付标题",
+            "type": "string",
+            "x-i18n-en": "Delivery title"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayDto": {
+        "properties": {
+          "approvals": {
+            "$ref": "#/components/schemas/EmployeeDayApprovalsDto"
+          },
+          "capabilityHealth": {
+            "$ref": "#/components/schemas/EmployeeDayCapabilityHealthDto"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/EmployeeDayCostDto"
+          },
+          "degraded": {
+            "description": "读取失败被降级的区块名（如「cost」）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Names of sections degraded by read failures (e.g. \"cost\")"
+          },
+          "deliveries": {
+            "description": "最近交付（≤5）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDayDeliverySummaryDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Recent deliveries (≤5)"
+          },
+          "employee": {
+            "$ref": "#/components/schemas/EmployeeDayEmployeeDto"
+          },
+          "presence": {
+            "$ref": "#/components/schemas/EmployeeDayPresenceDto"
+          },
+          "quickActions": {
+            "$ref": "#/components/schemas/EmployeeDayQuickActionsDto"
+          },
+          "workItems": {
+            "$ref": "#/components/schemas/EmployeeDayWorkItemsDto"
+          }
+        },
+        "required": [
+          "employee",
+          "presence",
+          "workItems",
+          "approvals",
+          "deliveries",
+          "capabilityHealth",
+          "cost",
+          "quickActions",
+          "degraded"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayEmployeeDto": {
+        "properties": {
+          "grade": {
+            "description": "级别：L1 | L2（可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Level: L1 | L2 (nullable)"
+          },
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "name": {
+            "description": "岗位名",
+            "type": "string",
+            "x-i18n-en": "Position name"
+          },
+          "projectId": {
+            "description": "归属项目 id（可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project id (nullable)"
+          },
+          "status": {
+            "description": "员工状态：draft | published | archived",
+            "type": "string",
+            "x-i18n-en": "Employee status: draft | published | archived"
+          },
+          "title": {
+            "description": "岗位头衔（可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Job title (nullable)"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayPresenceDto": {
+        "properties": {
+          "nextShiftAt": {
+            "description": "下一次班次开始时刻（ISO，可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Start time of the next shift (ISO, nullable)"
+          },
+          "onDuty": {
+            "description": "是否在岗/值守：当前有生效班次或有启用的值守章程",
+            "type": "boolean",
+            "x-i18n-en": "On duty / on-call: there is an active shift now or an enabled watch charter"
+          },
+          "shifts": {
+            "description": "生效/即将生效的班次窗口（最多 10 条）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDayShiftSummaryDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Active/upcoming shift windows (at most 10)"
+          }
+        },
+        "required": [
+          "onDuty",
+          "shifts"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayQuickActionsDto": {
+        "properties": {
+          "proposeDelegation": {
+            "description": "当前用户可否从该员工发起委派（未归档 + 有效授权/ADMIN）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user can delegate from this employee (not archived + active grant/ADMIN)"
+          },
+          "startSession": {
+            "description": "当前用户可否立即以该员工身份开会话（已发布 + 有效授权/ADMIN）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user can open a session as this employee right now (published + active grant/ADMIN)"
+          }
+        },
+        "required": [
+          "startSession",
+          "proposeDelegation"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayShiftSummaryDto": {
+        "properties": {
+          "endsAt": {
+            "description": "窗口结束（ISO）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Window end (ISO)"
+          },
+          "id": {
+            "description": "排班行 id（employee_shift_rosters.id）",
+            "type": "string",
+            "x-i18n-en": "Shift roster row id (employee_shift_rosters.id)"
+          },
+          "startsAt": {
+            "description": "窗口开始（ISO）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Window start (ISO)"
+          },
+          "status": {
+            "description": "active = 正在该窗口内；upcoming = 下一窗口",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "active = currently inside the window; upcoming = next window"
+          },
+          "title": {
+            "description": "排班名称",
+            "type": "string",
+            "x-i18n-en": "Roster name"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "startsAt",
+          "endsAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayWorkItemSummaryDto": {
+        "properties": {
+          "dueAt": {
+            "description": "截止时间（ISO，可空）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Due time (ISO, nullable)"
+          },
+          "id": {
+            "description": "工作项 id（uuid）",
+            "type": "string",
+            "x-i18n-en": "Work item id (uuid)"
+          },
+          "priority": {
+            "description": "优先级（整数，可空）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Priority (integer, nullable)"
+          },
+          "status": {
+            "description": "工作项状态（work_item.state）",
+            "type": "string",
+            "x-i18n-en": "Work item state (work_item.state)"
+          },
+          "title": {
+            "description": "工作项标题（business_object.name）",
+            "type": "string",
+            "x-i18n-en": "Work item title (business_object.name)"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "type": "object"
+      },
+      "EmployeeDayWorkItemsDto": {
+        "properties": {
+          "dueSoon": {
+            "description": "24 小时内到期的在办工作项数",
+            "type": "number",
+            "x-i18n-en": "In-progress work items due within 24 hours"
+          },
+          "open": {
+            "description": "在办工作项数（state 非终态）",
+            "type": "number",
+            "x-i18n-en": "Number of in-progress work items (non-terminal state)"
+          },
+          "overdue": {
+            "description": "已逾期的在办工作项数",
+            "type": "number",
+            "x-i18n-en": "Overdue in-progress work items"
+          },
+          "recent": {
+            "description": "最近更新的在办工作项（≤5）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDayWorkItemSummaryDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Most recently updated in-progress work items (≤5)"
+          }
+        },
+        "required": [
+          "open",
+          "dueSoon",
+          "overdue",
+          "recent"
+        ],
+        "type": "object"
+      },
       "EmployeeDecisionListDto": {
         "properties": {
           "data": {
@@ -39087,6 +40690,124 @@
           "limit",
           "offset",
           "days"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeliveryReplyDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delegationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "deliverableIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deliveryStatus": {
+            "enum": [
+              "delivered",
+              "returned"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "noticeAttemptedAt": {
+            "description": "最近一次回执尝试时间（未尝试为 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Time of the most recent receipt attempt (null when not attempted)"
+          },
+          "noticeError": {
+            "description": "最近一次回执失败原因（成功/未尝试为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Reason for the most recent receipt failure (null when sent or not attempted)"
+          },
+          "noticeStatus": {
+            "description": "群回执状态：pending = 未尝试/未知；sent = 已写入来源会话；failed = 尝试失败，可重放",
+            "enum": [
+              "pending",
+              "sent",
+              "failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Group receipt status: pending = not attempted/unknown; sent = written to the source session; failed = attempt failed, replayable"
+          },
+          "replyMessageId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "requestedByUserId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "sourceKind": {
+            "enum": [
+              "chat_group",
+              "employee_session"
+            ],
+            "type": "string"
+          },
+          "sourceMemberKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "sourceRef": {
+            "type": "string"
+          },
+          "summary": {
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "workItemId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "delegationId",
+          "sourceKind",
+          "sourceRef",
+          "deliveryStatus",
+          "noticeStatus",
+          "title",
+          "deliverableIds",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeliveryReplyListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeliveryReplyDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -40993,6 +42714,80 @@
         "required": [
           "requestId",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeOnboardingDraftDto": {
+        "properties": {
+          "approvalPolicy": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "capabilitySet": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "draftId": {
+            "description": "HMAC 签名草稿令牌（base64url.base64url，≤30 分钟有效）",
+            "type": "string",
+            "x-i18n-en": "HMAC-signed draft token (base64url.base64url, valid ≤30 minutes)"
+          },
+          "grantRequests": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingGrantRequestDto"
+            },
+            "type": "array"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "personaPrompt": {
+            "maxLength": 600,
+            "type": "string"
+          },
+          "risks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "ai",
+              "heuristic"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "triggerConfig": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTriggerConfigDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "draftId",
+          "name",
+          "title",
+          "personaPrompt",
+          "capabilitySet",
+          "triggerConfig",
+          "memoryPolicy",
+          "approvalPolicy",
+          "grantRequests",
+          "risks",
+          "source"
         ],
         "type": "object"
       },
@@ -42914,6 +44709,36 @@
         ],
         "type": "object"
       },
+      "EmployeeScheduleSnapshotDto": {
+        "properties": {
+          "capturedAt": {
+            "description": "快照时刻（ISO-8601）",
+            "type": "string",
+            "x-i18n-en": "Snapshot time (ISO-8601)"
+          },
+          "employeeId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "projectId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sessionKind": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "capturedAt"
+        ],
+        "type": "object"
+      },
       "EmployeeSelfUsageResponseDto": {
         "properties": {
           "asOf": {
@@ -43061,6 +44886,121 @@
           "total",
           "page",
           "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeSessionScheduleListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeSessionScheduleViewDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "EmployeeSessionScheduleViewDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cron": {
+            "description": "5 字段标准 cron",
+            "type": "string",
+            "x-i18n-en": "Standard 5-field cron"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "个人自动化规则 ID（取消用）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Personal automation rule ID (for cancellation)"
+          },
+          "lastError": {
+            "description": "最近一次漏送 / 失败原因摘要（含 deadline_exceeded / previous_running / failed 码）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Summary of the most recent missed delivery / failure reason (includes deadline_exceeded / previous_running / failed codes)"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastStatus": {
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nextRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerUserId": {
+            "description": "规则所有者（用户 id 字符串）",
+            "type": "string",
+            "x-i18n-en": "Rule owner (user id as string)"
+          },
+          "prompt": {
+            "description": "到期回流到原会话的 prompt",
+            "type": "string",
+            "x-i18n-en": "Prompt delivered back to the original session when due"
+          },
+          "scheduleId": {
+            "description": "调度计划 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Schedule plan ID"
+          },
+          "sessionId": {
+            "description": "绑定的员工会话 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Bound employee session ID"
+          },
+          "snapshot": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeScheduleSnapshotDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sessionId",
+          "ownerUserId",
+          "name",
+          "prompt",
+          "cron",
+          "enabled",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -53012,6 +54952,49 @@
         ],
         "type": "object"
       },
+      "FacetedSearchDegradationDto": {
+        "properties": {
+          "kind": {
+            "description": "降级的资源类型",
+            "example": "kb",
+            "type": "string",
+            "x-i18n-en": "Degraded resource type"
+          },
+          "reason": {
+            "description": "稳定原因短码（timeout=查询超时；source_query_failed=源查询失败）",
+            "enum": [
+              "timeout",
+              "source_query_failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Stable short reason code (timeout = query timeout; source_query_failed = source query failed)"
+          },
+          "repair": {
+            "description": "可执行的恢复动作（retry=重跑同一搜索）",
+            "enum": [
+              "retry"
+            ],
+            "type": "string",
+            "x-i18n-en": "Executable recovery action (retry = re-run the same search)"
+          },
+          "severity": {
+            "description": "严重度（warning=瞬时、可重试；degraded=结果不完整）",
+            "enum": [
+              "warning",
+              "degraded"
+            ],
+            "type": "string",
+            "x-i18n-en": "Severity (warning = transient, retryable; degraded = results incomplete)"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "severity",
+          "repair"
+        ],
+        "type": "object"
+      },
       "FacetedSearchItemDto": {
         "properties": {
           "id": {
@@ -53084,6 +55067,14 @@
             },
             "description": "按资源类型统计的命中条数",
             "type": "object"
+          },
+          "degradations": {
+            "description": "结构化降级事实（kind/reason/severity/repair）；全源正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds",
+            "items": {
+              "$ref": "#/components/schemas/FacetedSearchDegradationDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Structured degradation facts (kind/reason/severity/repair); [] when all sources succeed. Coexists with degradedKinds so old clients can keep reading degradedKinds only"
           },
           "degradedKinds": {
             "description": "查询失败被安全降级的资源类型列表（其它类型照常返回）",
@@ -71474,6 +73465,57 @@
         ],
         "type": "object"
       },
+      "OnboardingGrantRequestDto": {
+        "properties": {
+          "capabilityKey": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 160,
+            "type": "string"
+          }
+        },
+        "required": [
+          "capabilityKey",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "OnboardingTriggerConfigDto": {
+        "properties": {
+          "expression": {
+            "description": "5 段 cron 表达式",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "5-part cron expression"
+          },
+          "kind": {
+            "description": "触发器类型（固定 cron）",
+            "enum": [
+              "cron"
+            ],
+            "type": "string",
+            "x-i18n-en": "Trigger type (fixed cron)"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "timezone": {
+            "description": "IANA 时区",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "IANA timezone"
+          }
+        },
+        "required": [
+          "kind",
+          "expression",
+          "timezone"
+        ],
+        "type": "object"
+      },
       "OperationQualitySnapshotListDto": {
         "properties": {
           "items": {
@@ -76215,6 +78257,165 @@
         ],
         "type": "object"
       },
+      "PostChatGroupMessageDto": {
+        "properties": {
+          "clientMessageId": {
+            "description": "客户端幂等键：超时重试/双击复用同一值，服务端只落一行、只唤醒一次",
+            "format": "uuid",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Client idempotency key: retries/double-clicks reuse the same value; the server stores one row and wakes once"
+          },
+          "content": {
+            "description": "消息正文",
+            "maxLength": 8000,
+            "type": "string",
+            "x-i18n-en": "Message body"
+          },
+          "important": {
+            "description": "重要消息（通知档位 important 的成员会醒）",
+            "type": "boolean",
+            "x-i18n-en": "Important message (members whose notification level is important will wake)"
+          },
+          "mentionAll": {
+            "description": "@all 全体成员",
+            "type": "boolean",
+            "x-i18n-en": "@all - every member"
+          },
+          "mentionedMemberKeys": {
+            "description": "显式 @ 的成员 memberKey 列表",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Explicitly @-mentioned memberKey list"
+          },
+          "mode": {
+            "default": "request",
+            "description": "notice = 系统告知（不唤醒任何成员、不产生待办）",
+            "enum": [
+              "request",
+              "notice"
+            ],
+            "type": "string",
+            "x-i18n-en": "notice = system notice (wakes no member, creates no todo)"
+          },
+          "replyToMessageId": {
+            "description": "回复目标消息 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Id of the message being replied to"
+          },
+          "toMemberKeys": {
+            "description": "信封收件人 memberKey 列表（[] = 仅告知不唤醒）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Envelope recipient memberKey list ([] = notify only, no wake)"
+          },
+          "whisperToMemberKeys": {
+            "description": "私语收件人 memberKey 列表（仅这些人可见/可唤醒）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array",
+            "x-i18n-en": "Whisper recipient memberKey list (only these members can see/wake)"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "PostChatGroupMessageResponseDto": {
+        "properties": {
+          "duplicated": {
+            "description": "幂等重放标记：同一 clientMessageId 的第二次及以后请求为 true（不产生新行/新唤醒）",
+            "type": "boolean",
+            "x-i18n-en": "Idempotent replay flag: true for the second and later requests with the same clientMessageId (no new row / no new wake)"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChatGroupMessageDto"
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/ChatGroupMessageDto"
+            },
+            "type": "array"
+          },
+          "repliesOmitted": {
+            "description": "幂等回读标记（R82-X3）：true 表示本次响应来自 DB 回读，replies 无法确认是否完整（空数组不等于「没有回帖」）；缺省表示 replies 为当次真实结果",
+            "type": "boolean",
+            "x-i18n-en": "Idempotent read-back flag (R82-X3): true means this response comes from a DB read-back and replies may be incomplete (an empty array does not mean \"no replies\"); omitted means replies is the real result of this call"
+          },
+          "wakeMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "replies",
+          "wakeMemberKeys",
+          "duplicated"
+        ],
+        "type": "object"
+      },
+      "PostRoundtableEmployeeMessageDto": {
+        "properties": {
+          "content": {
+            "description": "Scrubbed message content",
+            "maxLength": 8000,
+            "type": "string"
+          },
+          "employeeId": {
+            "description": "Seated digital employee UUID that authors the message",
+            "format": "uuid",
+            "type": "string"
+          },
+          "important": {
+            "description": "Optional important marker",
+            "type": "boolean"
+          },
+          "mentionedEmployeeIds": {
+            "description": "Optional explicit @mentions (merged into the wake predicate)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          },
+          "stance": {
+            "enum": [
+              "support",
+              "concern",
+              "proposal",
+              "neutral"
+            ],
+            "type": "string"
+          },
+          "toMemberIds": {
+            "description": "Explicit recipient member ids (required; [] = notice-only, no wake)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          }
+        },
+        "required": [
+          "employeeId",
+          "content",
+          "toMemberIds"
+        ],
+        "type": "object"
+      },
       "PostRoundtableMessageDto": {
         "properties": {
           "content": {
@@ -77213,6 +79414,48 @@
         ],
         "type": "object"
       },
+      "PreviewChatGroupRecipientsDto": {
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "type": "string"
+          },
+          "important": {
+            "type": "boolean"
+          },
+          "mentionAll": {
+            "type": "boolean"
+          },
+          "mentionedMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "replyToMessageId": {
+            "description": "回复目标消息 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Id of the message being replied to"
+          },
+          "toMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "whisperToMemberKeys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "PreviewImWarRoomCardDto": {
         "properties": {
           "approvalId": {
@@ -77610,6 +79853,70 @@
           "goal",
           "cadence"
         ],
+        "type": "object"
+      },
+      "PreviewRoundtableRecipientsDto": {
+        "properties": {
+          "important": {
+            "description": "可选：重要消息标记",
+            "type": "boolean",
+            "x-i18n-en": "Optional: important message flag"
+          },
+          "isWhisper": {
+            "description": "可选：私语（仅 whisperToMemberIds / toMemberIds 可见）",
+            "type": "boolean",
+            "x-i18n-en": "Optional: whisper (visible only to whisperToMemberIds / toMemberIds)"
+          },
+          "mentionAll": {
+            "description": "可选：显式 @all（正文中的 @all 也会被识别）",
+            "type": "boolean",
+            "x-i18n-en": "Optional: explicit @all (@all in the body is also recognized)"
+          },
+          "mentionedEmployeeIds": {
+            "description": "可选：显式 @ 的员工 UUID（与正文解析合并）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array",
+            "x-i18n-en": "Optional: explicitly @-mentioned employee UUIDs (merged with body parsing)"
+          },
+          "message": {
+            "description": "可选：草稿消息正文（用于解析 @displayName 提及；不落库）",
+            "maxLength": 8000,
+            "type": "string",
+            "x-i18n-en": "Optional: draft message body (used to parse @displayName mentions; not persisted)"
+          },
+          "replyToId": {
+            "description": "可选：回复目标消息的发送者成员 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Optional: member id of the sender of the message being replied to"
+          },
+          "senderId": {
+            "description": "可选：以哪个成员身份预览发送（缺省为当前登录用户）",
+            "type": "string",
+            "x-i18n-en": "Optional: which member to preview sending as (defaults to the current user)"
+          },
+          "toMemberIds": {
+            "description": "可选：显式收件人（空数组 = 仅告知不唤醒；未传 = 普通群发）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array",
+            "x-i18n-en": "Optional: explicit recipients (empty array = notify only, no wake; omitted = normal group send)"
+          },
+          "whisperToMemberIds": {
+            "description": "可选：私语显式收件人（isWhisper=true 时缺省复用 toMemberIds）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array",
+            "x-i18n-en": "Optional: explicit whisper recipients (defaults to toMemberIds when isWhisper=true)"
+          }
+        },
         "type": "object"
       },
       "PreviewSopFromMemoryDto": {
@@ -83488,6 +85795,28 @@
         ],
         "type": "object"
       },
+      "ReplayEmployeeDeliveryNoticeResponseDto": {
+        "properties": {
+          "duplicated": {
+            "description": "true = 回执已处于 sent 或并发重放已抢先完成，本次未再发群消息",
+            "type": "boolean",
+            "x-i18n-en": "true = the receipt is already sent or a concurrent replay finished first; no group message was sent this time"
+          },
+          "messageId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "reply": {
+            "$ref": "#/components/schemas/EmployeeDeliveryReplyDto"
+          }
+        },
+        "required": [
+          "reply",
+          "duplicated"
+        ],
+        "type": "object"
+      },
       "ReplayFixtureAssertionsDto": {
         "properties": {
           "expectedApprovalTools": {
@@ -86505,6 +88834,64 @@
         ],
         "type": "object"
       },
+      "RoundtableActionItemDelegationDto": {
+        "properties": {
+          "actionItemId": {
+            "description": "Decision Minutes 内的行动项 id",
+            "type": "string",
+            "x-i18n-en": "Action item id within the Decision Minutes"
+          },
+          "delegationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "completed",
+              "rejected",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "turnId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "actionItemId",
+          "delegationId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "RoundtableEmployeeMessageResponseDto": {
+        "properties": {
+          "turn": {
+            "$ref": "#/components/schemas/RoundtableTurnDto"
+          },
+          "wakeIds": {
+            "description": "Wake target ids computed by the shared selectWakeRecipients predicate",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "turn",
+          "wakeIds"
+        ],
+        "type": "object"
+      },
       "RoundtableMinutesActionItemDto": {
         "properties": {
           "id": {
@@ -86684,6 +89071,14 @@
       },
       "RoundtableMinutesReadResponseDto": {
         "properties": {
+          "actionItemDelegations": {
+            "description": "决议行动项已生成的委派链接（未委派为空数组）",
+            "items": {
+              "$ref": "#/components/schemas/RoundtableActionItemDelegationDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Delegation link already created for the decision action item (empty array when not delegated)"
+          },
           "minutes": {
             "$ref": "#/components/schemas/RoundtableMinutesDto"
           },
@@ -86711,7 +89106,8 @@
           "status",
           "persisted",
           "minutesSha256",
-          "minutes"
+          "minutes",
+          "actionItemDelegations"
         ],
         "type": "object"
       },
@@ -86769,6 +89165,21 @@
             "nullable": true,
             "type": "number"
           },
+          "listenMode": {
+            "enum": [
+              "passive",
+              "active"
+            ],
+            "type": "string"
+          },
+          "notificationLevel": {
+            "enum": [
+              "all",
+              "important",
+              "none"
+            ],
+            "type": "string"
+          },
           "roleLabel": {
             "type": "string"
           },
@@ -86792,12 +89203,84 @@
           "dispatchStatus",
           "turnCount",
           "sortOrder",
+          "listenMode",
+          "notificationLevel",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "RoundtableRecipientPreviewResponseDto": {
+        "properties": {
+          "activeIds": {
+            "description": "在册且启用的成员 id；incomplete=true 时缺省",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Member ids on the roster and enabled; omitted when incomplete=true"
+          },
+          "blockedCount": {
+            "description": "在册但未被唤醒的成员数",
+            "type": "number",
+            "x-i18n-en": "Number of roster members not woken"
+          },
+          "directed": {
+            "description": "消息是否带显式定向信号（@ / 回复 / 私语 / 收件人信封 / @all）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the message carries an explicit targeting signal (@ / reply / whisper / recipient envelope / @all)"
+          },
+          "everyone": {
+            "description": "是否面向全体的普通群发（名单不完整时恒为 false）",
+            "type": "boolean",
+            "x-i18n-en": "Whether this is a normal broadcast to everyone (always false when the roster is incomplete)"
+          },
+          "incomplete": {
+            "description": "引用了花名册之外的成员（或花名册为空）",
+            "type": "boolean",
+            "x-i18n-en": "Referenced members outside the roster (or the roster is empty)"
+          },
+          "recipientIds": {
+            "description": "谓词选中的唤醒对象 id",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Ids selected for wake-up by the predicate"
+          },
+          "roomId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "unknownMemberIds": {
+            "description": "被引用但不在花名册内的成员 id",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Referenced member ids that are not on the roster"
+          }
+        },
+        "required": [
+          "roomId",
+          "directed",
+          "everyone",
+          "recipientIds",
+          "blockedCount",
+          "incomplete",
+          "unknownMemberIds"
         ],
         "type": "object"
       },
       "RoundtableRoomDetailDto": {
         "properties": {
+          "actionItemDelegations": {
+            "description": "决议行动项已生成的委派链接（未委派为空数组）",
+            "items": {
+              "$ref": "#/components/schemas/RoundtableActionItemDelegationDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Delegation link already created for the decision action item (empty array when not delegated)"
+          },
           "concludedAt": {
             "format": "date-time",
             "nullable": true,
@@ -86897,7 +89380,8 @@
           "participantCount",
           "turnCount",
           "participants",
-          "turns"
+          "turns",
+          "actionItemDelegations"
         ],
         "type": "object"
       },
@@ -100173,6 +102657,48 @@
         ],
         "type": "object"
       },
+      "StartClosureDto": {
+        "properties": {
+          "idempotencyKey": {
+            "description": "调用方幂等键：相同键 + 相同内容返回同一操作；相同键 + 不同内容拒绝（400）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Caller idempotency key: same key + same content returns the same operation; same key + different content is rejected (400)"
+          },
+          "kind": {
+            "description": "操作类型：export 导出快照计数；delete 受控销毁（保留固定账本项）",
+            "enum": [
+              "export",
+              "delete"
+            ],
+            "type": "string",
+            "x-i18n-en": "Operation type: export = export snapshot counts; delete = controlled destruction (fixed ledger entries are retained)"
+          },
+          "subjectKey": {
+            "description": "主体标识（user 为数字 id，employee/task 为 uuid）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Subject identifier (numeric id for user; uuid for employee/task)"
+          },
+          "subjectType": {
+            "description": "主体类型：user（数字 id）/ employee（uuid）/ task（uuid）",
+            "enum": [
+              "user",
+              "employee",
+              "task"
+            ],
+            "type": "string",
+            "x-i18n-en": "Subject type: user (numeric id) / employee (uuid) / task (uuid)"
+          }
+        },
+        "required": [
+          "kind",
+          "subjectType",
+          "subjectKey",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
       "StartGoalControllerDto": {
         "properties": {
           "confirmed": {
@@ -107626,6 +110152,48 @@
         },
         "type": "object"
       },
+      "UpdateChatGroupDto": {
+        "properties": {
+          "description": {
+            "description": "群说明",
+            "maxLength": 2000,
+            "type": "string",
+            "x-i18n-en": "Group description"
+          },
+          "name": {
+            "description": "群名称",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Group name"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateChatGroupMemberDto": {
+        "properties": {
+          "active": {
+            "description": "是否启用（false = 停用/退群）",
+            "type": "boolean",
+            "x-i18n-en": "Whether enabled (false = disabled / left the group)"
+          },
+          "listenMode": {
+            "enum": [
+              "active",
+              "passive"
+            ],
+            "type": "string"
+          },
+          "notificationLevel": {
+            "enum": [
+              "all",
+              "important",
+              "none"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UpdateCognitiveProfilesDto": {
         "properties": {
           "defaultAuxiliary": {
@@ -109839,6 +112407,28 @@
             "maximum": 99,
             "minimum": 1,
             "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateRoundtableSeatDto": {
+        "properties": {
+          "listenMode": {
+            "description": "Seat listening mode: passive = only directed signals, active = also plain group messages",
+            "enum": [
+              "passive",
+              "active"
+            ],
+            "type": "string"
+          },
+          "notificationLevel": {
+            "description": "Seat notification level: all = every message, important = important/directed only, none = muted",
+            "enum": [
+              "all",
+              "important",
+              "none"
+            ],
+            "type": "string"
           }
         },
         "type": "object"
@@ -114583,6 +117173,53 @@
         ],
         "type": "object"
       },
+      "WorkbenchMentionDegradationDto": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "task",
+              "execution",
+              "kb",
+              "preset",
+              "employee"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "降级原因稳定短码（timeout=瞬时超时；source_query_failed=源查询失败）",
+            "enum": [
+              "timeout",
+              "source_query_failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Stable short reason code for the degradation (timeout = transient timeout; source_query_failed = source query failed)"
+          },
+          "repair": {
+            "description": "可执行的修复动作（重跑同一检索）",
+            "enum": [
+              "retry"
+            ],
+            "type": "string",
+            "x-i18n-en": "Executable repair action (re-run the same search)"
+          },
+          "severity": {
+            "description": "严重度：warning=瞬时超时可重试；degraded=源查询失败、结果不完整",
+            "enum": [
+              "warning",
+              "degraded"
+            ],
+            "type": "string",
+            "x-i18n-en": "Severity: warning = transient timeout, retryable; degraded = source query failed, results incomplete"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "severity",
+          "repair"
+        ],
+        "type": "object"
+      },
       "WorkbenchMentionItemDto": {
         "properties": {
           "badge": {
@@ -114656,6 +117293,14 @@
       },
       "WorkbenchMentionSearchResponseDto": {
         "properties": {
+          "degradations": {
+            "description": "结构化降级事实（kind/reason/severity/repair）；全路正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchMentionDegradationDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Structured degradation facts (kind/reason/severity/repair); [] when all sources succeed. Coexists with degradedKinds so old clients can keep reading degradedKinds only"
+          },
           "degradedKinds": {
             "description": "单路查询降级失败的实体类型列表（空数组表示全路正常）",
             "items": {
@@ -127816,6 +130461,104 @@
         }
       }
     },
+    "/agent/sessions/{id}/read-cursor": {
+      "get": {
+        "description": "R16：按当前登录主体返回该会话的会话级 read-cursor（lastReadSeq，单调不回退）与未读事件数 unread（seq 大于 lastReadSeq 的 agent_events 条数，有界上限 10000）。归属口径同 SSE 流：非 ADMIN 仅可读本人/交接给本人的会话，不存在与无权同形 404。",
+        "operationId": "AgentInteractionController_getReadCursor",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReadCursorResponseDto"
+                }
+              }
+            },
+            "description": "当前主体的读位点与未读数",
+            "x-i18n-en": "Read position and unread count for the current subject"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取 Agent 会话的已读位点",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "R16: returns the session-level read-cursor (lastReadSeq, monotonic, never moves back) and unread event count unread (number of agent_events with seq greater than lastReadSeq, bounded at 10000) for the current login subject. Ownership rules match the SSE stream: non-ADMIN can only read their own or handed-over sessions; nonexistent and unauthorized both return 404.",
+          "summary": "Read the read position of an Agent session"
+        }
+      },
+      "post": {
+        "description": "R16：把当前登录主体在该会话的 read-cursor 推进到 seq（GREATEST 单调不回退，重复上报幂等），返回落库后的 lastReadSeq 与未读数 unread。并发 upsert 由 (session_id, subject_key) 主键约束串行化；归属校验同读取接口。",
+        "operationId": "AgentInteractionController_ackReadCursor",
+        "parameters": [
+          {
+            "description": "会话 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Session ID"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReadCursorDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReadCursorResponseDto"
+                }
+              }
+            },
+            "description": "落库后的读位点与未读数",
+            "x-i18n-en": "Persisted read position and unread count"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "上报 Agent 会话的已读位点",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "description": "R16: advance the current login subject's read-cursor for this session to seq (GREATEST, monotonic, never moves back; repeated reports are idempotent), returning the persisted lastReadSeq and unread count unread. Concurrent upserts are serialized by the (session_id, subject_key) primary key constraint; ownership checks match the read endpoint.",
+          "summary": "Report the read position of an Agent session"
+        }
+      }
+    },
     "/agent/sessions/{id}/resume": {
       "post": {
         "operationId": "AgentController_resume",
@@ -127941,6 +130684,37 @@
               "type": "number"
             },
             "x-i18n-en": "Resume-from point: only events with seq greater than this value are pushed; omitted means from the beginning"
+          },
+          {
+            "description": "R16：客户端能力声明（逗号分隔）：read_cursor / dual_cursor。缺省=旧客户端兼容口径（可选增强字段照常下发，忽略即可）；显式声明时只下发声明过的增强字段。",
+            "in": "query",
+            "name": "capabilities",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "R16: client capability declaration (comma-separated): read_cursor / dual_cursor. Omitted = legacy-client compatible mode (optional enhanced fields are still sent and can be ignored); when declared explicitly, only declared enhanced fields are sent."
+          },
+          {
+            "description": "R16 双游标：上次 synced 下发的流世代；缺省=老客户端，不校验。",
+            "in": "query",
+            "name": "generation",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "R16 dual cursor: stream generation from the last synced; omitted = old client, not validated."
+          },
+          {
+            "description": "R16 双游标：上次 synced 下发的可回放窗口起点（含）；缺省=老客户端，不校验。",
+            "in": "query",
+            "name": "baseSequence",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "x-i18n-en": "R16 dual cursor: start of the replayable window (inclusive) from the last synced; omitted = old client, not validated."
           }
         ],
         "responses": {
@@ -140934,6 +143708,100 @@
         ]
       }
     },
+    "/builtin-apps/bindings": {
+      "get": {
+        "description": "只返回当前 JWT 用户自己的绑定，不接受调用方传入的用户标识。",
+        "operationId": "BuiltinAppBindingController_listBindings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinAppBindingListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出当前用户的内置 App 绑定（每个 appId 取最新 applied revision）",
+        "tags": [
+          "Builtin Apps"
+        ],
+        "x-i18n-en": {
+          "description": "Returns only the JWT user's own bindings; accepts no caller-supplied user identifier.",
+          "summary": "List the current user's built-in app bindings (latest applied revision per appId)"
+        }
+      },
+      "post": {
+        "description": "请求体只接受 operationId / revision / appId / sessionId / capabilities 五个字段；夹带 owner/agent/session/chat 等未声明字段回 invalid。回执四态：applied / conflict（回吐 currentRevision）/ missing（会话不存在或越权）/ invalid。",
+        "operationId": "BuiltinAppBindingController_bind",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinAppBindingReceiptDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "绑定内置 App 到自己的员工会话（operationId 幂等 + revision 乐观并发）",
+        "tags": [
+          "Builtin Apps"
+        ],
+        "x-i18n-en": {
+          "description": "The request body accepts only the five fields operationId / revision / appId / sessionId / capabilities; undeclared fields such as owner/agent/session/chat return invalid. Four receipt states: applied / conflict (returns currentRevision) / missing (session nonexistent or unauthorized) / invalid.",
+          "summary": "Bind a built-in app to your own employee session (operationId idempotency + revision optimistic concurrency)"
+        }
+      }
+    },
+    "/builtin-apps/manifest": {
+      "get": {
+        "description": "清单随宿主版本发布，只暴露公开能力 id；不返回任何内部实现或密钥。",
+        "operationId": "BuiltinAppBindingController_manifest",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinAppManifestDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "内置 App 清单（宿主可信、id 不可变、不可卸载）",
+        "tags": [
+          "Builtin Apps"
+        ],
+        "x-i18n-en": {
+          "description": "The manifest ships with the host version and exposes only public capability ids; no internal implementation or secrets are returned.",
+          "summary": "Built-in app manifest (host-trusted, immutable id, cannot be uninstalled)"
+        }
+      }
+    },
     "/bulk-ops/delegations": {
       "post": {
         "description": "仅取消待接收状态、且当前用户为发起人（或管理员）的委派单；逐项校验，失败项带原因。预览模式不落库。",
@@ -143438,6 +146306,689 @@
         "x-i18n-en": {
           "summary": "Roll back a normal change with drift protection, secret-key whitelist, and concurrency-safe double-rollback prevention"
         }
+      }
+    },
+    "/chat-groups": {
+      "get": {
+        "description": "Visible groups: active members, creator, or ADMIN. Sorted by lastMessageAt desc nulls last, then updatedAt desc.",
+        "operationId": "GroupChatController_listGroups",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List visible chat groups with unread counts",
+        "tags": [
+          "Chat Groups"
+        ]
+      },
+      "post": {
+        "description": "Creator is added automatically as a human member. Employees are resolved by UUID and must not be archived.",
+        "operationId": "GroupChatController_createGroup",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChatGroupDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid chat group payload"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Create a chat group with human and digital-employee members",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}": {
+      "get": {
+        "operationId": "GroupChatController_getGroupDetail",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Chat group not found or caller lacks access"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get chat group detail with members and unread count",
+        "tags": [
+          "Chat Groups"
+        ]
+      },
+      "patch": {
+        "operationId": "GroupChatController_updateGroup",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChatGroupDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupDetailDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update chat group name or description",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/archive": {
+      "post": {
+        "operationId": "GroupChatController_archiveGroup",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupDetailDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Archive a chat group (read-only)",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/members": {
+      "post": {
+        "operationId": "GroupChatController_addMember",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddChatGroupMemberDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Unknown member reference"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Add (or reactivate) a human or digital-employee member",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/members/{memberKey}": {
+      "delete": {
+        "operationId": "GroupChatController_removeMember",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "user:<id> or employee:<uuid>",
+            "in": "path",
+            "name": "memberKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Remove a member (soft: active=false)",
+        "tags": [
+          "Chat Groups"
+        ]
+      },
+      "patch": {
+        "operationId": "GroupChatController_updateMember",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "user:<id> or employee:<uuid>",
+            "in": "path",
+            "name": "memberKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChatGroupMemberDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupMemberDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Group member not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update a member's listen mode, notification level, or active flag",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/messages": {
+      "get": {
+        "description": "Returns messages ascending by seq. Whisper messages are visible only to the sender and listed recipients. q filters content (case-insensitive).",
+        "operationId": "GroupChatController_listMessages",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "只取 seq 大于该值的消息",
+            "in": "query",
+            "name": "afterSeq",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Only take messages with seq greater than this value"
+          },
+          {
+            "description": "只取 seq 小于该值的消息",
+            "in": "query",
+            "name": "beforeSeq",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "x-i18n-en": "Only take messages with seq less than this value"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "type": "number"
+            }
+          },
+          {
+            "description": "按正文模糊搜索",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "x-i18n-en": "Fuzzy search on message body"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupMessageListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List visible group messages with cursor pagination",
+        "tags": [
+          "Chat Groups"
+        ]
+      },
+      "post": {
+        "description": "Writes the human message and any synchronous employee replies (AI or deterministic offline fallback). mode=notice messages never wake anyone.",
+        "operationId": "GroupChatController_postMessage",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostChatGroupMessageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostChatGroupMessageResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid message payload or unknown member keys"
+          },
+          "403": {
+            "description": "Caller is not an active human member"
+          },
+          "409": {
+            "description": "Chat group is archived"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Post a human message; wakes mentioned/active digital employees and returns their replies",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/messages/{messageId}/delegate": {
+      "post": {
+        "description": "Both fromEmployeeId and toEmployeeId must be active employee members of the group. Keeps the pending → accept human gate.",
+        "operationId": "GroupChatController_delegateMessage",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group message UUID",
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegateChatGroupMessageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegateChatGroupMessageResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Group or message not found"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Convert a group message into a pending delegation between two group employees",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/read-cursor": {
+      "get": {
+        "operationId": "GroupChatController_getReadCursor",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupReadCursorDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Read the caller's group read cursor and unread count",
+        "tags": [
+          "Chat Groups"
+        ]
+      },
+      "post": {
+        "operationId": "GroupChatController_ackReadCursor",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckChatGroupReadDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupReadCursorDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Acknowledge the read cursor (GREATEST, monotonic, idempotent)",
+        "tags": [
+          "Chat Groups"
+        ]
+      }
+    },
+    "/chat-groups/{id}/recipients/preview": {
+      "post": {
+        "operationId": "GroupChatController_previewRecipients",
+        "parameters": [
+          {
+            "description": "Chat group UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewChatGroupRecipientsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatGroupRecipientPreviewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Preview which members would be woken by a draft message",
+        "tags": [
+          "Chat Groups"
+        ]
       }
     },
     "/compliance-checks/runs": {
@@ -147249,6 +150800,173 @@
         ]
       }
     },
+    "/employee-deliveries": {
+      "get": {
+        "description": "Filters: delegationId / sourceKind / sourceRef / limit (<=50). ADMIN sees all; other users only see replies of delegations they proposed or hold an active grant on.",
+        "operationId": "EmployeeDeliveryController_list",
+        "parameters": [
+          {
+            "description": "按委派单过滤",
+            "in": "query",
+            "name": "delegationId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by delegation"
+          },
+          {
+            "description": "按来源类型过滤",
+            "in": "query",
+            "name": "sourceKind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "chat_group",
+                "employee_session"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by source type"
+          },
+          {
+            "description": "按来源会话 id 过滤",
+            "in": "query",
+            "name": "sourceRef",
+            "required": false,
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by source session id"
+          },
+          {
+            "description": "返回条数上限（≤50）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "type": "number"
+            },
+            "x-i18n-en": "Rows returned at most (≤50)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeliveryReplyListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List delivery replies visible to the caller",
+        "tags": [
+          "Employee Delivery"
+        ]
+      },
+      "post": {
+        "description": "The delegation must be visible and completed. Idempotent per (delegationId, sourceKind, sourceRef): a duplicate returns duplicated=true and does not insert another group message.",
+        "operationId": "EmployeeDeliveryController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeDeliveryReplyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateEmployeeDeliveryReplyResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid sourceRef for the given sourceKind"
+          },
+          "404": {
+            "description": "Delegation not found or not visible"
+          },
+          "409": {
+            "description": "Delegation is not completed yet"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Push a completed delegation's delivery card back to its source conversation",
+        "tags": [
+          "Employee Delivery"
+        ]
+      }
+    },
+    "/employee-deliveries/{id}/notice/replay": {
+      "post": {
+        "description": "Only chat_group sources with noticeStatus pending/failed can be replayed. A reply already in sent state returns duplicated=true without posting another group message; concurrent replays are serialized by a conditional status claim (409 while in progress).",
+        "operationId": "EmployeeDeliveryController_replayNotice",
+        "parameters": [
+          {
+            "description": "Delivery reply UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayEmployeeDeliveryNoticeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Delivery reply not found or not visible"
+          },
+          "409": {
+            "description": "Source has no group notice channel, or replay already in progress"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replay a failed delivery group notice idempotently",
+        "tags": [
+          "Employee Delivery"
+        ]
+      }
+    },
     "/employee-desk": {
       "get": {
         "operationId": "EmployeeDeskController_listDesk",
@@ -147793,6 +151511,45 @@
         ],
         "x-i18n-en": {
           "summary": "Request employee grant access"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/day": {
+      "get": {
+        "operationId": "EmployeeDeskController_getDay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDayDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工的一天：在岗 / 工作项 / 待审批 / 交付 / 能力健康 / 成本聚合",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee's day: on-duty / work items / pending approvals / deliveries / capability health / cost aggregation"
         }
       }
     },
@@ -149822,6 +153579,97 @@
         ],
         "x-i18n-en": {
           "summary": "Reject a grant request (only pending requests can be rejected)"
+        }
+      }
+    },
+    "/employee-onboarding/draft": {
+      "post": {
+        "operationId": "EmployeeOnboardingController_createDraft",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardingDraftDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeOnboardingDraftDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "根据一句话岗位描述生成数字员工草稿卡（AI + 规则兜底）",
+        "tags": [
+          "Employee Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Generate a digital employee draft card from a one-sentence job description (AI with rule-based fallback)"
+        }
+      }
+    },
+    "/employee-onboarding/draft/{draftId}/apply": {
+      "post": {
+        "operationId": "EmployeeOnboardingController_applyDraft",
+        "parameters": [
+          {
+            "description": "草稿签名令牌（base64url.base64url）",
+            "in": "path",
+            "name": "draftId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Draft signature token (base64url.base64url)"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyOnboardingDraftDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyOnboardingDraftResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "确认草稿：创建 draft 员工 + draft 版本（不发布、不授权）",
+        "tags": [
+          "Employee Onboarding"
+        ],
+        "x-i18n-en": {
+          "summary": "Confirm the draft: create a draft employee + draft version (no publication, no grants)"
         }
       }
     },
@@ -177104,6 +180952,131 @@
         }
       }
     },
+    "/personal-automation-schedules/session": {
+      "get": {
+        "description": "强制 automation.employeeSessionId === sessionId 且规则归当前用户；会话不存在或越权一律 404。",
+        "operationId": "PersonalAutomationScheduleController_listSessionSchedules",
+        "parameters": [
+          {
+            "description": "调用者所在员工会话 ID",
+            "in": "query",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Employee session ID of the caller"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionScheduleListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出当前用户在本员工会话内创建的定时（只认调用者自己的会话）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "Requires automation.employeeSessionId === sessionId and the rule to belong to the current user; nonexistent or unauthorized both return 404.",
+          "summary": "List the schedules the current user created in this employee session (only the caller's own session)"
+        }
+      },
+      "post": {
+        "description": "每会话活跃上限 50 条；拒绝没有下一次落点的 cron；创建即预排下一次 run 并冻结触发快照。",
+        "operationId": "PersonalAutomationScheduleController_createSessionSchedule",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeSessionScheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionScheduleViewDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "在员工会话内创建回流定时（到期送回原会话，不新建会话）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "description": "At most 50 active schedules per session; cron expressions without a next fire point are rejected; creation pre-schedules the next run and freezes the trigger snapshot.",
+          "summary": "Create a return schedule inside an employee session (delivered back to the same session when due; no new session)"
+        }
+      }
+    },
+    "/personal-automation-schedules/session/{sessionId}/{id}": {
+      "delete": {
+        "operationId": "PersonalAutomationScheduleController_cancelSessionSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已取消",
+            "x-i18n-en": "Cancelled"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消本员工会话内的一条定时（跨会话 / 非本人 / 不存在同形 404）",
+        "tags": [
+          "Personal Automations"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel one schedule inside this employee session (cross-session / not owner / nonexistent all return the same 404)"
+        }
+      }
+    },
     "/personal-automation-schedules/{id}/run": {
       "post": {
         "description": "推进 nextRunAt 并分发一次 schedule 事件；执行失败记 failed 摘要并返回 200（不抛 500）。",
@@ -179439,6 +183412,158 @@
         ]
       }
     },
+    "/retention/closures": {
+      "post": {
+        "description": "subjectType 支持 user（数字 id）/ employee（uuid）/ task（uuid）；同一 idempotencyKey + 相同内容返回同一操作，异内容 400；同主体已有进行中的 delete 操作 409。",
+        "operationId": "ClosureOperationsController_start",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartClosureDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureOperationViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DATA_RETENTION_FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "启动一次受控数据导出/销毁操作（仅 ADMIN，按 idempotencyKey 幂等）",
+        "tags": [
+          "Data Retention"
+        ],
+        "x-i18n-en": {
+          "description": "subjectType supports user (numeric id) / employee (uuid) / task (uuid); the same idempotencyKey + same content returns the same operation, different content returns 400; an in-progress delete operation for the same subject returns 409.",
+          "summary": "Start a controlled data export/destroy operation (ADMIN only, idempotent on idempotencyKey)"
+        }
+      }
+    },
+    "/retention/closures/{id}": {
+      "get": {
+        "description": "返回步骤链、下一步、检查点、首份备份引用与完成摘要。",
+        "operationId": "ClosureOperationsController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureOperationViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DATA_RETENTION_FORBIDDEN"
+          },
+          "404": {
+            "description": "DATA_RETENTION_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取受控数据导出/销毁操作状态（仅 ADMIN）",
+        "tags": [
+          "Data Retention"
+        ],
+        "x-i18n-en": {
+          "description": "Returns the step chain, next step, checkpoints, first backup reference and completion summary.",
+          "summary": "Read the status of a controlled data export/destroy operation (ADMIN only)"
+        }
+      }
+    },
+    "/retention/closures/{id}/advance": {
+      "post": {
+        "description": "只在下一个尚未完成的步骤上执行（backup → purge → verify → finalize；export 为 backup → collect → finalize）；已完成则原样返回。步骤失败会把该步标未完成，再次调用沿原操作重试。",
+        "operationId": "ClosureOperationsController_advance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvanceClosureDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureOperationViewDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "DATA_RETENTION_FORBIDDEN"
+          },
+          "404": {
+            "description": "DATA_RETENTION_NOT_FOUND"
+          },
+          "409": {
+            "description": "DATA_RETENTION_INVALID_STATE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "幂等推进一步受控导出/销毁检查点（仅 ADMIN）",
+        "tags": [
+          "Data Retention"
+        ],
+        "x-i18n-en": {
+          "description": "Runs only on the next incomplete step (backup → purge → verify → finalize; export is backup → collect → finalize); returns as-is when already complete. A failed step marks that step incomplete, and calling again retries along the original operation.",
+          "summary": "Idempotently advance a controlled export/destroy checkpoint (ADMIN only)"
+        }
+      }
+    },
     "/retention/holds": {
       "get": {
         "description": "active 优先、创建时间倒序；已解除的历史单保留留痕。",
@@ -179977,6 +184102,140 @@
         ]
       }
     },
+    "/roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate": {
+      "post": {
+        "description": "Requires a persisted Decision Minutes action item with ownerEmployeeId. Creates (or returns the existing) pending delegation via EmployeeDelegationService.propose; repeated calls return the same delegation id. The pending→accept human acceptance gate is preserved.",
+        "operationId": "RoundtableController_delegateActionItem",
+        "parameters": [
+          {
+            "description": "Roundtable room UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Persisted Decision Minutes content SHA-256 (64-char lowercase hex)",
+            "in": "path",
+            "name": "conclusionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Decision Minutes action item id (for example act-1)",
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegateRoundtableActionItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegateRoundtableActionItemResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Roundtable room or action item not found, or caller lacks access"
+          },
+          "409": {
+            "description": "Roundtable not concluded, conclusionId mismatch, or delegation service unavailable"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Convert a concluded roundtable action item into a pending delegation (idempotent)",
+        "tags": [
+          "Employee Roundtables"
+        ]
+      }
+    },
+    "/roundtables/{id}/employee-messages": {
+      "post": {
+        "description": "R16 write-side rule: digital-employee group messages must declare toMemberIds explicitly ([] = notice-only, no wake). Missing recipients, self-wake and unknown recipients are rejected. Wake ids are computed by the same selectWakeRecipients predicate as the preview endpoint.",
+        "operationId": "RoundtableController_postEmployeeMessage",
+        "parameters": [
+          {
+            "description": "Roundtable room UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostRoundtableEmployeeMessageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundtableEmployeeMessageResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid payload, missing recipients, self-wake or unknown recipient"
+          },
+          "403": {
+            "description": "Only seated digital employees can post employee messages"
+          },
+          "404": {
+            "description": "Roundtable room not found or caller lacks access"
+          },
+          "409": {
+            "description": "Roundtable room is not active"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Post a digital employee group message (recipients-required)",
+        "tags": [
+          "Employee Roundtables"
+        ]
+      }
+    },
     "/roundtables/{id}/messages": {
       "post": {
         "description": "Scrubs message content, resolves dispatch targets via moderatorMode/@mentions, updates participant dispatch statuses & latencies, appends specialist turns strictly from the shared transcript, and enforces maxRounds.",
@@ -180071,6 +184330,129 @@
           }
         ],
         "summary": "Read persisted Decision Minutes or synthesize a live scrubbed preview",
+        "tags": [
+          "Employee Roundtables"
+        ]
+      }
+    },
+    "/roundtables/{id}/participants/{employeeId}": {
+      "patch": {
+        "description": "R16 seat persistence: sets listen_mode (passive|active) and/or notification_level (all|important|none) for one seated digital employee. Requires ADMIN or room creator. At least one field is required.",
+        "operationId": "RoundtableController_updateSeat",
+        "parameters": [
+          {
+            "description": "Roundtable room UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Seated employee UUID",
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoundtableSeatDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundtableParticipantDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid seat settings or empty patch"
+          },
+          "403": {
+            "description": "Only ADMIN or the roundtable creator can update seats"
+          },
+          "404": {
+            "description": "Roundtable room / participant not found or caller lacks access"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update a roundtable seat's listening / notification level",
+        "tags": [
+          "Employee Roundtables"
+        ]
+      }
+    },
+    "/roundtables/{id}/recipients/preview": {
+      "post": {
+        "description": "Projects the seated participants into a wake roster and returns who would be woken by the same selectWakeRecipients predicate used on write paths. No rows are written and no turn is dispatched. Incomplete rosters (unknown member ids / empty roster) return incomplete=true and omit activeIds.",
+        "operationId": "RoundtableController_previewRecipients",
+        "parameters": [
+          {
+            "description": "Roundtable room UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRoundtableRecipientsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundtableRecipientPreviewResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid preview payload"
+          },
+          "404": {
+            "description": "Roundtable room not found or caller lacks access"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Read-only recipient preview for a prospective roundtable message",
         "tags": [
           "Employee Roundtables"
         ]
