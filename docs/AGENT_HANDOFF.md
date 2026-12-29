@@ -14,6 +14,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 66 可恢复性一公里：降级结构化 / 连接三态 / 桌面终态页 / 员工的一天入口）
+
+- **编排**：R79（Wave 64+65）收口并分批提交后，lead 立 Round 80 目标「可恢复性一公里」并并行派 4 路实现 fork（U1–U4，写域互斥）；U3 因 PI_AI_ERROR 中断一次，send_message 原地重跑成功；四片均红→绿自证，lead 自跑复核后按片分 4 个提交（e9959bb49 / c3914a87f / 4810c0026 / 6e49bb31e）。
+- **U1 降级结构化（admin-api `modules/search/` + admin-web 命令面板 · 12 文件）**：新 `search-degradation.util.ts` 纯函数（`timeout → warning/retry`，其余 `source_query_failed → degraded/retry`）；DTO 增 `FacetedSearchDegradationDto` 与可选 `degradations`（`degradedKinds` 原样保留向后兼容）；`CommandPaletteFacetBar` 渲染原因 + 重试按钮（≥24×24，走既有 `retrySearch`），旧后端缺字段回退旧文案且不显示重试；shell 语言组 +3 key。
+- **U2 统一连接三态（admin-web `src/components/connection/**` + WorkbenchCenter）**：`connection-status.ts`（三态判据 + 2s 去抖 + 自动恢复预算）、`useConnectionStatus`（navigator.onLine + 1s 时钟）、`ConnectionIndicator.tsx`；自动重试 [5,15,30]s 3 次封顶转 manualOnly；替换旧 reconnect-reason chip，同一时刻只一条连接提示（工作台级测试）；workbench 语言组 +13 对 key；`make ui-audit TARGET=web PAGES=workbench` 6 clean。
+- **U3 桌面 D-6 + D-7（executor-desktop `src/renderer/**` · 10 文件）**：新 `employee-session-terminal.ts` 纯函数 + `SessionTerminalNotice.tsx` —— 会话已删/无权/登录失效渲染整面终态页（原因 + 返回会话列表/重新登录），不展示旧缓存、不再订阅；`needs-you-model.ts` `classifyNeedsYouDecideFailure` 分流：已失效（已被处置/不存在/不属于会话）→ 移除条目并主动重拉服务端审批真值，网络/5xx → 保留 + 可重试；employee.selftest 16 passed、needs-you.selftest 161 checks。
+- **U4 员工的一天入口（admin-web `pages/EmployeeDetailPage.tsx` + css + 测试 · 5 文件）**：员工详情页头部原生 `<Link>`（`data-testid="employee-day-entry"`，可键盘聚焦）→ `/employee-desk/<id>/day`；employeeDetail 语言组 +1 key。
+- **验收（AGENTS §4.4 第 2 级 + 离线几何探针）**：admin-api tsc 0 + jest `modules/search` 30 passed；admin-web tsc 0 + vitest connection+workbench+employee-list+day-entry **12 files / 60 passed**；desktop `typecheck:renderer` / `test:main` / `test:renderer` / `lint:renderer` 全 0；守卫：migration-symmetry · index-drift · module-cycles(1) · web-type-drift · check-migrations(403，下一可用 1790000000465) · audit-doc(395 actions/89 域) · i18n units(102) · web lint:i18n(9517 键 / zh-en 11985) · check-docs 10/10 全绿。
+- **未覆盖 / 后续**：未跑真 PG / 真 Nest / 真 Electron / 真浏览器；openapi.json / api-types 待活体刷新；`workbench-mentions.degradedKinds` 第二处未同型；群列表轮询未退避；桌面 D-8 读游标、D-3 凭据保险库渲染层未消费；workbench 扩面 5 条基线红仍在（workbench-employee-desk 4 条 role=alert 多元素 + rail-recovery 1）；U2 的 lastSyncedAt 生产未传；`check-enum-drift` 未覆盖枚举 EMPLOYEE_SESSION_SCHEDULER（builtin-app-manifest.ts:44，Wave 60 既有）。**Round 81 已派发**：V1 桌面 D-8 读游标 + rail 未读 · V2 桌面 D-3 凭据保险库只读诊断面 · V3 workbench 5 条基线红清零 · V4 ui-audit 新页 interactions + 重签 baseline。
+
 ## 本次交接（2026-12-30 · Wave 65 极端链路批 2：可恢复性四片 + ui-audit 新页）
 
 - **编排**：接 Wave 64 批 1（S1–S4）之后，lead 并行派 4 路实现 fork（G/H/I/J，写域互斥）+ 1 路探针（E / W-9）+ 1 路台账收口；R79 至此共 8 实现片 + W-9，全部未提交。

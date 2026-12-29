@@ -446,5 +446,6 @@
 
 - 2026-12-30：Wave 64 极端链路与恢复（批 1 四片）——S1 群消息幂等（迁移 1790000000463，clientMessageId）、S2 交付回执态 + 幂等重放（迁移 1790000000464，审计 employee_delivery.notice_replay，POST /api/employee-deliveries/:id/notice/replay）、S3 桌面消费 lost/resync 双游标契约、S4 Web 工作台消费 lostReason/readCursor；验收与未覆盖见 AGENT_HANDOFF Wave 64。
 - 2026-12-30：Wave 65 极端链路批 2（四片）+ W-9 探针——G 桌面队列接线 + needsYou 陈旧标识（MessageQueuePanel connected/awaitingConfirmIds 生产接线；聚合返 {items,stale,lastError,lastFetchedAt,refresh}）、H 会话流鉴权流内复核（agent-stream-authz-recheck.ts，挂 15s 心跳，撤销/删除 → error 帧 AGENT_SESSION_NOT_FOUND，终态静默收尾，复核失败连续 5 次 DEPENDENCY_UNAVAILABLE）、I 群聊轮询退避 5→10→15s + seq 缺口检测与回捞（chatGroupResilience.ts）、J 草稿过期复用 VALIDATION_FAILED+params.reason=DRAFT_EXPIRED/DRAFT_INVALID + 前端「重新生成草稿」、W-9 ui-audit fixtures 22→25 页（204 例 0 err）；无新迁移；验收与未覆盖见 AGENT_HANDOFF Wave 65。
+- 2026-12-30：Wave 66 可恢复性一公里（Round 80 四片）——U1 分面搜索降级结构化 degradations{kind,reason,severity,repair}（degradedKinds 保留）+ 搜索降级条可重试；U2 中台统一连接三态指示器（去抖 / 自动恢复封顶转人工 / 手动重试）；U3 桌面会话不可访问终态页 + 审批裁决失败分流自愈（失效→重拉真值，网络→可重试）；U4 员工详情页「员工的一天」入口；无新迁移；验收与未覆盖见 AGENT_HANDOFF Wave 66。
 - 2026-12-29：Wave 60 补登迁移 1790000000457 / 458 / 459。
 - 2026-12 之前的变更日志与分轮记录已归档：[archive/plans/plan-claims-changelog-2026-12.md](archive/plans/plan-claims-changelog-2026-12.md)。
