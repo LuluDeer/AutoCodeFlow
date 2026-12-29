@@ -75,6 +75,16 @@ const ZH = {
   'employee.session.emptySteps': '会话已创建，等待员工开始处理…',
   'employee.session.summary': '结果摘要',
   'employee.session.errorLabel': '错误',
+  // R80-U3（D-6）：会话不可访问的终态页（已删 / 无权 / 登录失效）。
+  'employee.session.terminal.badge': '会话不可用',
+  'employee.session.terminal.gone.title': '这个会话已不存在',
+  'employee.session.terminal.gone.body': '它可能已在其他设备被删除，或你已无权访问。',
+  'employee.session.terminal.forbidden.title': '你已无权访问这个会话',
+  'employee.session.terminal.forbidden.body': '访问权限可能已被撤销或转交。请返回会话列表选择其它会话。',
+  'employee.session.terminal.auth.title': '登录状态已失效',
+  'employee.session.terminal.auth.body': '请重新连接中台后再打开这个会话。',
+  'employee.session.terminal.back': '返回会话列表',
+  'employee.session.terminal.relogin': '重新登录',
   'employee.session.waitingFor': (v: string | number | boolean) => `等待：${v}`,
   // R68-C2（Wave 32）：等待原因三态的人话（`waitingKind` 由中台派生）。
   // 「在等你」与「系统自己会走」必须能一眼分开——同屏出现时这是唯一的区分点。
@@ -258,6 +268,16 @@ const EN = {
   'employee.session.emptySteps': 'Session created; waiting for the employee to start…',
   'employee.session.summary': 'Result summary',
   'employee.session.errorLabel': 'Error',
+  // R80-U3 (D-6): terminal page for inaccessible sessions (deleted / forbidden / signed out).
+  'employee.session.terminal.badge': 'Session unavailable',
+  'employee.session.terminal.gone.title': 'This session no longer exists',
+  'employee.session.terminal.gone.body': 'It may have been deleted on another device, or you no longer have access.',
+  'employee.session.terminal.forbidden.title': 'You no longer have access to this session',
+  'employee.session.terminal.forbidden.body': 'Access may have been revoked or handed over. Go back to the session list and pick another one.',
+  'employee.session.terminal.auth.title': 'Your sign-in has expired',
+  'employee.session.terminal.auth.body': 'Reconnect to the platform, then open this session again.',
+  'employee.session.terminal.back': 'Back to sessions',
+  'employee.session.terminal.relogin': 'Sign in again',
   'employee.session.waitingFor': (v: string | number | boolean) => `Waiting: ${v}`,
   // R68-C2（Wave 32）：waitingFor three states — "waiting on you" vs "it will retry by itself".
   'employee.session.waitingApproval': 'Waiting for your approval to continue',

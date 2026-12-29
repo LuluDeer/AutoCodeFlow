@@ -541,6 +541,63 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   eq(byTestId(noRetryTree, 'needs-you-stale-retry').length, 0, '没有 onRetry 不渲染假重试按钮');
 }
 
+// ── R80-U3（D-7）：裁决失败分流（已失效 → 对齐真值并移除该条；网络 → 保留可重试）──
+{
+  eq(model.classifyNeedsYouDecideFailure('审批单 a1 已被处置（当前状态：granted）——审批结论只能有一个'), 'stale', '已被处置 → stale');
+  eq(model.classifyNeedsYouDecideFailure('审批单 a1 不存在'), 'stale', '不存在 → stale');
+  eq(model.classifyNeedsYouDecideFailure('审批单不属于会话 s1'), 'stale', '不属于会话 → stale');
+  eq(model.classifyNeedsYouDecideFailure('审批单已失效'), 'stale', '已失效 → stale');
+  eq(model.classifyNeedsYouDecideFailure('网络请求失败：fetch failed'), 'transient', '网络失败 → transient');
+  eq(model.classifyNeedsYouDecideFailure('请求超时 (30000ms)'), 'transient', '超时 → transient');
+  eq(model.classifyNeedsYouDecideFailure('HTTP 502'), 'transient', '5xx → transient');
+  eq(model.classifyNeedsYouDecideFailure('权限不足'), 'transient', '普通失败 → transient');
+  eq(model.classifyNeedsYouDecideFailure(''), 'transient', '空错误 → transient');
+  eq(model.classifyNeedsYouDecideFailure(null), 'transient', 'null 错误 → transient');
+}
+{
+  // 已失效：裁决失败 → 触发真值对齐 + 该条从视图移除
+  slots.length = 0;
+  let refreshCalls = 0;
+  const staleItems = [item({ id: 'a1', sessionId: 's1', createdAt: at(0) })];
+  const staleProps = {
+    items: staleItems,
+    open: true,
+    onDecide: async () => ({ ok: false, error: '审批单 a1 已被处置（当前状态：granted）——审批结论只能有一个' }),
+    onRefreshTruth: () => { refreshCalls += 1; },
+  };
+  renderPanel(staleProps);
+  byTestId(tree, 'needs-you-detail-toggle-session:s1')[0].props.onClick();
+  renderPanel(staleProps);
+  byTestId(tree, 'needs-you-allow-session:s1')[0].props.onClick();
+  await flush();
+  renderPanel(staleProps);
+  eq(refreshCalls, 1, '已失效失败 → 触发一次真值对齐');
+  eq(byTestId(tree, 'needs-you-row-session:s1').length, 0, '已失效条目从视图移除');
+  eq(byTestId(tree, 'needs-you-list').length, 0, '移除后无残留行');
+}
+{
+  // 网络/5xx：保留条目 + 可重试提示，且不触发真值对齐
+  slots.length = 0;
+  let refreshCalls = 0;
+  const netItems = [item({ id: 'a1', sessionId: 's1', createdAt: at(0) })];
+  const netProps = {
+    items: netItems,
+    open: true,
+    onDecide: async () => ({ ok: false, error: '网络请求失败：fetch failed' }),
+    onRefreshTruth: () => { refreshCalls += 1; },
+  };
+  renderPanel(netProps);
+  byTestId(tree, 'needs-you-detail-toggle-session:s1')[0].props.onClick();
+  renderPanel(netProps);
+  byTestId(tree, 'needs-you-allow-session:s1')[0].props.onClick();
+  await flush();
+  renderPanel(netProps);
+  eq(refreshCalls, 0, '网络失败不触发真值对齐');
+  eq(byTestId(tree, 'needs-you-row-session:s1').length, 1, '网络失败条目保留');
+  ok(textOf(byTestId(tree, 'needs-you-error-session:s1')[0]).includes('网络请求失败'), '网络失败原因可见');
+  eq(byTestId(tree, 'needs-you-allow-session:s1').length, 1, '仍可重试');
+}
+
 // ── 样式守卫：零裸 hex + 消费新令牌 ─────────────────────────────────────────
 // ── 既有审批桥适配器：allow_once → grant / reject_once → deny ───────────────
 {

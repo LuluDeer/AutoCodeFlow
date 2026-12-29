@@ -263,4 +263,55 @@ test('组件护栏：非 active 不发请求、术语不暴露、Enter 发送', 
   check(moduleSrc.includes('setData(null)'), '记忆面切换员工应清理旧数据防串号');
 });
 
+// ── R80-U3（D-6）：会话不可访问的终态判定 + 终态页接线 ──────────────────────
+const terminal = loadTsModule(resolve(here, 'employee-session-terminal.ts'));
+test('R80-U3 终态分类：404/403/401 三类，可重试错误不误判', () => {
+  check(terminal.classifySessionTerminalFailure('Agent 会话 6f1a 不存在') === 'gone', '会话不存在 → gone');
+  check(terminal.classifySessionTerminalFailure('SSE 建连失败（HTTP 404）') === 'gone', 'HTTP 404 → gone');
+  check(terminal.classifySessionTerminalFailure('Agent session 6f1a not found') === 'gone', 'en not found → gone');
+  check(terminal.classifySessionTerminalFailure('SSE 建连失败（HTTP 403）') === 'forbidden', 'HTTP 403 → forbidden');
+  check(terminal.classifySessionTerminalFailure('会话访问权限已失效') === 'forbidden', '权限失效 → forbidden');
+  check(terminal.classifySessionTerminalFailure('未登录或会话已失效') === 'auth', '未登录 → auth');
+  check(terminal.classifySessionTerminalFailure('登录态已失效，请重新登录') === 'auth', '登录态失效 → auth');
+  check(terminal.classifySessionTerminalFailure('网络请求失败：fetch failed') === null, '网络失败不判终态');
+  check(terminal.classifySessionTerminalFailure('请求超时 (30000ms)') === null, '超时不判终态');
+  check(terminal.classifySessionTerminalFailure('HTTP 500') === null, '5xx 不判终态');
+  check(terminal.classifySessionTerminalFailure('事件流读取失败') === null, '一般读取失败不判终态');
+  check(terminal.classifySessionTerminalFailure('无法确认会话访问权限，事件流已结束') === null, '503 复核失败不判终态');
+  check(terminal.classifySessionTerminalFailure('') === null && terminal.classifySessionTerminalFailure(null) === null, '空值不判终态');
+});
+test('R80-U3 终态后不再订阅流 / 不再轮询（纯判据）', () => {
+  const base = { active: true, status: 'running', terminal: false, terminalKind: null };
+  check(terminal.shouldOpenSessionStream(base) === true, '正常活跃会话应订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, terminalKind: 'gone' }) === false, '终态后不得再订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, terminalKind: 'forbidden' }) === false, '无权终态不得再订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, terminalKind: 'auth' }) === false, '登录失效终态不得再订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, terminal: true }) === false, '会话状态终态不得订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, status: null }) === false, '无 detail 不订阅');
+  check(terminal.shouldOpenSessionStream({ ...base, active: false }) === false, '非 active 不订阅');
+});
+test('R80-U3 终态页文案三态齐全（zh/en 成对，不回落键名）', () => {
+  for (const kind of ['gone', 'forbidden', 'auth']) {
+    const view = terminal.sessionTerminalView(kind);
+    check(typeof view.titleKey === 'string' && texts.EMPLOYEE_TEXTS.zh[view.titleKey], `${kind} title 缺 zh 文案`);
+    check(texts.EMPLOYEE_TEXTS.en[view.titleKey], `${kind} title 缺 en 文案`);
+    check(texts.EMPLOYEE_TEXTS.zh[view.bodyKey], `${kind} body 缺 zh 文案`);
+    check(texts.EMPLOYEE_TEXTS.en[view.bodyKey], `${kind} body 缺 en 文案`);
+  }
+  check(terminal.sessionTerminalView('gone').primary === 'back', 'gone 主操作返回列表');
+  check(terminal.sessionTerminalView('auth').primary === 'relogin', 'auth 主操作重新登录');
+  check(texts.EMPLOYEE_TEXTS.zh['employee.session.terminal.back'], '缺返回操作文案');
+});
+test('R80-U3 终态接线护栏：SessionPane 判终态、整面终态页、停订阅停轮询', () => {
+  const pane = readFileSync(resolve(here, 'SessionPane.tsx'), 'utf8');
+  check(pane.includes('classifySessionTerminalFailure'), 'SessionPane 未接终态分类');
+  check(pane.includes('SessionTerminalNotice'), 'SessionPane 未渲染终态页');
+  check(pane.includes('terminalKind !== null'), 'SessionPane 终态后未短路渲染/轮询');
+  check(pane.includes('shouldOpenSessionStream({ active, status, terminal, terminalKind })'), 'SSE 订阅未按终态门禁');
+  check(pane.includes('onBackToList'), '终态页缺返回会话列表动作');
+  const notice = readFileSync(resolve(here, 'SessionTerminalNotice.tsx'), 'utf8');
+  check(notice.includes('role="alert"'), '终态页应有 alert 语义');
+  check(notice.includes('EMPLOYEE_SESSION_TERMINAL_TESTID'), '终态页缺测试锚');
+});
+
 console.log(`employee selftest: ${passed} passed`);

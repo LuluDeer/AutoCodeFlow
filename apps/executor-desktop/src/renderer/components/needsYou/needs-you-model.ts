@@ -296,6 +296,37 @@ export function nextNeedsYouRowState(
   }
 }
 
+// ── R80-U3（D-7）：裁决失败的失效 / 可重试分流 ──────────────────────────────
+
+/**
+ * 裁决失败的两类（只按服务端真正回传的错误文案分，不猜 HTTP 状态码）：
+ *  - `stale`：审批单已被处置 / 不存在 / 不属于该会话 —— 重试没有意义，
+ *    正确动作是立刻重新拉服务端审批真值对齐（该条随之消失或变为已处置）；
+ *  - `transient`：网络失败 / 超时 / 5xx / 其它未知 —— 条目保留、允许重试。
+ */
+export type NeedsYouDecideFailureKind = 'stale' | 'transient';
+
+const STALE_DECIDE_PATTERNS: readonly RegExp[] = [
+  /已被处置|已被处理|已经处置|已被决定/,
+  /不存在/,
+  /不属于会话/,
+  /已失效|已过期/,
+  /already\s+(?:been\s+)?decided/i,
+  /not\s*found/i,
+  /expired/i,
+];
+
+export function classifyNeedsYouDecideFailure(error: unknown): NeedsYouDecideFailureKind {
+  const text =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : '';
+  if (text.trim() === '') return 'transient';
+  return STALE_DECIDE_PATTERNS.some((re) => re.test(text)) ? 'stale' : 'transient';
+}
+
 /** 行在内的显示态：本地提交成功优先于折叠行聚合态（折叠行里可能还有其它等待项）。 */
 export function needsYouDisplayStatus(
   rowStatus: NeedsYouStatus,

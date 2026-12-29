@@ -732,6 +732,8 @@ export default function EmployeeCenter({
               onStatusChange={onSessionStatus}
               focusSeq={focusSeq ?? null}
               hideTitle
+              // R80-U3（D-6）：终态页的「返回会话列表」主操作（复用既有新会话入口回到列表）。
+              onBackToList={onNewSession}
             />
           ) : (
             <div className="shrink-0 px-4 pb-4 pt-2">

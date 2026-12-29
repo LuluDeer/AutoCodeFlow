@@ -12,6 +12,7 @@ import '../../styles/needs-you.css';
 import { needsYouT } from './texts-needs-you';
 import {
   canDecideNeedsYou,
+  classifyNeedsYouDecideFailure,
   foldNeedsYouItems,
   markNeedsYouSeen,
   needsYouDisplayStatus,
@@ -54,6 +55,8 @@ export interface NeedsYouPanelProps {
   stale?: boolean;
   /** R79：陈旧提示条上的「重试」（重新读取各来源）。 */
   onRetry?: () => void;
+  /** R80-U3（D-7）：裁决被判「已失效」后请求重新对齐服务端审批真值。 */
+  onRefreshTruth?: () => void;
   className?: string;
 }
 
@@ -91,21 +94,28 @@ export function NeedsYouPanel({
   open = true,
   stale = false,
   onRetry,
+  onRefreshTruth,
   className,
 }: NeedsYouPanelProps): React.JSX.Element {
   const [localSeen, setLocalSeen] = useState<string[]>(() => [...(seenIds ?? [])]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [rowStates, setRowStates] = useState<Record<string, NeedsYouRowState>>({});
+  /** R80-U3（D-7）：裁决被判「已失效」的条目 id —— 先从视图移除，等真值刷新对齐。 */
+  const [goneIds, setGoneIds] = useState<string[]>([]);
   const effectiveSeen = seenIds ?? localSeen;
+  const visibleItems = useMemo(
+    () => items.filter((it) => Boolean(it) && !goneIds.includes(it.id)),
+    [items, goneIds],
+  );
 
   const unreadSet = useMemo(
-    () => toNeedsYouSeenSet(needsYouUnreadIds(items, effectiveSeen)),
-    [items, effectiveSeen],
+    () => toNeedsYouSeenSet(needsYouUnreadIds(visibleItems, effectiveSeen)),
+    [visibleItems, effectiveSeen],
   );
-  const groups = useMemo(() => foldNeedsYouItems(items), [items]);
+  const groups = useMemo(() => foldNeedsYouItems(visibleItems), [visibleItems]);
   const unreadCount = useMemo(
-    () => items.reduce((sum, item) => (item && unreadSet.has(item.id) ? sum + 1 : sum), 0),
-    [items, unreadSet],
+    () => visibleItems.reduce((sum, item) => (item && unreadSet.has(item.id) ? sum + 1 : sum), 0),
+    [visibleItems, unreadSet],
   );
 
   function applySeen(next: string[]): void {
@@ -124,6 +134,18 @@ export function NeedsYouPanel({
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
+  /** R80-U3（D-7）：已失效的审批单 —— 从视图移除并请求重新对齐服务端真值。 */
+  function dropStaleRow(row: NeedsYouFoldedRow, target: NeedsYouItem): void {
+    setGoneIds((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
+    setRowStates((prev) => {
+      if (!(row.key in prev)) return prev;
+      const next = { ...prev };
+      delete next[row.key];
+      return next;
+    });
+    onRefreshTruth?.();
+  }
+
   async function submitDecision(row: NeedsYouFoldedRow, decision: NeedsYouDecision): Promise<void> {
     if (!onDecide) return;
     const current = rowStates[row.key] ?? needsYouRowStateOf(row.status);
@@ -134,6 +156,11 @@ export function NeedsYouPanel({
       const result = await onDecide(target, decision);
       const ok = typeof result === 'boolean' ? result : result.ok === true;
       const error = typeof result === 'boolean' ? undefined : result.error;
+      if (!ok && classifyNeedsYouDecideFailure(error) === 'stale') {
+        // 已失效（已被处置 / 不存在）：重试没有意义 —— 移除该条并请求真值对齐。
+        dropStaleRow(row, target);
+        return;
+      }
       setRowStates((prev) => {
         const base = prev[row.key] ?? current;
         return {
@@ -145,6 +172,10 @@ export function NeedsYouPanel({
       });
     } catch (err: unknown) {
       const message = err instanceof Error && err.message ? err.message : needsYouT('needsYou.error.generic');
+      if (classifyNeedsYouDecideFailure(message) === 'stale') {
+        dropStaleRow(row, target);
+        return;
+      }
       setRowStates((prev) => ({
         ...prev,
         [row.key]: nextNeedsYouRowState(prev[row.key] ?? current, { type: 'failed', message }),
@@ -319,7 +350,7 @@ export function NeedsYouPanel({
           className="wb-needs-you__btn"
           data-testid="needs-you-mark-all-read"
           disabled={unreadCount === 0}
-          onClick={() => markIdsRead(items.map((item) => needsYouSeenKeyOf(item)))}
+          onClick={() => markIdsRead(visibleItems.map((item) => needsYouSeenKeyOf(item)))}
         >
           {needsYouT('needsYou.markAllRead')}
         </button>

@@ -1194,6 +1194,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
             onOpenSession={(id) => c.core.handleSelect(id)}
             stale={needsYouStale}
             onRetry={needsYouAgg.refresh}
+            onRefreshTruth={needsYouAgg.refresh}
           />
         </div>
       ) : null}

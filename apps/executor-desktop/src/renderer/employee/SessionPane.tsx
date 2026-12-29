@@ -93,6 +93,15 @@ import { SessionFindBar } from './SessionFindBar';
 import { SessionStreamStatus } from './SessionStreamStatus';
 import { SessionStreamLostNotice } from './SessionStreamLostNotice';
 import { streamLostNotice } from './employee-stream-lost-view';
+// R80-U3（D-6）：会话不可访问的终态判定与终态页（已删 / 无权 / 登录失效）。
+import {
+  classifySessionTerminalFailure,
+  shouldOpenSessionStream,
+  type SessionTerminalKind,
+} from './employee-session-terminal';
+import { SessionTerminalNotice } from './SessionTerminalNotice';
+import { classifyNeedsYouDecideFailure } from '../components/needsYou/needs-you-model';
+import { requestTabSwitch } from '../tab-switch';
 import { useEmployeeSessionFocus } from './employee-session-focus';
 import {
   deriveSessionQueueLine,
@@ -234,6 +243,8 @@ export interface SessionPaneProps {
   focusSeq?: number | null;
   /** 宿主（EmployeeCenter）已渲染唯一会话标题栏时隐藏重复标题，只保留紧凑状态与动作条。 */
   hideTitle?: boolean;
+  /** R80-U3（D-6）：终态页「返回会话列表」主操作（宿主把打开的会话关掉回到列表）。 */
+  onBackToList?: () => void;
 }
 
 export default function SessionPane({
@@ -245,6 +256,7 @@ export default function SessionPane({
   onStatusChange,
   focusSeq,
   hideTitle = false,
+  onBackToList,
 }: SessionPaneProps): React.JSX.Element {
   const [stream, setStream] = useState<EmployeeStreamState>(() => emptyEmployeeStreamState());
   const streamRef = useRef<EmployeeStreamState>(stream);
@@ -287,6 +299,8 @@ export default function SessionPane({
   const [folds, setFolds] = useState<ContextFoldLoadResult>({ kind: 'unavailable' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** R80-U3（D-6）：会话不可访问的终态（已删 / 无权 / 登录失效）；null = 无此事实。 */
+  const [terminalKind, setTerminalKind] = useState<SessionTerminalKind | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [steerDraft, setSteerDraft] = useState('');
@@ -410,7 +424,7 @@ export default function SessionPane({
   const [queueFacts, setQueueFacts] = useState<EmployeeSessionQueueFacts | null>(null);
   const [queueProbeFailed, setQueueProbeFailed] = useState(false);
   useEffect(() => {
-    if (!active || status === null || !SESSION_QUEUE_STATUSES.includes(status)) {
+    if (terminalKind !== null || !active || status === null || !SESSION_QUEUE_STATUSES.includes(status)) {
       setQueueFacts(null);
       setQueueProbeFailed(false);
       return undefined;
@@ -428,7 +442,7 @@ export default function SessionPane({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [active, sessionId, status]);
+  }, [active, sessionId, status, terminalKind]);
   const queueLine = deriveSessionQueueLine({
     status,
     facts: queueFacts,
@@ -487,6 +501,8 @@ export default function SessionPane({
       // 服务端 detail 是权威：整拉后丢弃流式草稿（后续 delta 会重新累积）。
       applyStream({ ...streamRef.current, detail: next, streaming: '' });
       setError(null);
+      // R80-U3（D-6）：成功取到 detail ⇒ 之前判过的终态事实作废（如权限恢复）。
+      setTerminalKind(null);
       // 新鲜 detail 到手 → 撤掉「本机缓存」提示（不论它来自首屏预读还是失败托底）。
       setShowingCache(false);
       // C13：成功一次就写回缓存；内容未变则跳过（写入本身 fire-and-forget，失败忽略）。
@@ -501,7 +517,17 @@ export default function SessionPane({
       }
     } catch (err) {
       if (!aliveRef.current) return;
-      setError(api.employeeErrorMessage(err));
+      const message = api.employeeErrorMessage(err);
+      // R80-U3（D-6）：404 会话已删 / 403 权限撤销 / 401 登录失效 → 终态页。
+      // 不再用旧缓存冒充正常（跳过 fillFromCache），也不再把错误降到一行提示。
+      const kind = classifySessionTerminalFailure(message);
+      if (kind) {
+        setTerminalKind(kind);
+        setError(null);
+        setShowingCache(false);
+        return;
+      }
+      setError(message);
       // 没有任何 detail 可显示 → 用本机缓存托底（提示条会说明“这是缓存”）。
       if (streamRef.current.detail === null) await fillFromCache();
     }
@@ -570,6 +596,7 @@ export default function SessionPane({
     setHistoryError(null);
     setArtifacts(null);
     setShowingCache(false);
+    setTerminalKind(null);
     if (!active) return;
     setLoading(true);
     void (async () => {
@@ -597,6 +624,11 @@ export default function SessionPane({
       } else if (frame.kind === 'lost') {
         // R79：服务端宣告流失去上游 ⇒ 立即降级到轮询兜底（不等失败计数爬坡）。
         setSse(markStreamInterrupted);
+      } else if (frame.kind === 'error') {
+        // R80-U3（D-6）：主进程终态流错误（401/403/404）与服务端鉴权复核的
+        // error 帧都走这里 —— 分类成终态页，不在界面上留「还在跑」的假象。
+        const kind = classifySessionTerminalFailure(frame.message);
+        if (kind) setTerminalKind(kind);
       }
 
       const current = streamRef.current;
@@ -617,7 +649,7 @@ export default function SessionPane({
   );
 
   // SSE 生命周期：active 且非终态才订阅；离开/切会话/终态 → stop。
-  const streamEligible = active && status !== null && !terminal;
+  const streamEligible = shouldOpenSessionStream({ active, status, terminal, terminalKind });
   useEffect(() => {
     if (!streamEligible) return undefined;
     const subscription = subscribeEmployeeSessionStream(sessionId, {
@@ -631,12 +663,13 @@ export default function SessionPane({
   // 轮询兜底：未 synced，或 SSE 连续失败 3 次 → 恢复 3s 轮询。
   const pollFallback = shouldPollAfterStreamFailure(sse);
   useEffect(() => {
+    if (terminalKind !== null) return undefined;
     if (!shouldPollDetail(active, status) || !pollFallback) return undefined;
     const timer = window.setInterval(() => {
       void refresh();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [active, status, refresh, pollFallback]);
+  }, [active, status, refresh, pollFallback, terminalKind]);
 
   // C5：连接健康态 → 会话头那一行（`null` = 不占位）。
   const streamStatus = useMemo(() => streamConnectionStatus(sse), [sse]);
@@ -782,12 +815,29 @@ export default function SessionPane({
       await refresh();
       return true;
     } catch (err) {
-      if (aliveRef.current) setError(api.employeeErrorMessage(err));
+      const message = api.employeeErrorMessage(err);
+      if (aliveRef.current) setError(message);
+      // R80-U3（D-7）：裁决被判「已失效」（已被处置 / 不存在）→ 立刻重拉审批真值
+      // 对齐（该条随服务端列表消失），不把它留在可反复重试的错误态里。
+      if (classifyNeedsYouDecideFailure(message) === 'stale') void refresh();
       return false;
     } finally {
       if (aliveRef.current) setBusy(null);
     }
   };
+
+  // R80-U3（D-6）：会话不可访问 ⇒ 整面终态页（不展示旧缓存/旧消息冒充正常）。
+  if (terminalKind !== null) {
+    return (
+      <div ref={paneRootRef} className="flex min-h-0 flex-1 flex-col" data-testid="employee-session-pane">
+        <SessionTerminalNotice
+          kind={terminalKind}
+          onBackToList={onBackToList}
+          onRelogin={() => requestTabSwitch('console')}
+        />
+      </div>
+    );
+  }
 
   return (
     <div ref={paneRootRef} className="flex min-h-0 flex-1 flex-col" data-testid="employee-session-pane">
