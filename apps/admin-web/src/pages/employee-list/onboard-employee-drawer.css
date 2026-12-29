@@ -1,0 +1,7 @@
+/* W63-5 · 一句话雇员工抽屉：底部动作行右对齐换行。 */
+.onboard-employee-drawer__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}

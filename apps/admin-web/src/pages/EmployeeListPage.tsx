@@ -17,6 +17,7 @@ import {
   LockOutlined,
   SearchOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,7 @@ import PageHeader from '../components/PageHeader';
 import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
+import OnboardEmployeeDrawer from './employee-list/OnboardEmployeeDrawer';
 import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
 // S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
 import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
@@ -162,6 +164,7 @@ export default function EmployeeListPage() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [onboardOpen, setOnboardOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<EmployeeStatus | undefined>();
@@ -312,6 +315,15 @@ export default function EmployeeListPage() {
                 loading={loading}
               />
             )}
+            <Button
+              icon={<ThunderboltOutlined aria-hidden />}
+              title={t('empList.onboard.button')}
+              aria-label={t('empList.onboard.button')}
+              data-testid="employee-list-onboard-btn"
+              onClick={() => setOnboardOpen(true)}
+            >
+              {!isMobile && t('empList.onboard.button')}
+            </Button>
             <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setModalOpen(true)}>
               {t('empList.create')}
             </Button>
@@ -400,6 +412,12 @@ export default function EmployeeListPage() {
         saving={saving}
         onOk={handleCreate}
         onCancel={() => setModalOpen(false)}
+      />
+      <OnboardEmployeeDrawer
+        open={onboardOpen}
+        projectId={backendProjectId}
+        onClose={() => setOnboardOpen(false)}
+        onCreated={(employeeId) => nav(`/employees/${employeeId}`)}
       />
       {skillMatrixOpen ? (
         <Suspense fallback={null}>

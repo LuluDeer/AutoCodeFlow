@@ -63,6 +63,8 @@ export type I18nUnit =
   | 'personalAutomationSchedules'
   | 'operationQuality'
   | 'chatGroups'
+  | 'employeeDay'
+  | 'employeeOnboarding'
   | 'shell'
   | 'shared'
   | 'rest'
@@ -168,6 +170,8 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   personalAutomationSchedules: () => import('../locales/groups/bundle/personalAutomationSchedules'),
   operationQuality: () => import('../locales/groups/bundle/operationQuality'),
   chatGroups: () => import('../locales/groups/bundle/chatGroups'),
+  employeeDay: () => import('../locales/groups/bundle/employeeDay'),
+  employeeOnboarding: () => import('../locales/groups/bundle/employeeOnboarding'),
   shared: () => import('../locales/groups/bundle/shared'),
   rest: () => import('../locales/groups/bundle/rest'),
   sso: () => import('../locales/groups/bundle/sso'),

@@ -257,9 +257,13 @@ export const router = createBrowserRouter(
           path: 'employees',
           element: (
             <RequireAdmin>
-              {gatedPage(['employeeList'], () => import('./pages/EmployeeListPage'))}
+              {gatedPage(['employeeList', 'employeeOnboarding'], () => import('./pages/EmployeeListPage'))}
             </RequireAdmin>
           ),
+        },
+        {
+          path: 'employee-desk/:employeeId/day',
+          element: gatedPage(['employeeDay'], () => import('./pages/employee-day/EmployeeDayPage')),
         },
         {
           path: 'employees/:id',

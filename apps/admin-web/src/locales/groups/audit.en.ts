@@ -407,6 +407,8 @@ export default {
   'audit.action.chat_group_member_update': 'Update chat group member',
   'audit.action.chat_group_archive': 'Archive chat group',
   'audit.action.chat_group_message_delegate': 'Convert chat group message to delegation',
+  'audit.action.employee_delivery_reply': 'Employee delivery: Reply to source conversation',
+  'audit.action.employee_onboarding_apply': 'Employee onboarding: Apply draft',
   'audit.action.data_retention_closure_advance': 'Advance controlled data closure checkpoint',
   'audit.action.data_retention_closure_start': 'Start controlled data closure operation',
   'audit.action.kb_retrieval_chunks_rebuilt': 'Rebuild knowledge doc chunks',

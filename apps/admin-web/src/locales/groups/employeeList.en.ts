@@ -79,4 +79,5 @@ export default {
   'empList.grantRequests.batch.notePlaceholder': 'Add a batch decision note (max 500 characters)',
   'empList.grantRequests.batch.partial': '{{succeeded}} succeeded / {{failed}} failed',
   'empList.grantRequests.batch.failedCodes': 'Failure codes: {{codes}}',
+  'empList.onboard.button': 'Hire with one sentence',
 };

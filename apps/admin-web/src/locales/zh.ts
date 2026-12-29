@@ -72,6 +72,8 @@ import personalAutomations from './groups/personalAutomations.zh';
 import personalAutomationSchedules from './groups/personalAutomationSchedules.zh';
 import operationQuality from './groups/operationQuality.zh';
 import chatGroups from './groups/chatGroups.zh';
+import employeeDay from './groups/employeeDay.zh';
+import employeeOnboarding from './groups/employeeOnboarding.zh';
 import shell from './groups/shell.zh';
 import shared from './groups/shared.zh';
 import rest from './groups/rest.zh';
@@ -214,4 +216,6 @@ export default {
   ...personalAutomationSchedules,
   ...operationQuality,
   ...chatGroups,
+  ...employeeDay,
+  ...employeeOnboarding,
 } as const;

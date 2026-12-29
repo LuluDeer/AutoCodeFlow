@@ -80,4 +80,5 @@ export default {
   'empList.grantRequests.batch.notePlaceholder': '填写批量审批备注，最多 500 字',
   'empList.grantRequests.batch.partial': '成功 {{succeeded}} / 失败 {{failed}}',
   'empList.grantRequests.batch.failedCodes': '失败码：{{codes}}',
+  'empList.onboard.button': '一句话雇员工',
 };

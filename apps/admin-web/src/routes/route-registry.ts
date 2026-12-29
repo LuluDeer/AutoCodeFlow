@@ -543,6 +543,14 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: true,
   },
   {
+    path: '/employee-desk/:employeeId/day',
+    labelKey: 'nav.employeesDetail',
+    descriptionKey: 'palette.pageNav.employeesDesc',
+    sidebar: false,
+    palette: false,
+    adminOnly: true,
+  },
+  {
     path: '/employees/:id',
     labelKey: 'nav.employeesDetail',
     descriptionKey: 'palette.pageNav.employeesDesc',

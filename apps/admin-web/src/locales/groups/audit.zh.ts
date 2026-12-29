@@ -402,6 +402,8 @@ export default {
   'audit.action.chat_group_member_update': '更新群聊成员',
   'audit.action.chat_group_archive': '归档群聊',
   'audit.action.chat_group_message_delegate': '群聊消息转为委派',
+  'audit.action.employee_delivery_reply': '交付回推·回写原会话',
+  'audit.action.employee_onboarding_apply': '一句话雇员工·确认创建草稿',
   'audit.action.data_retention_closure_advance': '推进受控数据销毁检查点',
   'audit.action.data_retention_closure_start': '启动受控数据销毁操作',
   'audit.action.kb_retrieval_chunks_rebuilt': '重建知识文档分块',
