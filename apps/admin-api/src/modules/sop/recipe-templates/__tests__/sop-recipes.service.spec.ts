@@ -736,6 +736,122 @@ describe("SopRecipesService", () => {
     expect(builtinInst.sopDraft.title).toContain("v3.1.0");
   });
 
+  it("previews recipe import params and applies draft overrides without tracking usage", async () => {
+    const h = createHarness();
+    h.addMembership(OWNER_USER.id, PROJECT_A, "editor");
+    const created = await h.service.createRecipe(
+      makeCustomRecipeInput(),
+      OWNER_USER,
+    );
+    h.recipes[0].usageCount = 3;
+    h.saveSpy.mockClear();
+    const auditCount = h.auditLogs.length;
+
+    const options = {
+      params: {
+        cluster_name: null,
+        environment: " PROD ",
+        dry_run_only: false,
+        extra: "ignored",
+      },
+      titleOverride: "  Drill {{cluster_name}} / {{environment}}  ",
+    };
+    const preview = await h.service.dryRunRecipe(
+      created.slug,
+      { ...options, slugPrefix: " Ops / Wave 58 " },
+      OWNER_USER,
+    );
+    expect(preview).toMatchObject({
+      valid: true,
+      renderedTitle: "Drill pg-primary-01 / prod",
+      suggestedSlug: "ops-wave-58-db-failover-drill-prod",
+    });
+    expect(preview.resolvedParams).toEqual({
+      cluster_name: "pg-primary-01",
+      environment: "prod",
+      dry_run_only: false,
+    });
+    expect(preview.warnings).toContainEqual(
+      expect.objectContaining({ code: "PARAM_UNKNOWN", paramKey: "extra" }),
+    );
+    expect(preview.draftPreview).toMatchObject({
+      title: preview.renderedTitle,
+      slug: preview.suggestedSlug,
+    });
+    expect(preview.renderedSteps[0].instruction).toContain(
+      "dry_run_only=false",
+    );
+    expect(h.auditLogs).toHaveLength(auditCount);
+
+    const slugOverride = "db-failover-import-review";
+    const applicationId = "22222222-2222-4222-8222-222222222222";
+    const inst = await h.service.instantiateDraft(
+      created.id,
+      { ...options, slugOverride, applicationId, trackUsage: false },
+      OWNER_USER,
+    );
+    expect(inst.sopDraft).toEqual({
+      ...preview.draftPreview,
+      slug: slugOverride,
+      applicationId,
+    });
+    expect(inst.usageCount).toBe(3);
+    expect(inst.usageCountIncremented).toBe(false);
+    expect(h.recipes).toMatchObject([{ id: created.id, usageCount: 3 }]);
+    expect(h.saveSpy).not.toHaveBeenCalled();
+    expect(h.incrementSpy).not.toHaveBeenCalled();
+    expect(h.auditLogs.slice(auditCount)).toMatchObject([
+      {
+        userId: OWNER_USER.id,
+        action: "sop_recipe.instantiate",
+        resource: "sop_recipe_template",
+        resourceId: created.id,
+        result: "success",
+        detail: { suggestedSlug: slugOverride, usageCountIncremented: false },
+      },
+    ]);
+  });
+
+  it.each([
+    {
+      field: "slugOverride",
+      dto: { slugOverride: "invalid_slug" },
+      detail: "slugOverride must match /^[a-z0-9][a-z0-9-]{0,127}$/.",
+    },
+    {
+      field: "applicationId",
+      dto: { applicationId: "not-a-uuid" },
+      detail: "applicationId must be a valid UUID.",
+    },
+  ])(
+    "rejects invalid recipe import $field before successful writes",
+    async ({ dto, detail }) => {
+      const h = createHarness();
+      h.addMembership(OWNER_USER.id, PROJECT_A, "editor");
+      const created = await h.service.createRecipe(
+        makeCustomRecipeInput(),
+        OWNER_USER,
+      );
+      h.saveSpy.mockClear();
+
+      await expect(
+        h.service.instantiateDraft(created.id, dto, OWNER_USER),
+      ).rejects.toMatchObject({
+        errorCode: "STATUS_BAD_REQUEST",
+        params: { detail },
+      });
+      expect(h.saveSpy).not.toHaveBeenCalled();
+      expect(h.incrementSpy).not.toHaveBeenCalled();
+      expect(h.recipes).toMatchObject([{ id: created.id, usageCount: 0 }]);
+      expect(h.auditLogs).not.toContainEqual(
+        expect.objectContaining({
+          action: "sop_recipe.instantiate",
+          result: "success",
+        }),
+      );
+    },
+  );
+
   it("accepts DEFAULT_PROJECT_ID in DTOs via @IsUuidShape()", async () => {
     const queryDto = plainToInstance(ListSopRecipesQueryDto, {
       projectId: DEFAULT_PROJECT_ID,
