@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**300** 个 controller 文件，**250** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**302** 个 controller 文件，**252** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -321,6 +321,20 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 | POST | `/employee-grant-requests/batch-reject` | JWT+ADMIN | 批量拒绝（同形 body；成功项 `{id,status:'rejected'}` 无 grantId；失败项同上；不建 grant，逐条写 `employee.grant.request.reject` 审计） |
 
 > 审批成功后（事务提交 + 审计之后）**best-effort** 写一条站内通知：approve 的 kind=`employee.grant.request.approved`、reject 的 kind=`employee.grant.request.rejected`，payload `{requestId,employeeId,grantId?,note?,decidedBy}`（grantId 仅 approve 有，note 仅提供时写入）。通知失败只 warn，不改变审批响应、grant 或审计；详见下方「站内通知收件箱」。
+
+## 交付回流（employee-deliveries，[Wave 63 契约](../../plan/digital-employee-closeloop-v1.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-deliveries` | JWT | 交付回推记录（`delegationId?` `sourceKind?` `sourceRef?` `limit?≤50`；ADMIN 全量，普通用户按委派可见性过滤） |
+| POST | `/employee-deliveries` | JWT | 为已完成委派生成交付回推：`{delegationId, sourceKind, sourceRef, sourceMemberKey?, summary?, deliverableIds?}`；chat_group 来源向群内插 system/notice 消息（不唤醒）；重复请求 `duplicated=true`；审计 `employee_delivery.reply` |
+
+## 一句话雇员工（employee-onboarding，[Wave 63 契约](../../plan/digital-employee-closeloop-v1.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/employee-onboarding/draft` | JWT | 自然语言岗位描述 `{description ≤2000, projectId?}` → 员工草稿卡（能力 key 来自 Capability 表；AI 不可用走确定性启发式 `source=heuristic`）；`draftId` 为 HMAC 无状态令牌（≤30 分钟） |
+| POST | `/employee-onboarding/draft/:draftId/apply` | JWT | 确认草稿：`{confirmName?, acceptCapabilityKeys?}` → 创建 draft 员工 + draft 版本（不发布、不写授权申请）；返回 `{employeeId, versionId, pendingGrants}`；未知能力 key 400 零写入；审计 `employee_onboarding.apply` |
 
 ## 站内通知收件箱（user-notifications，[通知中心 v1 契约](../../plan/notification-inbox-v1.md)）
 

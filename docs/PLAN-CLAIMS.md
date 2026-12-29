@@ -431,12 +431,13 @@
 | 1790000000453 | AddApplicationShares | ApplicationModule | 应用成员分享表 `application_shares`（application_id/user_id 唯一、viewer/editor 角色、索引全在 DDL）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000454 | AddAgentApprovalModifiedArgs | AgentModule | Wave 59 审批行内改参：`agent_approvals` 增 nullable jsonb `modifiedArgs` 列（批准时生效参数快照，与条件 UPDATE 同写、审计前后脱敏摘要）；up/down IF [NOT] EXISTS 逆序对称、无新索引（下一可用时间戳：`1790000000455`） |
 | 1790000000455 | AddRoundtableDelegationLinks | RoundtableModule | Wave 59 圆桌决议 actionItem → 待受理委派闭环：`employee_delegations` 增可空 `roundtable_project_id`/`roundtable_room_id`/`roundtable_turn_id`/`roundtable_action_item_id` 与部分唯一约束 `uq_employee_delegations_roundtable_action_item`（项目空值按 `NULLS NOT DISTINCT` 参与幂等）；up/down 逆序对称 |
-| 1790000000456 | AddPersonalAutomationEmployeeSession | PersonalAutomationsModule | Wave 59 员工定时回流：`personal_automations` 增可空 uuid `employee_session_id` + CHECK 仅 `triggerType='schedule'` 可绑定 + `idx_personal_automations_employee_session`；复用既有 `claimDueSchedules`，到期把 `triggerConfig.prompt` 送回原会话不新建会话；up/down 对称（下一可用时间戳：`1790000000457`） |
+| 1790000000456 | AddPersonalAutomationEmployeeSession | PersonalAutomationsModule | Wave 59 员工定时回流：`personal_automations` 增可空 uuid `employee_session_id` + CHECK 仅 `triggerType='schedule'` 可绑定 + 命名索引；复用 `claimDueSchedules` 把 prompt 送回原会话；up/down 对称 |
 | 1790000000457 | AddAgentSessionReadCursors | AgentModule | Wave 60 会话级 read-cursor：agent_session_read_cursors（PK (session_id, subject_key)、CHECK 非负）；synced.readCursor + GET/POST read-cursor；up/down 对称 |
 | 1790000000458 | AddBuiltinAppOperations | PersonalAutomationsModule | Wave 60 预装 App 绑定：builtin_app_operations + 部分唯一 applied_revision；up/down 对称 |
 | 1790000000459 | AddClosureOperations | DataRetentionModule | Wave 60 受控销毁：closure_operations + memory/kb_docs/task_executions 已退役主体写入栅栏（P0001）；up/down 对称 |
 | 1790000000460 | AddRoundtableSeatListening | RoundtableModule | Wave 61 群席位：roundtable_participants 增 listen_mode / notification_level + CHECK；up/down 对称幂等（下一可用 1790000000461） |
-| 1790000000461 | AddChatGroups | GroupChatModule | Wave 62 群聊 MVP：chat_groups / chat_group_members / chat_group_messages + 命名约束/索引；up/down 对称幂等（下一可用 1790000000462） |
+| 1790000000461 | AddChatGroups | GroupChatModule | Wave 62 群聊 MVP：chat_groups / chat_group_members / chat_group_messages + 命名约束/索引；up/down 对称幂等 |
+| 1790000000462 | AddEmployeeDeliveryReplies | EmployeeDeliveryModule | Wave 63 交付回流：employee_delivery_replies（唯一约束 uq_employee_delivery_replies_source）；up/down 对称幂等（下一可用 1790000000463） |
 
 
 ## 变更日志
