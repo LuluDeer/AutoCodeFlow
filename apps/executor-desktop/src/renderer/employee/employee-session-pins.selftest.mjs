@@ -465,6 +465,7 @@ function mountCenter(overrides = {}, storage = makeStorage()) {
     useEffect: (...args) => runner.hooks.useEffect(...args),
   };
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
     '@autocodeflow/workbench-ui': { WorkbenchEmptyState: () => null },

@@ -242,6 +242,7 @@ function loadApi(overrides = {}) {
   };
   globalThis.window = { electronAPI: { acfConsole: bridge } };
   return loadTsModule(resolve(here, 'api.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     '../ipc-error': { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err)) },
     '../acf-console/api': { getSession: async () => null },
     '../acf-console/types': {},
@@ -318,6 +319,7 @@ async function bridgeTest() {
   await testAsync('桥：preload 缺方法 → 可读桥接缺失错误，不炸树', async () => {
     globalThis.window = { electronAPI: { acfConsole: {} } };
     const broken = loadTsModule(resolve(here, 'api.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
       '../ipc-error': { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err)) },
       '../acf-console/api': { getSession: async () => null },
       '../acf-console/types': {},
@@ -462,6 +464,7 @@ async function hookHarness() {
   };
   const runner = makeHookRunner();
   const useEmployeeDesk = loadTsModule(resolve(here, 'useEmployeeDesk.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     './api': stubApi,
     './shared': { initialLoad: () => ({ data: null, loading: false, error: null }) },
@@ -636,6 +639,7 @@ async function componentHarness() {
     '../i18n': { resolveRendererLocale: () => 'zh' },
   });
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
     '@autocodeflow/workbench-ui': { WorkbenchEmptyState: stubComponent('WorkbenchEmptyState') },

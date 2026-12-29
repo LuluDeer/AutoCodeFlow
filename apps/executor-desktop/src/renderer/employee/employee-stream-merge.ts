@@ -17,6 +17,7 @@
  * 没有任何 assistant 正文、也没有工具调用」时，才把它当作当前在途正文。
  */
 import type { SessionDetailView, SessionStepView, SessionToolCallView } from './model';
+import { employeeUnreadFromCursor, normalizeReadCursor } from './employee-read-cursor';
 
 // ── 帧类型（与 main/acf-console/employee-stream.ts 逐字段对齐）──────────────
 
@@ -185,10 +186,20 @@ export interface EmployeeStreamState {
   streaming: string;
   /** R79：断流事实；null = 没收到过 `lost`（不等于健康，只说无此事实）。 */
   lost?: EmployeeStreamLostInfo | null;
+  /**
+   * R81-V1（D-8）：服务端 `synced.readCursor`（会话级读位点）。
+   * `null` = 未知（老服务端没下发 / 尚未 synced）——**不得当成 0**，否则会把未知未读误清。
+   */
+  readCursor: number | null;
 }
 
 export function emptyEmployeeStreamState(): EmployeeStreamState {
-  return { detail: null, lastSeq: 0, streaming: '', lost: null };
+  return { detail: null, lastSeq: 0, streaming: '', lost: null, readCursor: null };
+}
+
+/** R81-V1：本会话未读数；readCursor 未知 ⇒ null（不伪造 0，旧行为不变）。 */
+export function employeeStreamUnread(state: EmployeeStreamState): number | null {
+  return employeeUnreadFromCursor(state.lastSeq, state.readCursor ?? null);
 }
 
 export interface EmployeeStreamMergeResult {
@@ -244,11 +255,13 @@ function applySynced(
   // R79：服务端是 lost 事实的唯一来源——重连后的 synced 带原因才是「已恢复」，
   // 不带原因即说明服务端已清空该事实（终态落库或正常重连），不得把旧标识留在界面上。
   const lost = lostInfoFromSynced(frame);
-  if (!state.detail) return { state: { ...state, lastSeq, lost }, resync };
+  // R81-V1（D-8）：游标只认服务端下发的数字；缺省 ⇒ null（未知），不沿用/不伪造。
+  const readCursor = normalizeReadCursor(frame.readCursor);
+  if (!state.detail) return { state: { ...state, lastSeq, lost, readCursor }, resync };
   const detail = cloneDetail(state.detail);
   detail.session.status = frame.status;
   const streaming = TERMINAL_STATUSES.has(frame.status) ? '' : snapshotStreaming(detail, frame.snapshot);
-  return { state: { ...state, detail, lastSeq, streaming, lost }, resync };
+  return { state: { ...state, detail, lastSeq, streaming, lost, readCursor }, resync };
 }
 
 function applyDurable(

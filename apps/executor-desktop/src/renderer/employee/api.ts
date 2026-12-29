@@ -7,6 +7,10 @@
  * 登录态复用 acf-console 通道（getSession），不新开登录表单。
  */
 import { ipcErrorMessage } from '../ipc-error';
+import {
+  normalizeReadCursorView,
+  type ReadCursorView,
+} from './employee-read-cursor';
 import { getSession as consoleGetSession } from '../acf-console/api';
 import type { AcfSessionView } from '../acf-console/types';
 import {
@@ -326,6 +330,27 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
   const view = normalizeSessionDetail(await callData('employeeSessionDetail', [{ sessionId }]));
   if (!view) throw new Error(tEmployee('employee.error.badShape'));
   return view;
+}
+
+/**
+ * R81-V1（D-8）：读取当前登录主体在该会话的读位点与未读数。
+ * 响应形状不认识 ⇒ null（调用方按「未知」处理，不伪造 0）。
+ */
+export async function getSessionReadCursor(sessionId: string): Promise<ReadCursorView | null> {
+  const raw = await callData('employeeReadCursorGet', [{ sessionId }]);
+  return normalizeReadCursorView(raw);
+}
+
+/**
+ * R81-V1（D-8）：把读位点推进到 seq（服务端 GREATEST 单调、幂等）。
+ * 失败会 throw —— 调用方必须忽略失败且不得阻塞 UI（已读确认是尽力而为）。
+ */
+export async function ackSessionReadCursor(
+  sessionId: string,
+  seq: number,
+): Promise<ReadCursorView | null> {
+  const raw = await callData('employeeReadCursorAck', [{ sessionId, seq }]);
+  return normalizeReadCursorView(raw);
 }
 
 /**

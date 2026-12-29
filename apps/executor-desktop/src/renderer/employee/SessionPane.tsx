@@ -69,6 +69,7 @@ import {
   type EmployeeStreamState,
 } from './employee-stream-merge';
 import { subscribeEmployeeSessionStream } from './employee-stream-client';
+import { nextReadCursorAck } from './employee-read-cursor';
 import {
   applyStreamConnectionFrame,
   initialStreamConnectionState,
@@ -245,6 +246,11 @@ export interface SessionPaneProps {
   hideTitle?: boolean;
   /** R80-U3（D-6）：终态页「返回会话列表」主操作（宿主把打开的会话关掉回到列表）。 */
   onBackToList?: () => void;
+  /**
+   * R81-V1（D-8）：已读游标确认成功（宿主据此把该会话的未读徽标清零）。
+   * `unread` 为服务端回传的剩余未读数（形状不认识时为 null）。
+   */
+  onReadCursorAck?: (sessionId: string, lastReadSeq: number, unread: number | null) => void;
 }
 
 export default function SessionPane({
@@ -257,9 +263,12 @@ export default function SessionPane({
   focusSeq,
   hideTitle = false,
   onBackToList,
+  onReadCursorAck,
 }: SessionPaneProps): React.JSX.Element {
   const [stream, setStream] = useState<EmployeeStreamState>(() => emptyEmployeeStreamState());
   const streamRef = useRef<EmployeeStreamState>(stream);
+  /** R81-V1（D-8）：本会话已 ack 的最大 seq（单调：相同值不重发；切会话清零）。 */
+  const ackedReadSeqRef = useRef<number | null>(null);
   /**
    * C5：SSE 连接健康态。`live` / `failures` 的语义与 Wave 26 之前完全一致（
    * `shouldPollAfterStreamFailure` 的轮询兜底判据仍然读它们）；另外把主进程
@@ -586,6 +595,7 @@ export default function SessionPane({
     sessionRef.current = sessionId;
     statusRef.current = null;
     cacheSigRef.current = null;
+    ackedReadSeqRef.current = null;
     applyStream(emptyEmployeeStreamState());
     setSse(initialStreamConnectionState());
     setApprovals([]);
@@ -670,6 +680,31 @@ export default function SessionPane({
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [active, status, refresh, pollFallback, terminalKind]);
+
+  // R81-V1（D-8）：用户在会话里（active 且流已 synced）⇒ 尽力把读位点推进到 lastSeq。
+  // 失败静默（不阻塞 UI）；相同值不重发（单调）；切会话重置（见上方 effect）。
+  useEffect(() => {
+    if (!active || !sse.live) return;
+    const next = nextReadCursorAck(ackedReadSeqRef.current, stream.lastSeq);
+    if (next === null) return;
+    ackedReadSeqRef.current = next;
+    void api
+      .ackSessionReadCursor(sessionId, next)
+      .then((res) => {
+        if (!aliveRef.current || sessionRef.current !== sessionId) return;
+        const cursor = res?.lastReadSeq ?? next;
+        const current = streamRef.current;
+        if (current.readCursor !== cursor) {
+          const updated = { ...current, readCursor: cursor };
+          streamRef.current = updated;
+          setStream(updated);
+        }
+        onReadCursorAck?.(sessionId, cursor, res?.unread ?? null);
+      })
+      .catch(() => {
+        // 已读确认尽力而为：失败不提示、不阻塞；下次 lastSeq 前进时会再试。
+      });
+  }, [active, sse.live, stream.lastSeq, sessionId, onReadCursorAck]);
 
   // C5：连接健康态 → 会话头那一行（`null` = 不占位）。
   const streamStatus = useMemo(() => streamConnectionStatus(sse), [sse]);

@@ -33,6 +33,7 @@ import {
   validateSessionTitleDraft,
 } from './session-title';
 import { tSessionTitle } from './session-title-texts';
+import { mergeUnreadMap } from './employee-read-cursor';
 
 export type AuthState = 'unknown' | 'authed' | 'unauthed';
 
@@ -51,6 +52,9 @@ export function useEmployeeDesk(active: boolean) {
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
   const [sessionsLoadMoreError, setSessionsLoadMoreError] = useState<string | null>(null);
+  /** R81-V1（D-8）：会话 id → 未读数（缺项 = 未知，不显示徽标）。 */
+  const [unreadBySession, setUnreadBySession] = useState<Record<string, number>>({});
+  const unreadSeqRef = useRef(0);
   const [taskBoard, setTaskBoard] = useState<LoadState<TaskBoardItemView[]>>(initialLoad);
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -248,9 +252,47 @@ export function useEmployeeDesk(active: boolean) {
     setSessionsLoadMoreError(null);
   }, []);
 
+  /**
+   * R81-V1（D-8）：给已加载会话拉一次读游标（有界并发 4；失败/未知不写 —— 缺项 = 未知）。
+   * 不阻塞列表渲染；切员工/翻页时以最新 seq 为准丢弃过期响应。
+   */
+  const refreshUnread = useCallback(async (items: EmployeeSessionItemView[]) => {
+    const ids = items.slice(0, 30).map((item) => item.sessionId);
+    if (ids.length === 0) return;
+    const seq = ++unreadSeqRef.current;
+    const entries: { sessionId: string; unread: number | null }[] = [];
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < ids.length) {
+        const id = ids[cursor++];
+        try {
+          const view = await api.getSessionReadCursor(id);
+          entries.push({ sessionId: id, unread: view ? view.unread : null });
+        } catch {
+          entries.push({ sessionId: id, unread: null });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, () => worker()));
+    if (!aliveRef.current || unreadSeqRef.current !== seq) return;
+    setUnreadBySession((prev) => mergeUnreadMap(prev, entries));
+  }, []);
+
+  /** R81-V1（D-8）：已读游标确认成功 ⇒ 该会话未读清零（徽标消失）。 */
+  const markSessionRead = useCallback((sessionId: string) => {
+    setUnreadBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+
   const loadEmployeeSide = useCallback(async (employeeId: string) => {
     sessionsEmployeeRef.current = employeeId;
     resetSessionPaging();
+    unreadSeqRef.current += 1;
+    setUnreadBySession({});
     const seq = sessionsSeqRef.current;
     setSessions({ data: null, loading: true, error: null });
     setTaskBoard((prev) => ({ ...prev, loading: true, error: null }));
@@ -260,6 +302,7 @@ export function useEmployeeDesk(active: boolean) {
         sessionsPageRef.current = page.page;
         commitSessions(page.items, 0, page.total);
         setSessions({ data: page.items, loading: false, error: null });
+        void refreshUnread(page.items);
       }
     } catch (err) {
       if (aliveRef.current && sessionsSeqRef.current === seq) {
@@ -279,7 +322,7 @@ export function useEmployeeDesk(active: boolean) {
         }));
       }
     }
-  }, [commitSessions, resetSessionPaging]);
+  }, [commitSessions, resetSessionPaging, refreshUnread]);
 
   /**
    * 「加载更多」：向后端要下一页并合并去重，失败**保留旧列表**只置 loadMoreError
@@ -304,6 +347,7 @@ export function useEmployeeDesk(active: boolean) {
       const merged = mergeSessionPages(previous, page.items);
       commitSessions(merged, previous.length, page.total);
       setSessions((prev) => ({ ...prev, data: merged, error: null }));
+      void refreshUnread(page.items);
     } catch (err) {
       if (aliveRef.current && sessionsSeqRef.current === seq) {
         setSessionsLoadMoreError(api.employeeErrorMessage(err));
@@ -899,6 +943,9 @@ export function useEmployeeDesk(active: boolean) {
     sessionsHasMore,
     sessionsLoadingMore,
     sessionsLoadMoreError,
+    // R81-V1（D-8）：会话级未读（读游标）
+    unreadBySession,
+    markSessionRead,
     taskBoard,
     openSessionId,
     setOpenSessionId,

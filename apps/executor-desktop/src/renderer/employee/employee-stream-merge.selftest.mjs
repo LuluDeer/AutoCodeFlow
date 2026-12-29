@@ -29,7 +29,10 @@ function loadTsModule(file, deps = {}) {
   return mod.exports;
 }
 
-const merge = loadTsModule(resolve(here, 'employee-stream-merge.ts'));
+const readCursor = loadTsModule(resolve(here, 'employee-read-cursor.ts'));
+const merge = loadTsModule(resolve(here, 'employee-stream-merge.ts'), {
+  './employee-read-cursor': readCursor,
+});
 const client = loadTsModule(resolve(here, 'employee-stream-client.ts'), {
   './employee-stream-merge': merge,
 });
@@ -56,7 +59,7 @@ function baseDetail(status = 'running') {
 }
 
 function withDetail(detail, lastSeq = 0) {
-  return { detail, lastSeq, streaming: '' };
+  return { detail, lastSeq, streaming: '', readCursor: null };
 }
 
 let seqCounter = 100;
@@ -411,6 +414,56 @@ await test('R79：lost → 显式断流事实（不改 status）；synced.lostRe
   const zhKeys = Object.keys(lostTexts.EMPLOYEE_STREAM_LOST_TEXTS.zh).sort().join(',');
   const enKeys = Object.keys(enTexts.EMPLOYEE_STREAM_LOST_TEXTS.en).sort().join(',');
   check(zhKeys === enKeys, 'lost 文案 zh/en 键集必须一致');
+});
+
+// ── R81-V1（D-8）：read-cursor 消费（synced.readCursor → 未读推导）─────────────
+await test('R81-V1 readCursor：synced 带游标才算已知；缺省为未知（不得当 0）', () => {
+  const base = withDetail(baseDetail('running'), 10);
+  check(base.readCursor === null, '初始态 readCursor 应为 null（未知）');
+  const known = merge.reduceEmployeeStreamFrame(base, {
+    kind: 'synced', lastSeq: 10, status: 'running', activeStream: true, readCursor: 4,
+  });
+  check(known.state.readCursor === 4, 'synced.readCursor 应写进状态');
+  check(merge.employeeStreamUnread(known.state) === 6, 'lastSeq - readCursor = 6 条未读');
+  const covered = merge.reduceEmployeeStreamFrame(withDetail(baseDetail('running'), 4), {
+    kind: 'synced', lastSeq: 4, status: 'running', activeStream: true, readCursor: 4,
+  });
+  check(merge.employeeStreamUnread(covered.state) === 0, '游标覆盖到的事件不算未读');
+  const missing = merge.reduceEmployeeStreamFrame(known.state, {
+    kind: 'synced', lastSeq: 10, status: 'running', activeStream: true,
+  });
+  check(missing.state.readCursor === null, '缺 readCursor 的 synced ⇒ 未知（null），不沿用旧值');
+  check(merge.employeeStreamUnread(missing.state) === null, '未知游标 ⇒ 未读为 null（不伪造 0）');
+});
+
+await test('R81-V1 readCursor：纯函数（归一 / 徽标 / 单调 ack / 响应解析）', () => {
+  check(readCursor.normalizeReadCursor(undefined) === null, 'undefined ⇒ null');
+  check(readCursor.normalizeReadCursor(-1) === null, '负数 ⇒ null');
+  check(readCursor.normalizeReadCursor('4') === null, '字符串 ⇒ null');
+  check(readCursor.normalizeReadCursor(0) === 0, '0 是合法值（尚未读）');
+  check(readCursor.employeeUnreadFromCursor(10, 0) === 10, '游标 0 ⇒ 未读 = lastSeq');
+  check(readCursor.employeeUnreadFromCursor(10, null) === null, '游标未知 ⇒ null');
+  check(readCursor.employeeUnreadFromCursor(10, 12) === 0, '游标超前 ⇒ 0 条未读');
+  check(readCursor.employeeUnreadFromCursor(50000, 0) === 10000, '未读上限 10000');
+  check(readCursor.formatUnreadBadge(0) === null, '0 不显示徽标');
+  check(readCursor.formatUnreadBadge(null) === null, '未知不显示徽标');
+  check(readCursor.formatUnreadBadge(7) === '7', '个位直接显示');
+  check(readCursor.formatUnreadBadge(99) === '99', '99 边界');
+  check(readCursor.formatUnreadBadge(100) === '99+', '超过 99 显示 99+');
+  check(readCursor.nextReadCursorAck(null, 0) === null, '0 不 ack');
+  check(readCursor.nextReadCursorAck(null, 5) === 5, '首次 ack 取当前 lastSeq');
+  check(readCursor.nextReadCursorAck(5, 5) === null, '相同值不重发');
+  check(readCursor.nextReadCursorAck(5, 3) === null, '更小的值不重发（单调）');
+  check(readCursor.nextReadCursorAck(5, 8) === 8, '前进则 ack');
+  const view = readCursor.normalizeReadCursorView({ sessionId: 's', lastReadSeq: 4, unread: 6 });
+  check(view && view.lastReadSeq === 4 && view.unread === 6, '响应形状应被解析');
+  check(readCursor.normalizeReadCursorView({ sessionId: 's' }) === null, '缺字段 ⇒ null');
+  const merged = readCursor.mergeUnreadMap({ a: 2 }, [
+    { sessionId: 'a', unread: 0 }, { sessionId: 'b', unread: 5 }, { sessionId: 'c', unread: null },
+  ]);
+  check(!('a' in merged), '未读清零的会话应从映射移除');
+  check(merged.b === 5, '未读 > 0 写入映射');
+  check(!('c' in merged), '未知不写入（缺项 = 未知）');
 });
 
 console.log(`\nemployee-stream-merge selftest: ${passed} cases passed`);

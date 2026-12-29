@@ -4600,6 +4600,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // R81-V1（D-8）：会话级 read-cursor 读/写（透传，不缓存）。
+    employeeReadCursorGet: (input: { sessionId: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeReadCursorGet', {
+            sessionId: asString(value.sessionId, 120),
+          }),
+        (data) => data,
+      );
+    },
+    employeeReadCursorAck: (input: { sessionId: string; seq: number }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:employeeReadCursorAck', {
+            sessionId: asString(value.sessionId, 120),
+            ...(typeof value.seq === 'number' && Number.isFinite(value.seq)
+              ? { seq: value.seq }
+              : {}),
+          }),
+        (data) => data,
+      );
+    },
     employeeSendMessage: (input: {
       sessionId: string;
       content: string;

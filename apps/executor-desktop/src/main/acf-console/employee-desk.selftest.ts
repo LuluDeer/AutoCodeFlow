@@ -14,6 +14,8 @@ import {
   decideEmployeeApproval,
   decideEmployeeApprovalByPhrase,
   getEmployeeSessionDetail,
+  getEmployeeReadCursor,
+  ackEmployeeReadCursor,
   getEmployeeTaskBoard,
   listEmployeeDirectory,
   listEmployeeMemories,
@@ -139,6 +141,23 @@ async function run(): Promise<void> {
     assert.deepEqual(calls[2].body, { content: '改方向', mode: 'steer' });
   });
 
+  await check('R81-V1 read-cursor：GET 路径与 POST seq body（非负整数校验）', async () => {
+    const { deps, calls } = harness();
+    await getEmployeeReadCursor(SESSION_ID, deps);
+    await ackEmployeeReadCursor(SESSION_ID, 12, deps);
+    await ackEmployeeReadCursor(SESSION_ID, 0, deps);
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.path}`),
+      [
+        `GET /api/agent/sessions/${SESSION_ID}/read-cursor`,
+        `POST /api/agent/sessions/${SESSION_ID}/read-cursor`,
+        `POST /api/agent/sessions/${SESSION_ID}/read-cursor`,
+      ],
+    );
+    assert.deepEqual(calls[1].body, { seq: 12 });
+    assert.deepEqual(calls[2].body, { seq: 0 }, '0 是合法 seq（尚未读）');
+  });
+
   await check('审批 grant scope / deny reason / phrase body 口径', async () => {
     const { deps, calls } = harness();
     await decideEmployeeApproval(
@@ -185,6 +204,11 @@ async function run(): Promise<void> {
       ),
       await decideEmployeeApprovalByPhrase(SESSION_ID, 'k', 'x'.repeat(65), deps),
       await getEmployeeSessionDetail('not-a-uuid!', deps),
+      await getEmployeeReadCursor('not-a-uuid!', deps),
+      await ackEmployeeReadCursor('not-a-uuid!', 1, deps),
+      await ackEmployeeReadCursor(SESSION_ID, -1, deps),
+      await ackEmployeeReadCursor(SESSION_ID, 1.5, deps),
+      await ackEmployeeReadCursor(SESSION_ID, Number.NaN, deps),
       await listSessionArtifacts('../etc', {}, deps),
       await listEmployeeMemories(EMPLOYEE_ID, { scope: 'bogus' }, deps),
       await listEmployeeMemories('not-a-uuid!', {}, deps),

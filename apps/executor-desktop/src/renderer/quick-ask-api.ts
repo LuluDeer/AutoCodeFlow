@@ -808,6 +808,7 @@ async function runEmployeeTurn(
     detail: { ...baseDetail, steps: [], toolCalls: [], childrenCount: 0 },
     lastSeq: 0,
     streaming: '',
+    readCursor: null,
   };
 
   const onFrame = (frame: EmployeeStreamFrame): void => {

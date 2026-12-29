@@ -456,6 +456,7 @@ async function hookTest() {
     employeeErrorMessage: (err) => (err instanceof Error ? err.message : '请求失败'),
   };
   const desk = loadTsModule(resolve(here, 'useEmployeeDesk.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     './api': api,
     './model': model,
@@ -687,6 +688,7 @@ function mountCenter(overrides = {}) {
     '../i18n': { resolveRendererLocale: () => 'zh' },
   });
   const Center = loadTsModule(resolve(here, 'EmployeeCenter.tsx'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     'lucide-react': createLucideStub(React.createElement),
     '@autocodeflow/workbench-ui': { WorkbenchEmptyState: () => null },

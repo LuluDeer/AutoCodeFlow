@@ -314,4 +314,37 @@ test('R80-U3 终态接线护栏：SessionPane 判终态、整面终态页、停�
   check(notice.includes('EMPLOYEE_SESSION_TERMINAL_TESTID'), '终态页缺测试锚');
 });
 
+// ── R81-V1（D-8）：读游标消费 + 未读徽标接线护栏 ────────────────────────────
+const readCursor = loadTsModule(resolve(here, 'employee-read-cursor.ts'));
+test('R81-V1 read-cursor 纯判据：未知不当 0、徽标封顶、ack 单调', () => {
+  check(readCursor.employeeUnreadFromCursor(10, null) === null, '游标未知 ⇒ 未读 null（不得当 0）');
+  check(readCursor.employeeUnreadFromCursor(10, 4) === 6, '未读 = lastSeq - readCursor');
+  check(readCursor.employeeUnreadFromCursor(10, 10) === 0, '游标覆盖到 ⇒ 0 条未读');
+  check(readCursor.formatUnreadBadge(100) === '99+', '徽标封顶 99+');
+  check(readCursor.formatUnreadBadge(0) === null, '0 不显示徽标');
+  check(readCursor.nextReadCursorAck(5, 5) === null, '相同 seq 不重发 ack');
+  check(readCursor.nextReadCursorAck(5, 6) === 6, 'seq 前进才 ack');
+  check(readCursor.nextReadCursorAck(null, 0) === null, '0 不 ack');
+});
+test('R81-V1 read-cursor 文案与接线护栏：SessionPane ack、EmployeeCenter 徽标、useEmployeeDesk 拉取', () => {
+  check(texts.EMPLOYEE_TEXTS.zh['employee.session.unreadAria'], '缺 zh 未读标签');
+  check(texts.EMPLOYEE_TEXTS.en['employee.session.unreadAria'], '缺 en 未读标签');
+  const pane = readFileSync(resolve(here, 'SessionPane.tsx'), 'utf8');
+  check(pane.includes('nextReadCursorAck'), 'SessionPane 未用单调 ack 判据');
+  check(pane.includes('ackSessionReadCursor'), 'SessionPane 未调用 read-cursor ack');
+  check(pane.includes('onReadCursorAck'), 'SessionPane 未回传 ack 结果');
+  check(pane.includes('ackedReadSeqRef.current = null'), '切会话未重置已 ack 游标');
+  const center = readFileSync(resolve(here, 'EmployeeCenter.tsx'), 'utf8');
+  check(center.includes('employee-session-unread'), 'EmployeeCenter 缺未读徽标');
+  check(center.includes('formatUnreadBadge'), 'EmployeeCenter 未用徽标格式化');
+  check(center.includes('onReadCursorAck={onReadCursorAck}'), 'EmployeeCenter 未把 ack 回调传给 SessionPane');
+  const desk = readFileSync(resolve(here, 'useEmployeeDesk.ts'), 'utf8');
+  check(desk.includes('getSessionReadCursor'), 'useEmployeeDesk 未拉取会话读游标');
+  check(desk.includes('mergeUnreadMap'), 'useEmployeeDesk 未合并未读映射');
+  check(desk.includes('markSessionRead'), 'useEmployeeDesk 缺已读清零');
+  const mergeSrc = readFileSync(resolve(here, 'employee-stream-merge.ts'), 'utf8');
+  check(mergeSrc.includes('readCursor: number | null'), '流状态缺 readCursor 字段');
+  check(mergeSrc.includes('normalizeReadCursor(frame.readCursor)'), 'synced 未解析 readCursor');
+});
+
 console.log(`employee selftest: ${passed} passed`);

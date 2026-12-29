@@ -93,6 +93,8 @@ const ZH = {
     `${sec} 秒后自动重试（第 ${attempt} 次）`,
   'employee.session.autoResumePending': '系统会自动重试（无需你操作）',
   'employee.session.needsMe': '在等我',
+  // R81-V1（D-8）：会话列表未读徽标的无障碍标签（徽标本身只显示数字/99+）。
+  'employee.session.unreadAria': (n: string | number | boolean) => `${n} 条未读`,
   'employee.session.toolCall': '工具调用',
   'employee.session.role.user': '我',
   'employee.session.role.assistant': '员工',
@@ -285,6 +287,7 @@ const EN = {
     `Retrying automatically in ${sec}s (attempt ${attempt})`,
   'employee.session.autoResumePending': 'Retrying automatically (no action needed)',
   'employee.session.needsMe': 'Needs me',
+  'employee.session.unreadAria': (n: string | number | boolean) => `${n} unread`,
   'employee.session.toolCall': 'Tool call',
   'employee.session.role.user': 'Me',
   'employee.session.role.assistant': 'Employee',

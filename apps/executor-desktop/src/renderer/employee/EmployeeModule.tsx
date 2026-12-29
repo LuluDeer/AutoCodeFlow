@@ -311,6 +311,8 @@ export default function EmployeeModule({ active = false }: EmployeeModuleProps):
             sessionsHasMore={desk.sessionsHasMore}
             sessionsLoadingMore={desk.sessionsLoadingMore}
             sessionsLoadMoreError={desk.sessionsLoadMoreError}
+            unreadBySession={desk.unreadBySession}
+            onReadCursorAck={(sessionId) => desk.markSessionRead(sessionId)}
             openSessionId={desk.openSessionId}
             draft={desk.draft}
             busy={desk.busy}

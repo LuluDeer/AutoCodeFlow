@@ -49,7 +49,10 @@ function loadTsModule(file, deps = {}) {
 }
 
 // 真合并模块（阈值常量与轮询判据必须与生产同一份，不能复制数值）。
-const merge = loadTsModule(resolve(here, 'employee-stream-merge.ts'));
+const readCursor = loadTsModule(resolve(here, 'employee-read-cursor.ts'));
+const merge = loadTsModule(resolve(here, 'employee-stream-merge.ts'), {
+  './employee-read-cursor': readCursor,
+});
 const textsZh = loadTsModule(resolve(here, 'employee-stream-connection-texts.ts'), {
   '../i18n': { resolveRendererLocale: () => 'zh' },
 });

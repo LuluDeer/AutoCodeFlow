@@ -23,6 +23,8 @@ import {
   listSessionArtifacts,
   listEmployeeMemories,
   getEmployeeSessionDetail,
+  getEmployeeReadCursor,
+  ackEmployeeReadCursor,
   sendEmployeeSessionMessage,
   cancelEmployeeSession,
   steerEmployeeSession,
@@ -174,6 +176,29 @@ export function registerEmployeeIpcHandlers(
     const sessionId = acfText(acfRecord(input).sessionId, 120);
     if (!sessionId) return { ok: false, error: 'invalid session id' };
     return acfCall(() => getEmployeeSessionDetail(sessionId));
+  });
+
+  // R81-V1（D-8）：会话级 read-cursor 读/写（只透传，不缓存、不伪造）。
+  acfIpc.handle('acfConsole:employeeReadCursorGet', async (_event, input: unknown) => {
+    const sessionId = acfText(acfRecord(input).sessionId, 120);
+    if (!sessionId) return { ok: false, error: 'invalid session id' };
+    return acfCall(() => getEmployeeReadCursor(sessionId));
+  });
+
+  acfIpc.handle('acfConsole:employeeReadCursorAck', async (_event, input: unknown) => {
+    const value = acfRecord(input);
+    const sessionId = acfText(value.sessionId, 120);
+    const seq = value.seq;
+    if (
+      !sessionId ||
+      typeof seq !== 'number' ||
+      !Number.isFinite(seq) ||
+      seq < 0 ||
+      Math.trunc(seq) !== seq
+    ) {
+      return { ok: false, error: 'invalid read cursor payload' };
+    }
+    return acfCall(() => ackEmployeeReadCursor(sessionId, seq));
   });
 
   acfIpc.handle('acfConsole:employeeSendMessage', async (_event, input: unknown) => {

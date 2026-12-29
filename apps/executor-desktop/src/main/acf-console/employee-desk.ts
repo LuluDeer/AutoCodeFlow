@@ -279,6 +279,45 @@ export async function sendEmployeeSessionMessage(
   });
 }
 
+/** read-cursor seq：非负安全整数（与后端 AgentReadCursorDto 的 @IsInt @Min(0) 同口径）。 */
+function readCursorSeq(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (value < 0 || Math.trunc(value) !== value) return null;
+  return value <= Number.MAX_SAFE_INTEGER ? value : null;
+}
+
+/**
+ * GET /api/agent/sessions/:id/read-cursor —— 当前登录主体在该会话的读位点与未读数
+ * （R81-V1 / D-8：跨端已读一致；归属口径同 SSE 流，无权与不存在同形 404）。
+ */
+export async function getEmployeeReadCursor(
+  sessionId: string,
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(sessionId);
+  if (!id) return badParam('sessionId');
+  return call(deps, `/api/agent/sessions/${id}/read-cursor`);
+}
+
+/**
+ * POST /api/agent/sessions/:id/read-cursor —— 推进读位点（服务端 GREATEST 单调、幂等）。
+ * seq 非法直接 badParam 且零请求，不静默截断后发出去。
+ */
+export async function ackEmployeeReadCursor(
+  sessionId: string,
+  seq: number,
+  deps: EmployeeDeskDeps = {},
+): Promise<AcfResult<unknown>> {
+  const id = uuidSegment(sessionId);
+  if (!id) return badParam('sessionId');
+  const cleanSeq = readCursorSeq(seq);
+  if (cleanSeq === null) return badParam('seq');
+  return call(deps, `/api/agent/sessions/${id}/read-cursor`, {
+    method: 'POST',
+    body: { seq: cleanSeq },
+  });
+}
+
 /** POST /api/agent/sessions/:id/cancel —— 取消会话（幂等，终态不覆盖）。 */
 export async function cancelEmployeeSession(
   sessionId: string,

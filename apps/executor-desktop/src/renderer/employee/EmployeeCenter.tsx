@@ -23,6 +23,7 @@ import {
   tSessionPaging,
 } from './session-paging';
 import { tEmployee } from './texts';
+import { formatUnreadBadge } from './employee-read-cursor';
 import { tSessionSearch } from './employee-session-search-texts';
 import { tSessionArchive } from './employee-session-archive-texts';
 import {
@@ -105,6 +106,10 @@ export interface EmployeeCenterProps {
   /** 窄屏右侧抽屉展开状态与切换回调。 */
   drawerOpen?: boolean;
   onToggleDrawer?: (trigger: HTMLButtonElement) => void;
+  /** R81-V1（D-8）：会话 id → 未读数（缺项 = 未知，不显示徽标）。 */
+  unreadBySession?: Readonly<Record<string, number>>;
+  /** R81-V1（D-8）：已读游标确认成功（宿主据此把该会话未读清零）。 */
+  onReadCursorAck?: (sessionId: string, lastReadSeq: number, unread: number | null) => void;
 }
 
 export default function EmployeeCenter({
@@ -138,6 +143,8 @@ export default function EmployeeCenter({
   regeneratingSessionId,
   drawerOpen = false,
   onToggleDrawer,
+  unreadBySession,
+  onReadCursorAck,
 }: EmployeeCenterProps): React.JSX.Element {
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -345,6 +352,9 @@ export default function EmployeeCenter({
                   archivedSessionIds?.includes(session.sessionId) === true;
                 const confirming = confirmArchiveId === session.sessionId;
                 const canArchive = Boolean(onArchiveSession && session.threadId);
+                // R81-V1（D-8）：未读徽标（未知 ⇒ 不显示；>99 显示 99+）。
+                const unreadCount = unreadBySession?.[session.sessionId] ?? null;
+                const unreadBadge = formatUnreadBadge(unreadCount);
                 const pinned = isPinned(pinnedIds, session.sessionId);
                 const pinLabel = tSessionPins(
                   pinned ? 'pin.aria.remove' : 'pin.aria.add',
@@ -392,6 +402,15 @@ export default function EmployeeCenter({
                         {session.title ?? tEmployee('employee.center.untitled')}
                       </span>
                       <span className="text-fg-muted">{sessionStatusText(session.status)}</span>
+                      {unreadBadge ? (
+                        <span
+                          data-testid="employee-session-unread"
+                          aria-label={tEmployee('employee.session.unreadAria', unreadCount ?? 0)}
+                          className="rounded bg-accent-soft px-1 text-ui-xs tabular-nums text-accent"
+                        >
+                          {unreadBadge}
+                        </span>
+                      ) : null}
                       {isManuallyNamedTitle(session.titleSource) ? (
                         <span
                           data-testid="employee-session-title-row-manual"
@@ -734,6 +753,7 @@ export default function EmployeeCenter({
               hideTitle
               // R80-U3（D-6）：终态页的「返回会话列表」主操作（复用既有新会话入口回到列表）。
               onBackToList={onNewSession}
+              onReadCursorAck={onReadCursorAck}
             />
           ) : (
             <div className="shrink-0 px-4 pb-4 pt-2">

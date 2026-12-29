@@ -465,6 +465,12 @@ export interface AcfConsoleBridge {
     pageSize?: number;
   }) => Promise<AcfConsoleResult<unknown>>;
   employeeSessionDetail: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  /** R81-V1（D-8）：会话级 read-cursor 读/写。 */
+  employeeReadCursorGet: (input: { sessionId: string }) => Promise<AcfConsoleResult<unknown>>;
+  employeeReadCursorAck: (input: {
+    sessionId: string;
+    seq: number;
+  }) => Promise<AcfConsoleResult<unknown>>;
   employeeSendMessage: (input: {
     sessionId: string;
     content: string;

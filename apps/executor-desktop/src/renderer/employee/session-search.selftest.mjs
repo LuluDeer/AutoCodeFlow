@@ -202,6 +202,7 @@ async function apiTests() {
   };
   globalThis.window = { electronAPI: { acfConsole: bridge } };
   const api = loadTsModule(resolve(here, 'api.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     '../ipc-error': { ipcErrorMessage: (err) => (err instanceof Error ? err.message : String(err ?? '')) },
     '../acf-console/api': { getSession: async () => null },
     './model': model,
@@ -534,6 +535,7 @@ async function hookTest() {
   };
   globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
   const desk = loadTsModule(resolve(here, 'useEmployeeDesk.ts'), {
+    './employee-read-cursor': loadTsModule(resolve(here, 'employee-read-cursor.ts')),
     react: reactStub,
     './api': api,
     './model': model,
