@@ -88,7 +88,12 @@ if (typeof localStorage !== 'undefined') {
 //    第十轮 admin-web-build 的 Unhandled ReferenceError: window is not defined
 //    即此模式命中。setup 在 jsdom 环境就绪后执行，window 恒存在，故统一在此
 //    建立桩，测试文件无需再在模块顶层碰 window。──
-if (typeof window !== 'undefined' && !window.matchMedia) {
+// jsdom 31 起已原生实现 matchMedia，且默认视口 1024px ⇒ `(max-width:1439px)`
+// 返回 true，把所有「桌面列宽 / 非紧凑档」用例悄悄切进紧凑列；其 MediaQueryList
+// 在部分环境下还缺 addEventListener。因此这里**无条件覆盖**（不再 `if (!window.matchMedia)`）
+// 为确定性的桌面基线（所有媒体查询 matches=false），需要紧凑/窄屏的用例自行
+// vi.stubGlobal('matchMedia', ...) 覆盖本基线。
+if (typeof window !== 'undefined') {
   window.matchMedia = ((q: string) => ({
     matches: false,
     media: q,
@@ -232,3 +237,22 @@ afterAll(() => {
       ` —— 请在该调用点消费 rejection（例：try/catch 或 .catch(() => {})），不要加 retry 或放宽断言。`,
   );
 });
+
+// ── jsdom Blob 对象 URL 桩（2026-12-29）：新版 jsdom + Vitest 下
+// `URL.createObjectURL(blob)` 会读取 jsdom Blob 字节并抛
+// "Vitest cannot read the bytes of a jsdom Blob"，使下载/导出类用例无法走到
+// 真正要断言的请求参数。测试环境无需真实对象 URL，给确定性桩即可；
+// 需要精确计数/自定义 URL 的用例可在测试内 Object.defineProperty 覆盖。
+if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+  let objectUrlSeq = 0;
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: () => `blob:acf-test/${++objectUrlSeq}`,
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    writable: true,
+    value: () => {},
+  });
+}

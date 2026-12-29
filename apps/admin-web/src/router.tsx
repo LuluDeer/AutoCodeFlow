@@ -108,7 +108,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'tasks',
-          element: gatedPage(['taskList'], () => import('./pages/TaskListPage')),
+          element: gatedPage(['taskList', 'taskDetail'], () => import('./pages/TaskListPage')),
         },
         // P4-C 编排图可视化（ADMIN）：列表 + 图详情 + run 深链（人工接管入口骨架）。
         {

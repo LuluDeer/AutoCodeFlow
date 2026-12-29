@@ -2418,7 +2418,10 @@
       "视图名称不能超过",
       "请输入视图名称",
       "重试",
-      "项有效筛选条件"
+      "项有效筛选条件",
+      "复制视图链接",
+      "已复制团队视图链接",
+      "无法复制团队视图链接"
     ],
     "components/views/savedViewsTypes.ts": [
       "修复已验证",
@@ -17020,6 +17023,10 @@
     "utils/installGlobalErrorHandlers.ts": [
       "关闭错误提示",
       "页面加载出错，请刷新页面重试。"
+    ],
+    "components/views/ServerSavedViewsBar.test.tsx": [
+      "复制视图链接: Shift handoff",
+      "已复制团队视图链接"
     ]
   }
 }

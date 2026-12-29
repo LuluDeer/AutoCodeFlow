@@ -16,7 +16,8 @@ vi.mock('../utils/toast', () => ({
   message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
 
-const NOW = Date.parse('2026-12-29T04:00:00.000Z');
+// 相对真实时钟构造，避免写死日期随时间推移变成过去（时间炸弹）。
+const NOW = Date.now();
 const PAST = new Date(NOW - 3 * 3600_000).toISOString();
 const FUTURE = new Date(NOW + 3 * 3600_000).toISOString();
 
