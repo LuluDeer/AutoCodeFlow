@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**302** 个 controller 文件，**252** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-29 · 对应代码: apps/admin-api/src/modules/*（**302** 个 controller 文件，**252** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -328,6 +328,7 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 |---|---|---|---|
 | GET | `/employee-deliveries` | JWT | 交付回推记录（`delegationId?` `sourceKind?` `sourceRef?` `limit?≤50`；ADMIN 全量，普通用户按委派可见性过滤） |
 | POST | `/employee-deliveries` | JWT | 为已完成委派生成交付回推：`{delegationId, sourceKind, sourceRef, sourceMemberKey?, summary?, deliverableIds?}`；chat_group 来源向群内插 system/notice 消息（不唤醒）；重复请求 `duplicated=true`；审计 `employee_delivery.reply` |
+| POST | `/employee-deliveries/:id/notice/replay` | JWT | 人工重放群回执（幂等）：仅 chat_group 来源且 noticeStatus ∈ {pending, failed} 可重放；已 sent 返回 `duplicated=true` 不再发第二条；并发重放由条件 UPDATE 抢占（进行中 409）；非属主 404；结果落库 sent/failed + noticeError；审计 `employee_delivery.notice_replay` |
 
 ## 一句话雇员工（employee-onboarding，[Wave 63 契约](../../plan/digital-employee-closeloop-v1.md)）
 

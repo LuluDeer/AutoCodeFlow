@@ -79,6 +79,8 @@ export const AUDIT_RESOURCE_GROUPS: readonly {
       'agent_session_rewind',
       'agent_session_share',
       'inbound_trigger',
+      'employee-delegation',
+      'builtin_app_binding',
     ],
   },
   {

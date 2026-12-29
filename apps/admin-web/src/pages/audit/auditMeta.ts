@@ -345,6 +345,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'chat_group.archive': 'audit.action.chat_group_archive',
   'chat_group.message_delegate': 'audit.action.chat_group_message_delegate',
   'employee_delivery.reply': 'audit.action.employee_delivery_reply',
+  'employee_delivery.notice_replay': 'audit.action.employee_delivery_notice_replay',
+  'roundtable.delegate_action_item': 'audit.action.roundtable_delegate_action_item',
   'employee_onboarding.apply': 'audit.action.employee_onboarding_apply',
   'data_retention.closure_advance': 'audit.action.data_retention_closure_advance',
   'data_retention.closure_start': 'audit.action.data_retention_closure_start',
