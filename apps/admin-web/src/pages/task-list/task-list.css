@@ -109,6 +109,35 @@
   }
   .task-list-page .lpx-card-actions .anticon { font-size: 16px; }
   .task-list-page .cx-panel-foot .lpx-paging-wrap { margin-inline: auto 0; }
+  /* R84-Z1：320px 下 antd 分页器（页码 + 5 位尾页 + 每页条数选择）是 nowrap flex，
+     整条比底栏宽 58px，连带 document 横向溢出（viewport-spill / doc-overflow）。
+     窄屏允许分页项换行，并解除每项右侧 margin，让总宽收敛到容器内。 */
+  .task-list-page .cx-panel-foot .ant-pagination {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .task-list-page .cx-panel-foot .ant-pagination > li { margin-inline-end: 0; }
+  /* 触控层把内层 a / button 抬到 44px，而 li 仍是 antd 的 32px 高 ⇒ 换行后
+     上一行的 44px 控件会压到下一行（control-overlap）。li 与内层控件一起抬到
+     --acf-touch-target（含 … 跳页项），与配额层页既有做法一致。 */
+  .task-list-page .cx-panel-foot .ant-pagination-item,
+  .task-list-page .cx-panel-foot .ant-pagination-prev,
+  .task-list-page .cx-panel-foot .ant-pagination-next,
+  .task-list-page .cx-panel-foot .ant-pagination-jump-prev,
+  .task-list-page .cx-panel-foot .ant-pagination-jump-next {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+  .task-list-page .cx-panel-foot .ant-pagination-item a,
+  .task-list-page .cx-panel-foot .ant-pagination-prev button,
+  .task-list-page .cx-panel-foot .ant-pagination-next button {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+  .task-list-page .cx-panel-foot > * { min-width: 0; max-width: 100%; }
 }
 
 @media (min-width: 769px) and (max-width: 1060px) {

@@ -75,7 +75,16 @@
   white-space: normal;
   max-width: 45%;
 }
+/* R84-Z1：行数截断必须挂在**直接承载文本**的 strong 上（Text strong 渲染为
+   span.ant-typography > strong）。-webkit-line-clamp 不继承：挂在 span 上时，
+   文本节点的直接父级（strong）拿不到 clamp/ellipsis，Chromium 对截断行给出的
+   「完整行 + 截断行」双矩形不会被识别为同一行 ⇒ 320px 窄屏误报 line-collision。
+   与任务页 .lpx-card-title > a 把 clamp 写在文本元素自身上的写法一致。 */
 .as-card .as-card-title {
+  display: block;
+  min-width: 0;
+}
+.as-card .as-card-title > strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -135,6 +144,16 @@
   .as-page .as-filter-pair { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .as-page .as-filters { gap: 4px; }
   .as-page .as-attention .qp-stat { padding-inline: 10px; }
+  /* R84-Z1：≤768 计数格只有 ~140px（minmax(140px, 1fr) 两列），「标签 + 大数」
+     并排时 10 位数值（105px）会把标签挤到 7px 并与之重叠（text-overlap）。
+     窄屏恢复纵向堆叠（与 .cx-stat 基础列布局一致），标签在上、数值在下。 */
+  .as-page .as-attention .qp-attention .qp-stat {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+  }
+  .as-page .as-attention .qp-attention .qp-stat > .cx-stat-value { overflow-wrap: anywhere; }
   .as-page .as-batch-row, .as-page .acf-session-batch-actions { gap: 6px; }
   .as-page .acf-session-batch-actions { width: 100%; }
   .as-page .acf-session-batch-actions .ant-typography { flex-basis: 100%; }
