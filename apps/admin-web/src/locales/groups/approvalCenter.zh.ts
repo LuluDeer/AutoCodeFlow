@@ -26,6 +26,7 @@ export default {
   'approvalCenter.source.agent_approval': 'Agent 工具审批',
   'approvalCenter.source.employee_grant_request': '员工授权申请',
   'approvalCenter.source.employee_decision': '员工裁决请示',
+  'approvalCenter.source.app_deployment': '应用部署审批',
   'approvalCenter.delegation.onBehalfOf': '代办: {{name}}',
   'approvalCenter.delegation.basisLabel': '授权依据',
 
@@ -50,6 +51,12 @@ export default {
   'approvalCenter.drawer.createdAt': '创建时间',
   'approvalCenter.drawer.expiresAt': '过期时间',
   'approvalCenter.drawer.openOrigin': '前往原页面处理',
+  'approvalCenter.expiry.expired': '已过期',
+  'approvalCenter.expiry.actionDisabled':
+    '该待办已过期，无法再执行批准或拒绝操作',
+  'approvalCenter.expiry.selectDisabled': '该待办已过期，不可选中批量处置',
+  'approvalCenter.expiry.batchSkipped': '已跳过 {{count}} 条已过期待办',
+  'approvalCenter.expiry.batchNone': '选中的待办均已过期，未提交任何决策',
 
   'approvalCenter.rules.add': '新建规则',
   'approvalCenter.rules.edit': '编辑',

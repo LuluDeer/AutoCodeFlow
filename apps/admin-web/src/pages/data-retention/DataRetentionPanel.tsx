@@ -16,6 +16,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Popconfirm,
   Select,
   Space,
   Statistic,
@@ -305,15 +306,22 @@ export default function DataRetentionPanel() {
       key: 'actions',
       render: (_, record: LegalHold) =>
         record.status === 'active' ? (
-          <Button
-            size="small"
-            danger
-            loading={releasingId === record.id}
-            onClick={() => void releaseHold(record.id)}
-            data-testid={`legal-hold-release-${record.id}`}
+          <Popconfirm
+            title={t('dataRetention.holds.releaseConfirm')}
+            okText={t('dataRetention.holds.releaseConfirmOk')}
+            cancelText={t('dataRetention.policies.cancel')}
+            okButtonProps={{ danger: true }}
+            onConfirm={() => releaseHold(record.id)}
           >
-            {t('dataRetention.holds.release')}
-          </Button>
+            <Button
+              size="small"
+              danger
+              loading={releasingId === record.id}
+              data-testid={`legal-hold-release-${record.id}`}
+            >
+              {t('dataRetention.holds.release')}
+            </Button>
+          </Popconfirm>
         ) : null,
     },
   ];
@@ -421,9 +429,26 @@ export default function DataRetentionPanel() {
             >
               {t('dataRetention.sweep.dryRun')}
             </Checkbox>
-            <Button type="primary" loading={sweeping} onClick={() => void runSweep()}>
-              {sweeping ? t('dataRetention.sweep.running') : t('dataRetention.sweep.run')}
-            </Button>
+            <Popconfirm
+              title={t('dataRetention.sweep.realConfirm')}
+              okText={t('dataRetention.sweep.realConfirmOk')}
+              cancelText={t('dataRetention.policies.cancel')}
+              okButtonProps={{ danger: true }}
+              disabled={dryRun}
+              onConfirm={() => runSweep()}
+            >
+              <Button
+                type="primary"
+                danger={!dryRun}
+                loading={sweeping}
+                onClick={() => {
+                  if (dryRun) void runSweep();
+                }}
+                data-testid="retention-sweep-run"
+              >
+                {sweeping ? t('dataRetention.sweep.running') : t('dataRetention.sweep.run')}
+              </Button>
+            </Popconfirm>
           </Space>
           {dryRun ? (
             <Alert type="info" showIcon title={t('dataRetention.sweep.dryRunHint')} />

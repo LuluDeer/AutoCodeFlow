@@ -121,14 +121,13 @@ describe('W4-9 ChangeLedgerPanel', () => {
 
   afterEach(() => cleanup());
 
-  it('渲染时间线条目并可展开字段级 diff', async () => {
+  it('普通用户渲染时间线可展开字段级 diff，但不显示回滚按钮', async () => {
     panel();
     await waitFor(() => expect(screen.getAllByText('doc-1')).toHaveLength(2));
     expect(screen.getByText('原因：内容更新')).toBeTruthy();
 
-    // 回滚事件条目不显示回滚按钮。
-    const rollbackButtons = screen.getAllByText('回滚此变更');
-    expect(rollbackButtons).toHaveLength(1);
+    // 回滚是管理员操作（后端 @Roles(ADMIN)），普通用户不显示回滚入口。
+    expect(screen.queryByText('回滚此变更')).toBeNull();
 
     // 展开 diff 表。
     fireEvent.click(screen.getAllByText('字段级变更')[0]);
@@ -137,7 +136,15 @@ describe('W4-9 ChangeLedgerPanel', () => {
     expect(screen.getByText('新标题')).toBeTruthy();
   });
 
+  it('管理员能看到回滚按钮', async () => {
+    useAuthStore.setState({ user: { id: 101, username: 'alice', role: 'admin' } });
+    panel();
+    await waitFor(() => expect(screen.getAllByText('doc-1')).toHaveLength(2));
+    expect(screen.getAllByText('回滚此变更')).toHaveLength(1);
+  });
+
   it('正常回滚：弹窗提交携带原因，成功后刷新时间线', async () => {
+    useAuthStore.setState({ user: { id: 101, username: 'alice', role: 'admin' } });
     mockedApi.rollback.mockResolvedValue(rollbackEntry);
     panel();
     await waitFor(() => expect(screen.getAllByText('doc-1')).toHaveLength(2));
@@ -163,6 +170,7 @@ describe('W4-9 ChangeLedgerPanel', () => {
   });
 
   it('409 状态漂移：先提示后续修改，二次确认携带 allowDiverged 重试', async () => {
+    useAuthStore.setState({ user: { id: 101, username: 'alice', role: 'admin' } });
     const divergedError = {
       response: { data: { errorCode: 'CHANGE_LEDGER_STATE_DIVERGED' } },
     };

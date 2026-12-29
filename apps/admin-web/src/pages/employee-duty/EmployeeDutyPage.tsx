@@ -18,6 +18,7 @@ import {
 } from 'antd';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/PageHeader';
+import StateError from '../../components/StateError';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -56,6 +57,7 @@ export default function EmployeeDutyPage() {
   const copy = useDutyHardeningCopy();
   const [charters, setCharters] = useState<EmployeeDutyCharter[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [filter, setFilter] = useState<EnabledFilter>('all');
 
   const [windowDays, setWindowDays] = useState(30);
@@ -86,11 +88,13 @@ export default function EmployeeDutyPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const enabled = filter === 'all' ? undefined : filter === 'enabled';
     try {
       const page = await employeeDutyApi.list({ enabled, page: 1, pageSize: 100 });
       setCharters(page.items ?? []);
     } catch (err) {
+      setLoadError(err);
       showApiError(err, t('employeeDuty.msg.loadFailed'));
     } finally {
       setLoading(false);
@@ -222,7 +226,14 @@ export default function EmployeeDutyPage() {
         onChange={(v) => setFilter(v)}
         style={{ minWidth: 160 }}
       />
-      <Table<EmployeeDutyCharter>
+      {loadError ? (
+        <StateError
+          error={loadError}
+          title={t('employeeDuty.msg.loadFailed')}
+          onRetry={() => void load()}
+        />
+      ) : (
+        <Table<EmployeeDutyCharter>
         rowKey="id"
         loading={loading}
         dataSource={charters}
@@ -334,7 +345,8 @@ export default function EmployeeDutyPage() {
             ),
           },
         ]}
-      />
+        />
+      )}
       <CharterFormModal
         open={formOpen}
         initial={editing}

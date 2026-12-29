@@ -12,7 +12,7 @@
  *    默认值会让用户在一次误点里把能力放进错误的作用域。
  */
 import { useState } from 'react';
-import { Alert, Button, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -237,16 +237,23 @@ export default function CapabilitiesInstallsSection({ refreshKey = 0 }: { refres
               {t('capabilities.install.upgrade')}
             </Button>
           ) : null}
-          <Button
-            type="link"
-            size="small"
-            danger
-            loading={uninstall.isPending}
-            data-testid={`install-uninstall-${row.capabilityKey}`}
-            onClick={() => uninstall.mutate(row.id)}
+          <Popconfirm
+            title={t('capabilities.install.uninstallConfirm', { key: row.capabilityKey })}
+            okText={t('capabilities.install.uninstallConfirmOk')}
+            cancelText={t('capabilities.cancel')}
+            okButtonProps={{ danger: true }}
+            onConfirm={() => uninstall.mutate(row.id)}
           >
-            {t('capabilities.install.uninstall')}
-          </Button>
+            <Button
+              type="link"
+              size="small"
+              danger
+              loading={uninstall.isPending}
+              data-testid={`install-uninstall-${row.capabilityKey}`}
+            >
+              {t('capabilities.install.uninstall')}
+            </Button>
+          </Popconfirm>
         </Space>
       ),
     },

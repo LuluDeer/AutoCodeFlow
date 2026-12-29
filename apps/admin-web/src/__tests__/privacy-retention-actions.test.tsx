@@ -250,9 +250,43 @@ describe('数据保留', () => {
     expect(retention.createLegalHold).toHaveBeenCalledWith({ subjectType: 'task', subjectId: 'task-7', reason: '争议调查' });
     expect(screen.getByPlaceholderText<HTMLInputElement>('主体标识').value).toBe('');
     fireEvent.click(screen.getByText('解除'));
+    expect(retention.releaseLegalHold).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '确认解除' }));
     await screen.findByText('已解除');
     expect(retention.releaseLegalHold).toHaveBeenCalledWith(hold.id);
     expect(screen.queryByText('解除')).toBeNull();
+  });
+
+  it('解除法律保留需二次确认，取消后不发送请求', async () => {
+    const hold: LegalHold = {
+      id: 'hold-6', subjectId: 'task-8', subjectType: 'task', reason: '争议调查', status: 'active',
+      createdByUserId: '7', releasedAt: null, createdAt: now, updatedAt: now,
+    };
+    retention.listLegalHolds.mockResolvedValue([hold]);
+    mount(<DataRetentionPanel />);
+    await screen.findByText('生效中');
+    fireEvent.click(screen.getByText('解除'));
+    await screen.findByRole('button', { name: '确认解除' });
+    expect(retention.releaseLegalHold).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '确认解除' })).toBeNull());
+    expect(retention.releaseLegalHold).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('解除'));
+    fireEvent.click(await screen.findByRole('button', { name: '确认解除' }));
+    await waitFor(() => expect(retention.releaseLegalHold).toHaveBeenCalledWith(hold.id));
+  });
+
+  it('预演执行扫描不需要二次确认，直接发送预演请求', async () => {
+    retention.runRetentionSweep.mockResolvedValue({
+      dryRun: true, ranAt: now, totalDeleted: 17, totalSkippedByHold: 4,
+      results: [{ dataClass: 'task_executions', deleted: 17, skippedByHold: 4,
+        enabled: true, retentionDays: 30, cutoff: now }],
+    });
+    mount(<DataRetentionPanel />);
+    await screen.findByText('审计日志');
+    fireEvent.click(screen.getByText('执行扫描'));
+    await waitFor(() => expect(retention.runRetentionSweep).toHaveBeenCalledWith(true));
+    expect(screen.queryByRole('button', { name: '确认清理' })).toBeNull();
   });
 
   it('默认只预演并展示保全跳过数，取消预演后执行扫描才重新加载配置', async () => {
@@ -272,6 +306,10 @@ describe('数据保留', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.queryByText(/预演只统计/)).toBeNull();
     fireEvent.click(screen.getByText('执行扫描'));
+    // 真实清理必须二次确认，确认文案说明不可逆；未确认前不发请求。
+    expect(await screen.findByText(/不可逆/)).toBeTruthy();
+    expect(retention.runRetentionSweep).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '确认清理' }));
     await screen.findByRole('cell', { name: '13' });
     expect(retention.runRetentionSweep).toHaveBeenLastCalledWith(false);
     expect(retention.listRetentionPolicies).toHaveBeenCalledTimes(2);

@@ -1,6 +1,6 @@
 import type { HTMLAttributes } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Alert, Button, Drawer, Empty, Form, Input, Modal,
@@ -100,6 +100,48 @@ function statusTag(status: Sop['status'], t: (key: string) => string) {
 function assignmentStatusTag(status: SopAssignment['status'], t: (key: string) => string) {
   // UX-06 第二扫：不再裸渲染 {status}（7 值工单状态机 → sops.assignmentStatus.*）
   return <Tag color={SOP_ASSIGNMENT_STATUS_COLOR[status] ?? 'default'}>{sopAssignmentStatusLabel(status, t)}</Tag>;
+}
+
+/**
+ * 候选包交付回报识别：`completed` 只代表包已生成并进入 executor_packages 通道，
+ * 后端把 `pending_deploy` / `autoDeployed: false` / `deploymentNote` 写进 resultJson，
+ * 此处据此把「包在哪、下一步怎么上线」如实展示给管理员。
+ */
+function candidatePackageInfo(a: SopAssignment): { packageRef: string; deploymentNote: string | null } | null {
+  const result = a.resultJson;
+  if (!result || typeof result !== 'object') return null;
+  if (result.deploymentStatus !== 'pending_deploy' && result.autoDeployed !== false) return null;
+  if (result.packageRef === undefined || result.packageRef === null) return null;
+  const packageRef = String(result.packageRef).trim();
+  if (!packageRef) return null;
+  const deploymentNote = typeof result.deploymentNote === 'string' && result.deploymentNote.trim()
+    ? result.deploymentNote
+    : null;
+  return { packageRef, deploymentNote };
+}
+
+function renderCandidatePackageCell(
+  info: { packageRef: string; deploymentNote: string | null },
+  t: (key: string) => string,
+) {
+  const displayRef = info.packageRef.length > 16 ? `${info.packageRef.slice(0, 16)}…` : info.packageRef;
+  return (
+    <Space orientation="vertical" size={4} style={{ maxWidth: 260 }}>
+      <Tag color="warning">{t('sops.candidatePackage.pendingDeployTag')}</Tag>
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        {info.deploymentNote ?? t('sops.candidatePackage.notAutoDeployed')}
+      </Text>
+      <div>
+        <Text copyable={{ text: info.packageRef }} title={info.packageRef} style={{ fontSize: 12 }}>
+          {displayRef}
+        </Text>
+      </div>
+      <div style={{ fontSize: 12 }}>
+        {t('sops.candidatePackage.nextStep')}{' '}
+        <Link to="/applications">{t('sops.candidatePackage.goApplications')}</Link>
+      </div>
+    </Space>
+  );
 }
 
 /**
@@ -923,6 +965,15 @@ export default function SopsPage() {
       render: (_, a) => `${a.clarificationRound}/${a.maxRounds}`,
     },
     { title: t('sops.col.updatedAt'), dataIndex: 'updatedAt', width: 165, render: (v: string) => formatDateTime(v) },
+    ...(assignments.some((a) => candidatePackageInfo(a) !== null) ? ([{
+      title: t('sops.col.candidatePackage'),
+      key: 'candidatePackage',
+      width: 260,
+      render: (_: unknown, a: SopAssignment) => {
+        const info = candidatePackageInfo(a);
+        return info ? renderCandidatePackageCell(info, t) : null;
+      },
+    }] as ColumnsType<SopAssignment>) : []),
     {
       title: t('sops.col.actions'),
       width: 185,
@@ -1156,7 +1207,8 @@ export default function SopsPage() {
                       <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('sops.assignmentDeepLinkMissing')} data-testid="sop-assignment-deeplink-missing" />
                     )}
                     <Table<SopAssignment>
-                      rowKey="id" columns={assignmentColumns} dataSource={assignments} pagination={false} size="small" scroll={{ x: 850 }} loading={detailLoading}
+                      rowKey="id" columns={assignmentColumns} dataSource={assignments} pagination={false} size="small"
+                      scroll={{ x: assignments.some((a) => candidatePackageInfo(a) !== null) ? 1110 : 850 }} loading={detailLoading}
                       locale={{ emptyText: detailError ? null : undefined }}
                       onRow={(record) => {
                         const isHighlighted = highlightedAssignmentId === record.id;

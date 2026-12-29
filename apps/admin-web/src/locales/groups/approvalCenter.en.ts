@@ -27,6 +27,7 @@ export default {
   'approvalCenter.source.agent_approval': 'Agent Tool Approval',
   'approvalCenter.source.employee_grant_request': 'Employee Grant Request',
   'approvalCenter.source.employee_decision': 'Employee Decision',
+  'approvalCenter.source.app_deployment': 'App Deployment Approval',
   'approvalCenter.delegation.onBehalfOf': 'On behalf of {{name}}',
   'approvalCenter.delegation.basisLabel': 'Authority basis',
 
@@ -51,6 +52,14 @@ export default {
   'approvalCenter.drawer.createdAt': 'Created',
   'approvalCenter.drawer.expiresAt': 'Expires at',
   'approvalCenter.drawer.openOrigin': 'Open on original page',
+  'approvalCenter.expiry.expired': 'Expired',
+  'approvalCenter.expiry.actionDisabled':
+    'This approval has expired and can no longer be approved or denied',
+  'approvalCenter.expiry.selectDisabled':
+    'This approval has expired and cannot be selected for batch decisions',
+  'approvalCenter.expiry.batchSkipped': 'Skipped {{count}} expired approval(s)',
+  'approvalCenter.expiry.batchNone':
+    'All selected approvals have expired; no decision was submitted',
 
   'approvalCenter.rules.add': 'New Rule',
   'approvalCenter.rules.edit': 'Edit',

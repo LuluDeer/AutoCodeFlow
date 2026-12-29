@@ -98,6 +98,8 @@ export default {
   'capabilities.install.targetPlaceholder': 'Select a project / digital employee',
   'capabilities.install.title': 'Install "{{name}}"',
   'capabilities.install.uninstall': 'Uninstall',
+  'capabilities.install.uninstallConfirm': 'Uninstall capability {{key}}? This only affects you; you can reinstall it later.',
+  'capabilities.install.uninstallConfirmOk': 'Confirm uninstall',
   'capabilities.install.uninstallFailed': 'Uninstall failed, please retry.',
   'capabilities.install.uninstalled': 'Uninstalled. You can install it again later.',
   'capabilities.install.upgrade': 'Upgrade',

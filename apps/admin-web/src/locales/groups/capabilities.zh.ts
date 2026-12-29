@@ -98,6 +98,8 @@ export default {
   'capabilities.install.targetPlaceholder': '选择项目 / 数字员工',
   'capabilities.install.title': '安装「{{name}}」',
   'capabilities.install.uninstall': '卸载',
+  'capabilities.install.uninstallConfirm': '确认卸载能力 {{key}}？卸载只影响你自己，之后可以再装回来。',
+  'capabilities.install.uninstallConfirmOk': '确认卸载',
   'capabilities.install.uninstallFailed': '卸载失败，请稍后重试。',
   'capabilities.install.uninstalled': '已卸载，之后可以再装回来。',
   'capabilities.install.upgrade': '升级',

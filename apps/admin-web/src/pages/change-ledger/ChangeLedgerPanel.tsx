@@ -32,8 +32,8 @@ interface ChangeLedgerPanelProps {
  * W4-9：变更账本时间线面板。
  *
  * 独立挂载路由 `/change-ledger`，或嵌入 KB 详情页带 `assetType` / `assetId` props
- * 锁定单资产时间线。回滚按钮仅对未回滚且非回滚事件的条目展示；系统配置类条目
- * 仅管理员可见（后端 service 收口）。
+ * 锁定单资产时间线。回滚按钮仅对管理员展示（后端 `@Roles(ADMIN)`），且只对未回滚
+ * 且非回滚事件的条目展示；系统配置类条目仅管理员可见（后端 service 收口）。
  */
 export default function ChangeLedgerPanel({
   assetType,
@@ -107,7 +107,7 @@ export default function ChangeLedgerPanel({
   ];
 
   const canRollback = (entry: LedgerEntry) =>
-    !entry.rolledBackAt && entry.action !== 'rollback';
+    admin && !entry.rolledBackAt && entry.action !== 'rollback';
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>

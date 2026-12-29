@@ -186,7 +186,7 @@ describe('市场页签 · 安装三态（R38 / P0-4）', () => {
 });
 
 describe('「我装的」列表（R38 / P0-4）', () => {
-  it('显示已装版本与当前版本，并可直接卸载', async () => {
+  it('显示已装版本与当前版本，卸载需二次确认后才调用接口', async () => {
     vi.mocked(installationsApi.mine).mockResolvedValue(
       pageOf([installation({ version: '1.0.0', latestVersion: '1.1.0', updateAvailable: true })]),
     );
@@ -197,7 +197,22 @@ describe('「我装的」列表（R38 / P0-4）', () => {
     expect(await screen.findByTestId('install-update-browser')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('install-uninstall-browser'));
+    expect(installationsApi.uninstall).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '确认卸载' }));
     await waitFor(() => expect(installationsApi.uninstall).toHaveBeenCalledWith('inst-1'));
+  });
+
+  it('取消卸载确认时不发送卸载请求', async () => {
+    vi.mocked(installationsApi.mine).mockResolvedValue(pageOf([installation()]));
+    renderMarket();
+
+    fireEvent.click(await screen.findByTestId('install-uninstall-browser'));
+    // AntD 默认给两个汉字按钮插入空格（“取 消”）。
+    const cancel = await screen.findByRole('button', { name: /取\s*消/ });
+    expect(installationsApi.uninstall).not.toHaveBeenCalled();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '确认卸载' })).toBeNull());
+    expect(installationsApi.uninstall).not.toHaveBeenCalled();
   });
 
   it('有更新时点「升级」走同一个安装端点（就地升级，不新增第二行）', async () => {

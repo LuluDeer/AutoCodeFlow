@@ -246,98 +246,99 @@ export default function ScimPanel() {
       {loadError ? (
         <StateError
           error={loadError}
-          title={t('scim.feedback.loadFailed')}
           onRetry={() => void load()}
         />
-      ) : null}
-
-      <Card
-        title={t('scim.status.title')}
-        extra={
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() => void load()}
-            loading={loading}
+      ) : (
+        <>
+          <Card
+            title={t('scim.status.title')}
+            extra={
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={() => void load()}
+                loading={loading}
+              >
+                {t('scim.status.refresh')}
+              </Button>
+            }
           >
-            {t('scim.status.refresh')}
-          </Button>
-        }
-      >
-        <Row gutter={[16, 16]}>
-          <Col span={6}>
-            <Statistic
-              title={t('scim.status.usersTotal')}
-              value={status?.users.total ?? 0}
-            />
-          </Col>
-          <Col span={6}>
-            <Statistic
-              title={t('scim.status.usersActive')}
-              value={status?.users.active ?? 0}
-            />
-          </Col>
-          <Col span={6}>
-            <Statistic
-              title={t('scim.status.externalBound')}
-              value={status?.users.externalBound ?? 0}
-            />
-          </Col>
-          <Col span={6}>
-            <Statistic
-              title={t('scim.status.groupsTotal')}
-              value={status?.groups.total ?? 0}
-            />
-          </Col>
-        </Row>
-        <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 16 }}>
-          <Space wrap>
-            <Typography.Text type="secondary">{t('scim.status.baseUrl')}</Typography.Text>
-            <Typography.Text code copyable>
-              {baseUrl}
-            </Typography.Text>
-          </Space>
-          <Space wrap>
-            <Typography.Text type="secondary">{t('scim.status.authScheme')}</Typography.Text>
-            <Typography.Text>
-              {status?.authenticationScheme ?? 'Bearer Token'}
-            </Typography.Text>
-          </Space>
-          <Space wrap>
-            <Typography.Text type="secondary">{t('scim.status.capabilities')}</Typography.Text>
-            <Typography.Text>{t('scim.status.capabilityValues')}</Typography.Text>
-          </Space>
-          <Space wrap>
-            <Typography.Text type="secondary">{t('scim.status.lastUsedAt')}</Typography.Text>
-            <Typography.Text>{lastUsedText}</Typography.Text>
-          </Space>
-        </Space>
-      </Card>
+            <Row gutter={[16, 16]}>
+              <Col span={6}>
+                <Statistic
+                  title={t('scim.status.usersTotal')}
+                  value={status?.users.total ?? 0}
+                />
+              </Col>
+              <Col span={6}>
+                <Statistic
+                  title={t('scim.status.usersActive')}
+                  value={status?.users.active ?? 0}
+                />
+              </Col>
+              <Col span={6}>
+                <Statistic
+                  title={t('scim.status.externalBound')}
+                  value={status?.users.externalBound ?? 0}
+                />
+              </Col>
+              <Col span={6}>
+                <Statistic
+                  title={t('scim.status.groupsTotal')}
+                  value={status?.groups.total ?? 0}
+                />
+              </Col>
+            </Row>
+            <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 16 }}>
+              <Space wrap>
+                <Typography.Text type="secondary">{t('scim.status.baseUrl')}</Typography.Text>
+                <Typography.Text code copyable>
+                  {baseUrl}
+                </Typography.Text>
+              </Space>
+              <Space wrap>
+                <Typography.Text type="secondary">{t('scim.status.authScheme')}</Typography.Text>
+                <Typography.Text>
+                  {status?.authenticationScheme ?? 'Bearer Token'}
+                </Typography.Text>
+              </Space>
+              <Space wrap>
+                <Typography.Text type="secondary">{t('scim.status.capabilities')}</Typography.Text>
+                <Typography.Text>{t('scim.status.capabilityValues')}</Typography.Text>
+              </Space>
+              <Space wrap>
+                <Typography.Text type="secondary">{t('scim.status.lastUsedAt')}</Typography.Text>
+                <Typography.Text>{lastUsedText}</Typography.Text>
+              </Space>
+            </Space>
+          </Card>
 
-      <Card
-        title={t('scim.tokens.title')}
-        extra={
-          <Button type="primary" onClick={openCreate} data-testid="scim-token-create">
-            {t('scim.tokens.create')}
-          </Button>
-        }
-      >
-        <Table<ScimTokenView>
-          rowKey="id"
-          loading={loading}
-          columns={columns}
-          dataSource={tokens}
-          locale={{ emptyText: <Empty description={t('scim.tokens.empty')} /> }}
-          pagination={{ pageSize: 20, showSizeChanger: false }}
-        />
-      </Card>
+          <Card
+            title={t('scim.tokens.title')}
+            extra={
+              <Button type="primary" onClick={openCreate} data-testid="scim-token-create">
+                {t('scim.tokens.create')}
+              </Button>
+            }
+          >
+            <Table<ScimTokenView>
+              rowKey="id"
+              loading={loading}
+              columns={columns}
+              dataSource={tokens}
+              locale={{ emptyText: <Empty description={t('scim.tokens.empty')} /> }}
+              pagination={{ pageSize: 20, showSizeChanger: false }}
+            />
+          </Card>
 
-      <Card title={t('scim.guide.title')} size="small">
-        <Space orientation="vertical" size={4}>
-          <Typography.Text>{t('scim.guide.step1')}</Typography.Text>
-          <Typography.Text>{t('scim.guide.step2')}</Typography.Text>
-          <Typography.Text>{t('scim.guide.step3')}</Typography.Text>
-        </Space>
-      </Card>
+          <Card title={t('scim.guide.title')} size="small">
+            <Space orientation="vertical" size={4}>
+              <Typography.Text>{t('scim.guide.step1')}</Typography.Text>
+              <Typography.Text>{t('scim.guide.step2')}</Typography.Text>
+              <Typography.Text>{t('scim.guide.step3')}</Typography.Text>
+            </Space>
+          </Card>
+        </>
+      )}
 
       <Modal
         title={

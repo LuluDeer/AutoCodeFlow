@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Button, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { ackAlert, listAlertLogs, routeAlert } from './api';
+import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -58,6 +59,7 @@ export function AlertsTab() {
   );
   const [logSnapshot, setLogSnapshot] = useState<AlertLogSnapshot | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<unknown>(null);
   const logOwnerRef = useRef<{ status: AlertLogStatus | undefined } | null>(null);
   const logReadSeqRef = useRef(0);
 
@@ -75,6 +77,7 @@ export function AlertsTab() {
     if (!owner) return;
     const readSeq = ++logReadSeqRef.current;
     setLogsLoading(true);
+    setLogsError(null);
     try {
       const items = await listAlertLogs({ status: owner.status, limit: 100 });
       if (logOwnerRef.current !== owner || logReadSeqRef.current !== readSeq) return;
@@ -84,6 +87,7 @@ export function AlertsTab() {
       });
     } catch (err) {
       if (logOwnerRef.current !== owner || logReadSeqRef.current !== readSeq) return;
+      setLogsError(err);
       showApiError(err);
     } finally {
       if (logOwnerRef.current === owner && logReadSeqRef.current === readSeq) {
@@ -236,7 +240,10 @@ export function AlertsTab() {
         </Button>
       </Space>
 
-      <Table<AlertRouteLog>
+      {logsError ? (
+        <StateError error={logsError} onRetry={() => void loadLogs()} />
+      ) : (
+        <Table<AlertRouteLog>
         rowKey="id"
         size="small"
         loading={logsLoading}
@@ -306,7 +313,8 @@ export function AlertsTab() {
               ),
           },
         ]}
-      />
+        />
+      )}
     </Space>
   );
 }

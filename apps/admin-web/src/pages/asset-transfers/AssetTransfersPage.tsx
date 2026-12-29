@@ -22,6 +22,7 @@ import {
 import { ReloadOutlined } from '@ant-design/icons';
 
 import PageHeader from '../../components/PageHeader';
+import StateError from '../../components/StateError';
 import { PageCanvas } from '../../components/ui/page-kit';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import { usersApi } from '../../api/users';
@@ -52,6 +53,7 @@ export default function AssetTransfersPage() {
   const [pending, setPending] = useState<AssetTransferReport[]>([]);
   const [records, setRecords] = useState<AssetTransferReport[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [userNames, setUserNames] = useState<Record<number, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -88,9 +90,11 @@ export default function AssetTransfersPage() {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       await Promise.all([loadPending(), loadRecords()]);
     } catch (err) {
+      setLoadError(err);
       showApiError(err);
     } finally {
       setLoading(false);
@@ -307,7 +311,11 @@ export default function AssetTransfersPage() {
         }
       />
 
-      <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key as TabKey)} items={tabs} />
+      {loadError ? (
+        <StateError error={loadError} onRetry={() => void loadAll()} />
+      ) : (
+        <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key as TabKey)} items={tabs} />
+      )}
 
       <TransferInitiateModal
         open={modalOpen}
