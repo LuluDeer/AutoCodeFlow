@@ -24,6 +24,8 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import ConnectionIndicator from '../../components/connection/ConnectionIndicator';
+import { useConnectionStatus } from '../../components/connection/useConnectionStatus';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
 import WorkbenchSessionToolbar from '../../components/workbench/WorkbenchSessionToolbar';
@@ -220,6 +222,11 @@ export default function WorkbenchCenter({
 }: WorkbenchCenterProps) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
+  // R80-U2：统一连接三态指示器（navigator.onLine + 流状态 + 断流原因），与旧 chip 互斥
+  const connection = useConnectionStatus({
+    streamStatus,
+    onAutoRetry: onReconnectStream ?? onRetryDetail,
+  });
 
   const insertExample = useRef<(example: string) => void>(null);
   const insertQuote = useRef<(text: string, options?: { replace?: boolean }) => void>(null);
@@ -579,6 +586,9 @@ export default function WorkbenchCenter({
 
   const activeSessionKey = detail?.sessionId ?? sessionId ?? '';
   const sessionTerminal = Boolean(detail && isTerminalStatus(detail.status));
+  // 运行中轮询/重连时，时间线内的 WorkbenchConnectionBanner 已承载连接提示，会话头不再重复渲染
+  const connectionBannerActive = Boolean(detail) && running && !sessionTerminal
+    && (streamStatus === 'polling' || streamStatus === 'reconnecting');
   const isEphemeralActive = ephemeralSession !== null;
   const branchStepOptions = useMemo<SessionBranchStepOption[]>(
     () =>
@@ -986,16 +996,17 @@ export default function WorkbenchCenter({
               </span>
             </Tooltip>
           ) : null}
-          {reconnectReasonText ? (
-            <span
-              className="cx-chip cxwb-meta-chip"
-              data-testid="workbench-reconnect-reason"
-              role="status"
-              title={t('workbench.stream.reconnected', { reason: reconnectReasonText })}
-            >
-              {t('workbench.stream.reconnected', { reason: reconnectReasonText })}
-            </span>
-          ) : null}
+          {connectionBannerActive ? null : (
+            <ConnectionIndicator
+              state={connection.state}
+              reason={connection.reason}
+              countdownSeconds={connection.countdownSeconds}
+              manualOnly={connection.manualOnly}
+              onRetry={onReconnectStream ?? onRetryDetail}
+              retrying={detailRetrying}
+              recoveredReasonText={connection.state === 'online' ? reconnectReasonText : null}
+            />
+          )}
           {hasUnread === true ? (
             <span className="cx-chip cxwb-meta-chip" data-testid="workbench-unread-badge">
               {t('workbench.stream.unread')}
