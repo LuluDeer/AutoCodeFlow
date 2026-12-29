@@ -54,6 +54,10 @@ import {
   streamLostSyncedFields,
 } from "./agent-stream-lost";
 import {
+  STREAM_TERMINAL_STATUSES,
+  createStreamAuthRecheck,
+} from "./agent-stream-authz-recheck";
+import {
   AGENT_STREAM_SESSION_CACHE_LIMIT,
   ActiveStreamAccumulator,
   BoundedSessionMap,
@@ -214,12 +218,8 @@ const DEFAULT_QUEUE_LIMIT = 512;
 const PING_INTERVAL_MS = 15_000;
 const PUBLISH_TIMEOUT_MS = 3_000;
 const STEER_TTL_SECONDS = 60 * 60 * 24;
-const TERMINAL_STATUSES: readonly string[] = [
-  "succeeded",
-  "failed",
-  "aborted",
-  "budget_exceeded",
-];
+// 终态集与流内鉴权复核共用同一份定义（agent-stream-authz-recheck.ts），避免两处漂移。
+const TERMINAL_STATUSES: readonly string[] = STREAM_TERMINAL_STATUSES;
 
 export {
   AGENT_STREAM_SESSION_CACHE_LIMIT,
@@ -668,6 +668,15 @@ export class AgentEventStreamService implements OnModuleDestroy {
       capabilities,
       AGENT_STREAM_CAPABILITY.readCursor,
     );
+    // R79-H：流内鉴权复核（心跳 tick 驱动，不新增定时器；周期缺省 30s）。
+    const authRecheck = createStreamAuthRecheck({
+      sessionId,
+      viewer,
+      configuredMs: this.config.get<number>("agent.streamAuthRecheckMs"),
+      findById: (id) => this.sessions.findById(id),
+      onWarn: (message) => this.logger.warn(message),
+      onEnd: () => wake(),
+    });
 
     try {
       // R16：双游标。声明了 generation/baseSequence 的客户端先算可回放窗口起点：
@@ -752,12 +761,21 @@ export class AgentEventStreamService implements OnModuleDestroy {
         truncated: replayMeta.truncated,
       });
 
-      timer = setInterval(ping, PING_INTERVAL_MS);
+      timer = setInterval(() => {
+        ping();
+        authRecheck.tick();
+      }, PING_INTERVAL_MS);
       timer.unref?.();
       if (signal) signal.addEventListener("abort", onAbort);
 
       for (;;) {
         if (signal?.aborted || res.writableEnded) break;
+        // R79-H：复核结论先于队列消费生效 —— 权限失效/终态后不再推送任何事件。
+        if (authRecheck.ended) {
+          const authError = authRecheck.error;
+          if (authError) sendEvent("error", { sessionId, ...authError });
+          break;
+        }
         if (sub.queue.length === 0) {
           await new Promise<void>((resolve) => {
             wake = resolve;
