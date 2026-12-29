@@ -1089,6 +1089,8 @@ export function ExecutionDiffDrawer({
     const controller = new AbortController();
     setLoading(true);
     setErrorMsg(null);
+    // 新对比在途时，交换方向应使用当前配对，而不是上一次的结果。
+    setData(null);
 
     const request =
       mode === 'custom'

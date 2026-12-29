@@ -38,6 +38,8 @@ vi.mock('../utils/error', () => ({
 }));
 
 import { useTaskVersionRollback } from '../pages/task-detail/useTaskVersionRollback';
+import type { VersionDiff } from '../api/tasks';
+import { showApiError } from '../utils/error';
 import { message } from '../utils/toast';
 
 beforeEach(() => {
@@ -45,6 +47,17 @@ beforeEach(() => {
   rollbackToVersion.mockReset();
   vi.clearAllMocks();
 });
+
+function deferredCompare() {
+  let resolve!: (diff: VersionDiff) => void;
+  let reject!: (error: Error) => void;
+  const response = new Promise<VersionDiff>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  compareVersions.mockReturnValueOnce(response);
+  return { resolve, reject };
+}
 
 describe('R170：版本对比失败必须清掉上一次的差异（防回滚错版本）', () => {
   it('① 失败 ⇒ versionDiff 被清空且 versionDiffError 可读到（不再显示旧差异）', async () => {
@@ -72,12 +85,19 @@ describe('R170：版本对比失败必须清掉上一次的差异（防回滚错
 
   it('② 正例控制组：成功时正常拿到 diff 且没有 error', async () => {
     const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
-    compareVersions.mockResolvedValueOnce({ changes: [{ key: 'a' }, { key: 'b' }] });
+    const compare = deferredCompare();
+    await act(async () => { result.current.setVersionDrawerOpen(true); });
     act(() => result.current.setPickedVersionIds(['v1', 'v2']));
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.handleCompareVersions(); });
+    expect(result.current.diffLoading).toBe(true);
+    const diff = { timeout: { old: 10, new: 20 } };
     await act(async () => {
-      await result.current.handleCompareVersions();
+      compare.resolve(diff);
+      await pending;
     });
-    expect(result.current.versionDiff).toEqual({ changes: [{ key: 'a' }, { key: 'b' }] });
+    expect(result.current.diffLoading).toBe(false);
+    expect(result.current.versionDiff).toEqual(diff);
     expect(result.current.versionDiffError).toBeNull();
   });
 
@@ -95,6 +115,98 @@ describe('R170：版本对比失败必须清掉上一次的差异（防回滚错
     });
     expect(result.current.versionDiffError).toBeNull();
     expect(result.current.versionDiff).toEqual({ changes: [] });
+  });
+});
+
+describe('版本对比的加载和错误只属于当前抽屉会话', () => {
+  it.each([
+    ['重开抽屉', 'resolve'],
+    ['重开抽屉', 'reject'],
+    ['切换任务', 'resolve'],
+    ['切换任务', 'reject'],
+  ] as const)('%s：旧请求 %s 不得锁住新会话或提前解锁新请求', async (transition, outcome) => {
+    const old = deferredCompare();
+    const current = deferredCompare();
+    const { result, rerender } = renderHook(({ id }) => useTaskVersionRollback(id, () => {}), {
+      initialProps: { id: 't-1' },
+    });
+
+    await act(async () => { result.current.setVersionDrawerOpen(true); });
+    act(() => result.current.setPickedVersionIds(['v1', 'v2']));
+    let oldRequest!: Promise<void>;
+    act(() => { oldRequest = result.current.handleCompareVersions(); });
+    expect(result.current.diffLoading).toBe(true);
+    expect(compareVersions).toHaveBeenNthCalledWith(1, 't-1', 'v1', 'v2');
+
+    const nextId = transition === '重开抽屉' ? 't-1' : 't-2';
+    if (transition === '重开抽屉') {
+      act(() => result.current.setVersionDrawerOpen(false));
+      await act(async () => { result.current.setVersionDrawerOpen(true); });
+    } else {
+      await act(async () => { rerender({ id: nextId }); });
+    }
+    expect(result.current.versionDrawerOpen).toBe(true);
+    expect(result.current.pickedVersionIds).toEqual([]);
+    // 页面的勾选由 diffLoading 禁用；新会话必须在旧请求还在途时就能操作。
+    expect(result.current.diffLoading).toBe(false);
+
+    act(() => result.current.setPickedVersionIds(['v3', 'v4']));
+    let currentRequest!: Promise<void>;
+    act(() => { currentRequest = result.current.handleCompareVersions(); });
+    expect(compareVersions).toHaveBeenNthCalledWith(2, nextId, 'v3', 'v4');
+    expect(result.current.diffLoading).toBe(true);
+
+    await act(async () => {
+      if (outcome === 'resolve') old.resolve({ timeout: { old: 1, new: 2 } });
+      else old.reject(new Error('旧请求失败'));
+      await oldRequest;
+    });
+    expect(result.current.diffLoading).toBe(true);
+    expect(result.current.versionDiff).toBeNull();
+    expect(result.current.versionDiffPair).toBeNull();
+    expect(result.current.versionDiffError).toBeNull();
+    expect(showApiError).not.toHaveBeenCalled();
+
+    const diff = { timeout: { old: 2, new: 3 } };
+    await act(async () => {
+      current.resolve(diff);
+      await currentRequest;
+    });
+    expect(result.current.diffLoading).toBe(false);
+    expect(result.current.versionDiff).toEqual(diff);
+    expect(result.current.versionDiffPair).toEqual({ from: 'v3', to: 'v4' });
+    expect(result.current.versionDiffError).toBeNull();
+  });
+
+  it('关闭抽屉后即忽略在途请求的错误，不在抽屉关闭时弹出旧提示', async () => {
+    const compare = deferredCompare();
+    const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
+    await act(async () => { result.current.setVersionDrawerOpen(true); });
+    act(() => result.current.setPickedVersionIds(['v1', 'v2']));
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.handleCompareVersions(); });
+    act(() => result.current.setVersionDrawerOpen(false));
+
+    await act(async () => {
+      compare.reject(new Error('关闭后才返回的错误'));
+      await pending;
+    });
+    expect(result.current.versionDiffError).toBeNull();
+    expect(showApiError).not.toHaveBeenCalled();
+  });
+
+  it('重开抽屉不显示上一会话已经出现的行内错误', async () => {
+    const { result } = renderHook(() => useTaskVersionRollback('t-1', () => {}));
+    await act(async () => { result.current.setVersionDrawerOpen(true); });
+    act(() => result.current.setPickedVersionIds(['v1', 'v2']));
+    const error = new Error('本次对比失败');
+    compareVersions.mockRejectedValueOnce(error);
+    await act(async () => { await result.current.handleCompareVersions(); });
+    expect(result.current.versionDiffError).toBe(error);
+
+    act(() => result.current.setVersionDrawerOpen(false));
+    await act(async () => { result.current.setVersionDrawerOpen(true); });
+    expect(result.current.versionDiffError).toBeNull();
   });
 });
 

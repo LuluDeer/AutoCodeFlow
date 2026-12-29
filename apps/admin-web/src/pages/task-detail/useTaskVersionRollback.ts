@@ -138,7 +138,7 @@ export function useTaskVersionRollback(
   // compareVersions 三端点此前前端零调用（功能空洞）。装配：
   //   列表（版本号/时间/创建者）→ 勾选两个版本 compareVersions 出 diff 键值表
   //   → 每行「回滚到此版本」带确认 Modal（说明覆盖影响）→ 成功后刷新任务+列表。
-  const [versionDrawerOpen, setVersionDrawerOpen] = useState(false);
+  const [versionDrawerOpen, setDrawerOpen] = useState(false);
   const [versions, setVersions] = useState<TaskVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   // R171（P2-2）：版本列表的读取失败（见接口注释「读失败 ≠ 没有版本」）。
@@ -176,20 +176,30 @@ export function useTaskVersionRollback(
     [],
   );
 
-  // id 切换时同步清掉上一个任务的可见状态，并让所有在途 versions 请求立即失效；
-  // 否则从 A 切到 B 的第一帧仍会看到 A 的列表/错误/勾选/diff。
-  useEffect(() => {
-    versionRequestSeqRef.current += 1;
+  const resetCompareSession = useCallback(() => {
+    // 旧请求失效后无权在 finally 解锁；结束会话的一方负责释放加载状态。
     compareRequestSeqRef.current += 1;
-    setVersions([]);
-    setVersionsError(null);
-    setVersionsLoading(false);
+    compareSnapshotRef.current = [];
     setPickedIds([]);
     pickedRef.current = [];
     setVersionDiff(null);
     setVersionDiffPair(null);
     setVersionDiffError(null);
-  }, [id]);
+    setDiffLoading(false);
+  }, []);
+  const setVersionDrawerOpen = useCallback((open: boolean) => {
+    if (!open) resetCompareSession();
+    setDrawerOpen(open);
+  }, [resetCompareSession]);
+
+  // 切任务时清掉上一任务的版本列表和对比状态，并令在途请求失效。
+  useEffect(() => {
+    versionRequestSeqRef.current += 1;
+    setVersions([]);
+    setVersionsError(null);
+    setVersionsLoading(false);
+    resetCompareSession();
+  }, [id, resetCompareSession]);
 
   // 直接走 tasksApi + 本地 state（与 webhookStatus 同款模式）：queries.ts 未提供
   // 版本 hooks，且版本数据只在 Drawer 打开时需要。
@@ -220,15 +230,8 @@ export function useTaskVersionRollback(
   }, [id, t, isLatestVersionRequest]);
 
   useEffect(() => {
-    if (versionDrawerOpen) {
-      // 每次打开重置上次会话的勾选与 diff，避免跨任务/跨会话串数据。
-      compareRequestSeqRef.current += 1;
-      setPickedIds([]);
-      pickedRef.current = [];
-      setVersionDiff(null);
-      setVersionDiffPair(null);
-      loadVersions();
-    }
+    // 列表刷新（含翻译函数变化）不是结束对比会话。
+    if (versionDrawerOpen) loadVersions();
   }, [versionDrawerOpen, loadVersions]);
 
   const handleCompareVersions = async () => {

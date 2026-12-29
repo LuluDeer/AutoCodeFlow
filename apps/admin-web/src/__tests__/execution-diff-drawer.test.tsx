@@ -10,7 +10,7 @@
  *  5. 无历史成功基线空态引导、错误态重试、中英双语切换与暗色主题零 AntD 弃用告警。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, theme } from 'antd';
 import { setLanguage } from '../i18n';
 import { client } from '../api/client';
@@ -19,6 +19,7 @@ import {
   compareExecutions,
   executionDiffApi,
   type ExecutionDiffResult,
+  type ExecutionSummary,
 } from '../api/executionDiff';
 import { ExecutionDiffDrawer } from '../components/executions/ExecutionDiffDrawer';
 import { copyText } from '../utils/clipboard';
@@ -143,6 +144,35 @@ function makeRegressionDiff(overrides?: Partial<ExecutionDiffResult>): Execution
   };
 }
 
+function makePairDiff(baseId: string, targetId: string): ExecutionDiffResult {
+  const { base, target } = makeRegressionDiff();
+  const runs = new Map<string, ExecutionSummary>([
+    [BASE_ID, base!],
+    [TARGET_ID, target],
+    [ALT_BASE_ID, { ...target, id: ALT_BASE_ID, status: 'timeout', exitCode: 124 }],
+  ]);
+  const pairBase = runs.get(baseId);
+  const pairTarget = runs.get(targetId);
+  if (!pairBase || !pairTarget) throw new Error(`Unexpected comparison: ${baseId} → ${targetId}`);
+  return { hasBaseline: true, base: pairBase, target: pairTarget };
+}
+
+function mockDiffRequests(deferredBaseline?: Promise<ExecutionDiffResult>) {
+  mockGet.mockImplementation(async (path: string, options?: {
+    params?: { baseId: string; targetId: string };
+  }) => {
+    if (path === '/tasks/executions/compare' && options?.params) {
+      const { baseId, targetId } = options.params;
+      return deferredBaseline && baseId === ALT_BASE_ID && targetId === TARGET_ID
+        ? deferredBaseline
+        : makePairDiff(baseId, targetId);
+    }
+    const lastSuccess = path.match(new RegExp(`^/tasks/${TASK_ID}/executions/([^/]+)/compare-last-success$`));
+    if (lastSuccess) return makePairDiff(BASE_ID, lastSuccess[1]);
+    throw new Error(`Unexpected diff request: ${path}`);
+  });
+}
+
 describe('executionDiffApi contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -184,7 +214,8 @@ describe('executionDiffApi contract', () => {
 
 describe('ExecutionDiffDrawer', () => {
   beforeEach(async () => {
-    vi.clearAllMocks();
+    mockGet.mockReset();
+    mockCopyText.mockReset();
     await setLanguage('zh');
   });
 
@@ -255,7 +286,7 @@ describe('ExecutionDiffDrawer', () => {
   });
 
   it('supports pair mode, in-drawer baseline switching, switching back to last-success, and swapping', async () => {
-    mockGet.mockResolvedValue(makeRegressionDiff());
+    mockDiffRequests();
 
     render(
       <ExecutionDiffDrawer
@@ -275,12 +306,15 @@ describe('ExecutionDiffDrawer', () => {
         }),
       );
     });
+    await screen.findByTestId('execution-diff-kpi-grid');
 
     // 自由切换基线 ID
     const input = screen.getByTestId('baseline-id-input');
     fireEvent.change(input, { target: { value: ALT_BASE_ID } });
     fireEvent.click(screen.getByTestId('apply-baseline-btn'));
 
+    const exitCard = await screen.findByTestId('diff-metric-exit-code');
+    expect(within(exitCard).getByText('124')).toBeTruthy();
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
         '/tasks/executions/compare',
@@ -289,14 +323,13 @@ describe('ExecutionDiffDrawer', () => {
         }),
       );
     });
-
     // 一键交换基线与目标
     fireEvent.click(screen.getByTestId('swap-direction-btn'));
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
         '/tasks/executions/compare',
         expect.objectContaining({
-          params: { baseId: TARGET_ID, targetId: BASE_ID },
+          params: { baseId: TARGET_ID, targetId: ALT_BASE_ID },
         }),
       );
     });
@@ -309,6 +342,53 @@ describe('ExecutionDiffDrawer', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     });
+  });
+
+  it('swaps the applied baseline while its comparison is pending and copies only the swapped result', async () => {
+    let resolveBaseline!: (result: ExecutionDiffResult) => void;
+    const pendingBaseline = new Promise<ExecutionDiffResult>((resolve) => { resolveBaseline = resolve; });
+    mockDiffRequests(pendingBaseline);
+    mockCopyText.mockResolvedValue(true);
+    vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    render(
+      <ExecutionDiffDrawer open onClose={() => {}} taskId={TASK_ID} targetExecutionId={TARGET_ID} />,
+    );
+    await screen.findByTestId('execution-diff-kpi-grid');
+
+    fireEvent.change(screen.getByTestId('baseline-id-input'), { target: { value: ALT_BASE_ID } });
+    fireEvent.click(screen.getByTestId('apply-baseline-btn'));
+    await screen.findByTestId('execution-diff-loading');
+    expect(mockGet).toHaveBeenLastCalledWith('/tasks/executions/compare', expect.objectContaining({
+      params: { baseId: ALT_BASE_ID, targetId: TARGET_ID },
+      signal: expect.any(AbortSignal),
+    }));
+    const pendingSignal = mockGet.mock.lastCall![1].signal as AbortSignal;
+    expect(pendingSignal.aborted).toBe(false);
+
+    const copyButton = screen.getByTestId<HTMLButtonElement>('copy-diff-report-btn');
+    expect(copyButton.disabled).toBe(true);
+    fireEvent.click(copyButton);
+    expect(mockCopyText).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('swap-direction-btn'));
+    await screen.findByTestId('execution-diff-kpi-grid');
+    expect(pendingSignal.aborted).toBe(true);
+    await act(async () => { fireEvent.click(copyButton); });
+    expect(mockCopyText).toHaveBeenLastCalledWith(expect.stringContaining(
+      `- Target: ${ALT_BASE_ID} | status=timeout | exitCode=124`,
+    ));
+    expect(mockGet).toHaveBeenLastCalledWith('/tasks/executions/compare', expect.objectContaining({
+      params: { baseId: TARGET_ID, targetId: ALT_BASE_ID },
+    }));
+
+    // Even if transport delivers the superseded request after abort, it must not replace the swap.
+    await act(async () => { resolveBaseline(makePairDiff(ALT_BASE_ID, TARGET_ID)); });
+    await act(async () => { fireEvent.click(copyButton); });
+    expect(mockCopyText).toHaveBeenCalledTimes(2);
+    expect(mockCopyText).toHaveBeenLastCalledWith(expect.stringContaining(
+      `- Target: ${ALT_BASE_ID} | status=timeout | exitCode=124`,
+    ));
   });
 
   it('supports Unified/Split toggle, Only Changes filter, Jump to First Divergence, and Copy Full Report', async () => {
