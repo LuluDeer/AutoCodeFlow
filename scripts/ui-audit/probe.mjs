@@ -878,18 +878,37 @@ export function runGeometryProbe(options = {}) {
     return null;
   }
 
-  function isIntentionalMultilineCard(ctrl) {
-    const r = rectOf(ctrl);
-    if (r.height < 56) return false;
-    if (ctrl.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol')) return true;
-    let blockOrTextKids = 0;
+ function isIntentionalMultilineCard(ctrl) {
+   const r = rectOf(ctrl);
+   if (r.height < 56) return false;
+   if (ctrl.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol')) return true;
+   let blockOrTextKids = 0;
+   for (let c = ctrl.firstElementChild; c; c = c.nextElementSibling) {
+     if (!isVisible(c)) continue;
+     const d = csOf(c).display;
+     if (!d.startsWith('inline') || textOf(c).length > 0) blockOrTextKids++;
+   }
+    if (blockOrTextKids >= 2) return true;
+    // R84：单内容容器的多行卡（如「图标 + 标题/描述」按钮）。内容容器自身按列堆叠
+    // （flex column / wrap 或 grid），且内部 ≥2 个带文本的块级子项 ⇒ 刻意多行卡，
+    // 不是被挤到换行的紧凑控件。只认「容器自身是堆叠布局」这一形态，避免放过普通按钮。
     for (let c = ctrl.firstElementChild; c; c = c.nextElementSibling) {
-      if (!isVisible(c)) continue;
-      const d = csOf(c).display;
-      if (!d.startsWith('inline') || textOf(c).length > 0) blockOrTextKids++;
+      if (!isVisible(c) || textOf(c).length === 0) continue;
+      const ccs = csOf(c);
+      const stacked =
+        (ccs.display === 'flex' &&
+          (ccs.flexDirection === 'column' || ccs.flexDirection === 'column-reverse' || ccs.flexWrap === 'wrap')) ||
+        ccs.display === 'grid';
+      if (!stacked) continue;
+      let textKids = 0;
+      for (let g = c.firstElementChild; g; g = g.nextElementSibling) {
+        if (!isVisible(g) || textOf(g).length === 0) continue;
+        if (!csOf(g).display.startsWith('inline')) textKids++;
+      }
+      if (textKids >= 2) return true;
     }
-    return blockOrTextKids >= 2;
-  }
+    return false;
+ }
 
   for (let i = 0; i < textNodeEntries.length; i++) {
     const entry = textNodeEntries[i];

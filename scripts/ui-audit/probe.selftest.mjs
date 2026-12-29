@@ -85,10 +85,17 @@ const POSITIVE_HTML = `<!doctype html>
         UNBROKEN_SUPER_LONG_TEXT_BLEEDING_RIGHT
       </div>
 
-      <!-- 5. unexpected-wrap -->
+     <!-- 5. unexpected-wrap -->
+     <div>
+       <button id="bug-unexpected-wrap" style="width:68px;padding:4px 6px;font-size:13px;line-height:1.35">
+         Save Changes Now
+       </button>
+     </div>
+
+      <!-- 5b. unexpected-wrap（卡片样式但只有单个文本容器：仍须命中，防 heuristic 放水） -->
       <div>
-        <button id="bug-unexpected-wrap" style="width:68px;padding:4px 6px;font-size:13px;line-height:1.35">
-          Save Changes Now
+        <button id="bug-unexpected-wrap-cardlike" style="width:96px;height:64px;padding:6px;display:flex;align-items:center;white-space:normal">
+          <span style="display:block">Save Changes Now</span>
         </button>
       </div>
 
@@ -493,9 +500,18 @@ const NEGATIVE_CONTROL_HTML = `<!doctype html>
       Intentional two-line clamped card preview text that extends further into a third and fourth line cleanly.
     </div>
     <button type="button" disabled style="opacity:0.5;color:#9ca3af;background:#ffffff">Disabled</button>
-    <button type="button" style="height:68px;width:160px;padding:8px 12px;text-align:left;white-space:normal;display:flex;flex-direction:column;justify-content:center;gap:2px">
-      <span style="display:block;font-weight:600;line-height:18px">Card Action</span>
-      <span style="display:block;font-size:12px;color:#4b5563;line-height:16px">Multi-line descriptive card button</span>
+   <button type="button" style="height:68px;width:160px;padding:8px 12px;text-align:left;white-space:normal;display:flex;flex-direction:column;justify-content:center;gap:2px">
+     <span style="display:block;font-weight:600;line-height:18px">Card Action</span>
+     <span style="display:block;font-size:12px;color:#4b5563;line-height:16px">Multi-line descriptive card button</span>
+   </button>
+    <!-- R84：真实工作台「起步建议」卡形态——grid 两列（图标 + 纵向内容容器：标题/描述）。
+         内容容器自身按列堆叠且含 2 个文本块 ⇒ 刻意多行卡，不得命中 unexpected-wrap。 -->
+    <button type="button" id="clean-suggest-card" style="display:grid;grid-template-columns:28px minmax(0,1fr);column-gap:10px;align-items:center;width:220px;height:auto;padding:10px 12px;text-align:left;white-space:normal">
+      <span aria-hidden="true" style="display:inline-flex;width:28px;height:28px;border-radius:8px;background:#f1f5f9"></span>
+      <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+        <span style="display:block;font-weight:600;font-size:14px;line-height:1.4;color:#111827">Get progress, risks and open items in one pass.</span>
+        <span style="display:block;font-size:12px;line-height:1.5;color:#4b5563">Summarize this session into a weekly status update.</span>
+      </span>
     </button>
     <svg width="64" height="32" viewBox="0 0 64 32">
       <rect x="0" y="0" width="64" height="32" fill="#f1f5f9" />
@@ -812,8 +828,14 @@ async function main() {
     assert.ok(hasHorizGuide, `expected horizontal near-misalign guideLine, got: ${JSON.stringify(misaligns)}`);
     assert.ok(hasVertGuide, `expected vertical near-misalign guideLine, got: ${JSON.stringify(misaligns)}`);
 
-    // Verify occluded-control metadata
-    const occ = posReport.issues.find((i) => i.kind === 'occluded-control' && i.target.includes('bug-occluded-btn'));
+   // Verify occluded-control metadata
+   const occ = posReport.issues.find((i) => i.kind === 'occluded-control' && i.target.includes('bug-occluded-btn'));
+
+    // R84：卡片样式但只有单个文本容器的紧凑控件，仍须命中 unexpected-wrap（heuristic 不得放水）
+    const wrapCardlike = posReport.issues.find(
+      (i) => i.kind === 'unexpected-wrap' && i.target.includes('bug-unexpected-wrap-cardlike')
+    );
+    assert.ok(wrapCardlike, 'expected unexpected-wrap on card-like compact control with a single text container');
     assert.ok(occ, 'expected occluded-control on #bug-occluded-btn');
     assert.ok(occ.peerRect !== null, 'occluded-control must include peerRect');
     assert.ok(occ.detail.includes('bug-occluder'), `occluded-control detail should name blocker, got: ${occ.detail}`);
