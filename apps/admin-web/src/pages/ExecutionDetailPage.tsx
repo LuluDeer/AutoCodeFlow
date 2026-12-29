@@ -5,6 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { tasksApi } from '../api/tasks';
+import type { ExecutionReportPayload } from '../api/execution-reports';
 import {
   queryKeys,
   useExecutionDetail,
@@ -16,7 +17,6 @@ import {
 } from '../api/queries';
 import { getErrMsg, isNotFoundError, showApiError } from '../utils/error';
 import { formatDateTime } from '../utils/timeFormat';
-import { hasAiAnalysis } from '../utils/ai-analysis-result';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 // OBS-04: 分析报告/时间线面板（核心展示逻辑独立成组件文件，便于单独测试）
@@ -44,6 +44,10 @@ const ExecutionFailureTriagePanel = lazy(() => import('./executions/ExecutionFai
 // 诊断口径（错误码/分类/原因/建议动作）外提成纯函数：外提卡片后行数降、分支没降，
 // 密度会被动上升，必须把分子（分支）也搬走。
 import { resolveDiagnosis } from './executions/diagnosis';
+import { useExecutionAnalysis } from './executions/useExecutionAnalysis';
+import { useExecutionRetrigger } from './executions/useExecutionRetrigger';
+import { buildExecutionsHref } from '../components/dashboard/dashboardLinks';
+import { useProjectFilter } from '../hooks/useProjectFilter';
 
 // REFACTOR-EXEC-01 兼容导出：ui09-mobile-pages.test 从本页锚定列数配置
 // （常量的事实源已随信息卡迁至 components/ExecutionInfoCard.tsx）。
@@ -73,6 +77,8 @@ type TabKey = (typeof TAB_KEYS)[number];
 
 /** RETRIGGER-TERMINAL：允许「重新触发」的失败类终态（failed/timeout/killed）。 */
 const RETRIGGERABLE_STATUSES = ['failed', 'timeout', 'killed'];
+const REPORT_OPEN_STATUSES = new Set<string | undefined>(['pending', 'running', 'waiting']);
+const REPORT_TERMINAL_STATUSES = new Set(['success', 'failed', 'timeout', 'killed', 'cancelled']);
 
 function normalizeTabKey(raw: string | null): TabKey {
   return (TAB_KEYS as readonly string[]).includes(raw || '') ? (raw as TabKey) : TAB_KEY_DEFAULT;
@@ -103,18 +109,11 @@ export default function ExecutionDetailPage() {
   const statusMap = STATUS_MAP(t);
   const { taskId, execId } = useParams<{ taskId: string; execId: string }>();
   const nav = useNavigate();
+  const { backendProjectId } = useProjectFilter();
+  const executionsHref = buildExecutionsHref({ projectId: backendProjectId });
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [diffBaseId, setDiffBaseId] = useState<string | null>(null);
-  const [retrying, setRetrying] = useState(false);
-  // P1-26：重新触发确认 Modal 可见性
-  const [retriggerOpen, setRetriggerOpen] = useState(false);
-  // 技术债 A 组（2026-10-01）·按原版本重放：Modal 内复选框状态——勾选后
-  // trigger 携带 { version: 原执行的 taskVersion 数字 }，后端按该版本快照
-  // 派发本次执行（任务当前配置不受影响）。
-  const [replayPinned, setReplayPinned] = useState(false);
   const [killing, setKilling] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const analyzeInFlightRef = useRef(false);
   // REFACTOR-EXEC-03：SSE 生命周期由 ExecutionLogSection 上报（页头「实时更新」
   // 徽标与断流告警条的消费端在页头，DOM 位置无法随日志子系统迁移）。
   const [streamStatus, setStreamStatus] = useState({ streaming: false, disconnected: false });
@@ -129,9 +128,25 @@ export default function ExecutionDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = normalizeTabKey(searchParams.get('tab'));
 
+  /** UI-05: Tab 切换写回 ?tab=（非法值 normalize 已兜底） */
+  const handleTabChange = (key: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', normalizeTabKey(key));
+      return next;
+    }, { replace: true });
+  };
+
   // FEAT-17: 主执行数据换 useExecutionDetail（queryKey 带 taskId+execId，
   // 等价 refreshDeps）；refresh 语义保留给 SSE done/断流轮询兜底调用方。
   const { data, refetch: refresh, isLoading: loading, error } = useExecutionDetail(taskId, execId);
+  const { retrying, confirmation, replayPinned, setReplayPinned, openRetrigger, doRetrigger, closeRetrigger } = useExecutionRetrigger(taskId, execId, data);
+  const { analyzing, handleAnalyze } = useExecutionAnalysis({
+    taskId,
+    execId,
+    refresh,
+    onReport: () => handleTabChange('report'),
+  });
   const queryClient = useQueryClient();
   const isLive = data?.status === 'running' || data?.status === 'pending';
 
@@ -162,22 +177,28 @@ export default function ExecutionDetailPage() {
     refetch: refreshReport,
   } = useExecutionReport(reportTabActive ? taskId : undefined, reportTabActive ? execId : undefined);
   const reportError = reportErr ? getErrMsg(reportErr, t('execDetail.reportLoadFail')) : null;
-  // F-17（DEEP_REVIEW 0ef3bbe）：跳过首帧，仅在执行状态真正变化时重拉（在 report Tab 直接 refetch，
-  // 离 Tab 仅 invalidate 缓存标记过期、切入时再拉）。
-  const prevReportStatusRef = useRef<string | undefined>(undefined);
+  // 只比较本次访问的状态；首次有状态时，仅补刷已确认落后的空闲报告缓存。
+  const prevReportStatusRef = useRef({ key: '', lastStatus: '' });
   useEffect(() => {
+    const key = JSON.stringify([taskId, execId]);
+    if (prevReportStatusRef.current.key !== key) prevReportStatusRef.current = { key, lastStatus: '' };
     const status = data?.status;
-    if (prevReportStatusRef.current === undefined) {
-      prevReportStatusRef.current = status;
-      return;
+    if (!taskId || !execId || !status) return;
+    const visit = prevReportStatusRef.current;
+    const previous = visit.lastStatus;
+    if (previous === status) return;
+    visit.lastStatus = status;
+    const queryKey = queryKeys.executions.report(taskId, execId);
+    if (!previous) {
+      const cached = queryClient.getQueryState<ExecutionReportPayload>(queryKey);
+      const execution = cached?.data?.execution;
+      if (cached?.fetchStatus !== 'idle' || execution?.id !== execId
+        || !REPORT_OPEN_STATUSES.has(execution.status) || !REPORT_TERMINAL_STATUSES.has(status)) return;
     }
-    if (prevReportStatusRef.current !== status) {
-      prevReportStatusRef.current = status;
-      if (reportTabActive) {
-        void refreshReport();
-      } else if (taskId && execId) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.executions.report(taskId, execId) });
-      }
+    if (reportTabActive) {
+      void refreshReport();
+    } else {
+      void queryClient.invalidateQueries({ queryKey, exact: !previous });
     }
   }, [data?.status, reportTabActive, refreshReport, queryClient, taskId, execId]);
 
@@ -198,42 +219,9 @@ export default function ExecutionDetailPage() {
     }
   };
 
-  // P1-26（UX-AUDIT-2026-09-21）：「重新触发」此前静默丢弃本次执行参数
-  // （trigger(taskId!) 不传第二参 params），且成功后立刻 nav() 离开现场。
-  // 现：① 携带本次执行的 params 重跑；② 触发前 Modal 告知参数差异；③ 不再自动导航。
-  // 技术债 A 组（2026-10-01）：新增「按原版本重放」——勾选时 trigger 带上
-  // 原执行的 taskVersion（"v3" → 3），后端钉定该版本快照派发。
-  const openRetrigger = () => {
-    setReplayPinned(false); // 每次打开确认框回到默认（不钉定），防上一次勾选残留
-    setRetriggerOpen(true);
-  };
-  // 原执行版本号（taskVersion 形如 "v3"；解析不出有效正整数则不提供钉定）。
-  const retriggerPinnedVersion = (() => {
-    const raw = data?.taskVersion?.replace(/^v/i, '');
-    const n = raw != null && raw !== '' ? Number.parseInt(raw, 10) : Number.NaN;
-    return Number.isInteger(n) && n >= 1 ? n : null;
-  })();
-  const doRetrigger = async () => {
-    setRetrying(true);
-    try {
-      // 不钉定时保持旧两参调用形态（「不传 version 行为完全不变」落到调用
-      // 契约本身，既有两参断言用例不因尾部 undefined 而破）。
-      if (replayPinned && retriggerPinnedVersion != null) {
-        await tasksApi.trigger(taskId!, data?.params ?? undefined, retriggerPinnedVersion);
-      } else {
-        await tasksApi.trigger(taskId!, data?.params ?? undefined);
-      }
-      message.success(t('execDetail.retriggered'));
-      setRetriggerOpen(false);
-    } catch (err: unknown) {
-      showApiError(err, t('execDetail.triggerFail'));
-    } finally {
-      setRetrying(false);
-    }
-  };
-
-  // P1-26：本次执行参数 vs 任务当前默认参数，供 Modal 内展示差异。
-  const retriggerThisParams = data?.params && Object.keys(data.params).length > 0 ? data.params : null;
+  // P1-26：已确认的执行快照 vs 任务当前默认参数，供 Modal 内展示差异。
+  const retriggerPinnedVersion = confirmation?.pinnedVersion;
+  const retriggerThisParams = confirmation?.params && Object.keys(confirmation.params).length > 0 ? confirmation.params : null;
   const retriggerDefaultParams = taskData?.params && Object.keys(taskData.params).length > 0 ? taskData.params : null;
   const retriggerParamsDiffer = retriggerThisParams != null
     && JSON.stringify(retriggerThisParams) !== JSON.stringify(retriggerDefaultParams ?? {});
@@ -254,7 +242,7 @@ export default function ExecutionDetailPage() {
             <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
               {t('execDetail.notFoundDesc')}
             </div>
-            <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+            <Button onClick={() => nav(executionsHref)}>{t('execDetail.backToList')}</Button>
           </Empty>
         </div>
       );
@@ -269,7 +257,7 @@ export default function ExecutionDetailPage() {
           title={t('execDetail.forbiddenTitle')}
           subTitle={t('execDetail.forbiddenDesc')}
           extra={
-            <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+            <Button onClick={() => nav(executionsHref)}>{t('execDetail.backToList')}</Button>
           }
         />
       );
@@ -291,15 +279,6 @@ export default function ExecutionDetailPage() {
 
   const status = statusMap[data?.status || ''] || { color: 'default', label: data?.status };
 
-  /** UI-05: Tab 切换写回 ?tab=（非法值 normalize 已兜底） */
-  const handleTabChange = (key: string) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('tab', normalizeTabKey(key));
-      return next;
-    }, { replace: true });
-  };
-
   const {
     showDiagnosis,
     errorCode: diagnosisErrorCode,
@@ -309,26 +288,6 @@ export default function ExecutionDetailPage() {
     timeText: diagnosisTimeText,
     canAnalyze,
   } = resolveDiagnosis(data, t, status.label);
-
-  /** AI 根因入口：页头按钮与诊断区块共用同一动作，避免两处各自发请求。 */
-  const handleAnalyze = async () => {
-    if (analyzeInFlightRef.current) return;
-    analyzeInFlightRef.current = true;
-    setAnalyzing(true);
-    try {
-      const analysis = await tasksApi.analyzeExecution(taskId!, execId!);
-      // UX-AUDIT：后端 analyze 走「永不抛错」封装，空串结果照常 200 返回——
-      // 此前无条件 success 会把「没产出报告」谎报成「分析完成」。
-      if (hasAiAnalysis(analysis)) message.success(t('execDetail.aiAnalyzeDone'));
-      else message.warning(t('aiAnalysis.notReady'));
-      refresh(); handleTabChange('report');
-    } catch (err: unknown) {
-      showApiError(err, t('execDetail.aiAnalyzeFail'));
-    } finally {
-      setAnalyzing(false);
-      analyzeInFlightRef.current = false;
-    }
-  };
 
   return (
     // UI-09：`ui09-exec-detail` 仍是窄屏工具类作用域（面包屑收缩/日志卡换行见
@@ -352,7 +311,7 @@ export default function ExecutionDetailPage() {
         // 统一走 formatDateTime（locale 跟随 i18n），空值走同一 FALLBACK。
         description={data?.startTime ? `#${execId?.slice(0, 8)} · ${formatDateTime(data.startTime)}` : `#${execId?.slice(0, 8)}`}
         breadcrumb={[
-          { title: t('execDetail.breadcrumb.executions'), to: '/executions' },
+          { title: t('execDetail.breadcrumb.executions'), to: executionsHref },
           // UI-09：超长不可断任务名（构建号/英文长名）会撑破面包屑（li
           // min-width:auto 不收缩），窄屏由 .ui09-crumb-ellipsis 收敛为省略号
           { title: <span className="ui09-crumb-ellipsis" title={data?.taskName}>{data?.taskName || t('execDetail.breadcrumb.taskFallback')}</span> },
@@ -606,8 +565,8 @@ export default function ExecutionDetailPage() {
       {/* P1-26：重新触发确认 Modal——展示本次执行参数（即将沿用）与任务默认参数的差异 */}
       <Modal
         title={t('execDetail.retriggerConfirm.title')}
-        open={retriggerOpen}
-        onCancel={() => setRetriggerOpen(false)}
+        open={Boolean(confirmation)}
+        onCancel={closeRetrigger}
         onOk={doRetrigger}
         confirmLoading={retrying}
         okText={t('execDetail.retriggerConfirm.ok')}
@@ -620,7 +579,7 @@ export default function ExecutionDetailPage() {
             （2026-10-01）：现提供「按原版本重放」显式选项——默认仍执行当前
             版本，勾选复选框才钉定原版本快照（后端按快照覆盖派发载荷，
             versionDiffers 提示随之隐藏避免自相矛盾）。 */}
-        {(taskData?.currentVersion || data?.taskVersion) && (
+        {(taskData?.currentVersion || confirmation?.taskVersion) && (
           <div style={{ marginBottom: 12 }}>
             <Text strong>
               {replayPinned && retriggerPinnedVersion != null
@@ -629,12 +588,12 @@ export default function ExecutionDetailPage() {
                   })
                 : t('execDetail.retriggerConfirm.version', {
                     current: taskData?.currentVersion ?? '—',
-                    executed: data?.taskVersion ?? '—',
+                    executed: confirmation?.taskVersion ?? '—',
                   })}
             </Text>
             {taskData?.currentVersion &&
-              data?.taskVersion &&
-              taskData.currentVersion !== data.taskVersion &&
+              confirmation?.taskVersion &&
+              taskData.currentVersion !== confirmation.taskVersion &&
               !replayPinned && (
                 <Alert
                   type="info"
