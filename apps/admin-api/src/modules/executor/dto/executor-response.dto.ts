@@ -287,6 +287,40 @@ export class ExecutorPickerResponseDto {
   limit: number;
 }
 
+/** GET /executors/bindable —— 可申请绑定的无主执行器最小读面。 */
+export class ExecutorBindableItemDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty()
+  appName: string;
+
+  @ApiProperty()
+  address: string;
+
+  @ApiProperty()
+  status: string;
+
+  @ApiProperty({ description: "当前用户是否已有该设备的待审批绑定申请" })
+  pending: boolean;
+}
+
+export class ExecutorBindableResponseDto {
+  @ApiProperty({ type: [ExecutorBindableItemDto] })
+  items: ExecutorBindableItemDto[];
+
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty({
+    description: "达到上限时为 true —— items 只是前缀，total 才是真实总数",
+  })
+  truncated: boolean;
+
+  @ApiProperty({ description: "实际生效的上限" })
+  limit: number;
+}
+
 /** GET /executors/:id/removal-impact —— 删除影响面预览。 */
 export class ExecutorRemovalImpactResponseDto {
   @ApiProperty()

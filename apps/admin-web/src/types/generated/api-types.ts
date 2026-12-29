@@ -6431,6 +6431,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/applications/from-candidate-package": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把 agent 候选包（executor_packages）转成可部署应用
+         * @description 读取候选包行，把包文件**复制**（不移动、不删除源包）到应用的内容寻址目录 uploads/packages/<appId>/<sha256>/<name>.zip，按应用名 upsert 并回填 manifest 的 entrypoint/runtime。同名应用复用同一行；缺省应用名由包名派生、缺省版本 1.0.0。
+         */
+        post: operations["ApplicationController_promoteCandidatePackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/applications/upload": {
         parameters: {
             query?: never;
@@ -6600,6 +6620,41 @@ export interface paths {
          */
         post: operations["ApplicationController_setCurrentVersion"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出应用分享成员（仅 ADMIN 或属主） */
+        get: operations["ApplicationController_listShares"];
+        put?: never;
+        /** 新增/更新应用分享成员（upsert，仅 ADMIN 或属主） */
+        post: operations["ApplicationController_upsertShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{id}/shares/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 撤销应用分享成员（幂等，仅 ADMIN 或属主） */
+        delete: operations["ApplicationController_deleteShare"];
         options?: never;
         head?: never;
         patch?: never;
@@ -12542,6 +12597,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executors/bindable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出可申请绑定的无主执行器
+         * @description 仅返回 id/appName/address/status 与当前用户本人是否已有待审批绑定申请；不含凭据、元数据或他人绑定信息。
+         */
+        get: operations["ExecutorController_findBindable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executors/binding-requests/{key}/decide": {
         parameters: {
             query?: never;
@@ -12747,6 +12822,26 @@ export interface paths {
          * @description 供执行器选择器下拉（部署弹窗）使用的最小读取面：仅 id/appName/address/status/runningTaskCount/maxConcurrentTasks，而不是 GET /executors 的完整实体投影。最多返回 EXECUTOR_PICKER_LIMIT 行（createdAt DESC）；当 total > items.length 时响应带 truncated=true，便于界面明确告警——不像上限 500 的完整列表那样静默截断。
          */
         get: operations["ExecutorController_findPickerOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executors/picker/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出当前用户可部署的执行器选择器选项
+         * @description 与 GET /executors/picker 相同的 6 列轻读面，但按 executor_user_bindings 收口到当前用户绑定设备；ADMIN 不收口。
+         */
+        get: operations["ExecutorController_findMyPickerOptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24711,8 +24806,8 @@ export interface components {
             degraded: boolean;
             /** @description 是否有**可能导致漏报**的计数类观测失败（waiting/delayed/prioritized）——**不改变结论**，只在已报停摆时说明「在排队数可能更大」 */
             degradedCounts: boolean;
-            /** @description 在排队等消费的 job 数（waiting + delayed + prioritized，不含 active） */
-            pendingJobs: number;
+            /** @description 在排队等消费的 job 数（waiting + delayed + prioritized，不含 active）。仅全量视角（ADMIN）返回；普通用户视角有意省略（隐私口径，见 stallForViewer） */
+            pendingJobs?: number | null;
             /**
              * @description 成因；不停摆时为 null。两者的处置不同（前者 resume，后者查进程）
              * @enum {string|null}
@@ -26601,6 +26696,25 @@ export interface components {
              */
             versionId: string | null;
         };
+        ApplicationShareDeleteResponseDto: {
+            ok: boolean;
+        };
+        ApplicationShareItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            displayName?: string | null;
+            /** @enum {string} */
+            role: "viewer" | "editor";
+            userId: number;
+            username: string;
+        };
+        ApplicationShareListResponseDto: {
+            items: components["schemas"]["ApplicationShareItemDto"][];
+            total: number;
+        };
+        ApplicationShareUpsertResponseDto: {
+            item: components["schemas"]["ApplicationShareItemDto"];
+        };
         ApplicationVersionHistoryRowDto: {
             commit: string | null;
             /** Format: date-time */
@@ -27030,7 +27144,7 @@ export interface components {
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request" | "employee_decision";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
             /** @description 摘要（≤200 字，可空） */
             summary?: string | null;
             /** @description 标题（工具名 / 员工名） */
@@ -28424,7 +28538,7 @@ export interface components {
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request" | "employee_decision";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
         };
         BatchDecisionItemResultDto: {
             /** @description 会签进度摘要 */
@@ -28450,7 +28564,7 @@ export interface components {
              * @description 待办来源
              * @enum {string}
              */
-            source: "agent_approval" | "employee_grant_request" | "employee_decision";
+            source: "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
         };
         BatchDecisionResultDto: {
             /** @description 失败条数 */
@@ -32313,6 +32427,11 @@ export interface components {
             name: string;
             packageUrl?: string;
             /**
+             * @description 归属项目：'default' 或项目 UUID（null = 不分配）
+             * @example default
+             */
+            projectId?: string | null;
+            /**
              * @description 运行时类型（上限对齐 UploadApplicationDto.runtime）
              * @example node
              */
@@ -32322,6 +32441,15 @@ export interface components {
              * @example 1.0.0
              */
             version: string;
+        };
+        CreateApplicationShareDto: {
+            /**
+             * @description 分享角色：viewer（只读）或 editor（可更新应用）
+             * @enum {string}
+             */
+            role: "viewer" | "editor";
+            /** @description 被授权用户 ID */
+            userId: number;
         };
         CreateApprovalAutoPolicyRuleDto: {
             /**
@@ -41861,6 +41989,23 @@ export interface components {
              * @example decommissioned host
              */
             reason?: string;
+        };
+        ExecutorBindableItemDto: {
+            address: string;
+            appName: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 当前用户是否已有该设备的待审批绑定申请 */
+            pending: boolean;
+            status: string;
+        };
+        ExecutorBindableResponseDto: {
+            items: components["schemas"]["ExecutorBindableItemDto"][];
+            /** @description 实际生效的上限 */
+            limit: number;
+            total: number;
+            /** @description 达到上限时为 true —— items 只是前缀，total 才是真实总数 */
+            truncated: boolean;
         };
         ExecutorBindingApprovalDto: {
             approvalKey: string;
@@ -52596,6 +52741,22 @@ export interface components {
             /** @enum {string} */
             pricingSource: "model_price_table" | "system_config" | "bundled_catalog" | "default_benchmark";
         };
+        PromoteCandidatePackageDto: {
+            /** @description 目标应用名（缺省由候选包名派生，如 sop-<slug> → <slug>） */
+            name?: string;
+            /** @description executor_packages.id（agent 上传的候选包） */
+            packageId: string;
+            /**
+             * @description 归属项目：'default' 或项目 UUID（null = 不分配）
+             * @example default
+             */
+            projectId?: string | null;
+            /**
+             * @description 目标版本（缺省 1.0.0——候选包版本带 +agent.<ts> 构建元数据，不直接沿用）
+             * @example 1.0.0
+             */
+            version?: string;
+        };
         PromoteCheckDto: {
             /**
              * @description 当门禁校验通过（ready=true）时是否确认将演练活动置为 promoted
@@ -63121,6 +63282,11 @@ export interface components {
             /** @description 唯一应用名称 */
             name?: string;
             packageUrl?: string;
+            /**
+             * @description 归属项目：'default' 或项目 UUID（null = 不分配）
+             * @example default
+             */
+            projectId?: string | null;
             /**
              * @description 运行时类型（上限对齐 UploadApplicationDto.runtime）
              * @example node
@@ -78476,6 +78642,29 @@ export interface operations {
             };
         };
     };
+    ApplicationController_promoteCandidatePackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteCandidatePackageDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationResponseDto"];
+                };
+            };
+        };
+    };
     ApplicationController_upload: {
         parameters: {
             query?: never;
@@ -78736,6 +78925,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetCurrentVersionResponseDto"];
+                };
+            };
+        };
+    };
+    ApplicationController_listShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationShareListResponseDto"];
+                };
+            };
+        };
+    };
+    ApplicationController_upsertShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApplicationShareDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationShareUpsertResponseDto"];
+                };
+            };
+        };
+    };
+    ApplicationController_deleteShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                userId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationShareDeleteResponseDto"];
                 };
             };
         };
@@ -79167,7 +79424,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 按来源过滤；缺省 `all`（全部来源） */
-                source?: "agent_approval" | "employee_grant_request" | "employee_decision";
+                source?: "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
                 /** @description 关键词（模糊匹配标题 / 摘要，后端转义 % _） */
                 keyword?: string;
                 /** @description 只返回已等待至少多少分钟的待办（可选） */
@@ -90816,6 +91073,26 @@ export interface operations {
             };
         };
     };
+    ExecutorController_findBindable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 无主执行器候选列表（上限 50），并标注本人是否已有待审批绑定申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorBindableResponseDto"];
+                };
+            };
+        };
+    };
     ExecutorController_decideBindingRequest: {
         parameters: {
             query?: never;
@@ -91120,6 +91397,26 @@ export interface operations {
              *
              *     truncated=true 时 items 是前缀、total 是真实总数
              */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutorPickerResponseDto"];
+                };
+            };
+        };
+    };
+    ExecutorController_findMyPickerOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 仅当前用户绑定设备；ADMIN 为全量，ApiKey 返回空列表 */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -34,9 +34,9 @@ export type UpdateTaskTemplatePayload =
 export type ImportTemplatePayload =
   components['schemas']['ImportTaskTemplateManifestDto'];
 
-type ExportedDeclaration = Pick<ImportTemplatePayload, 'version' | 'capabilities' | 'params' | 'entrypoints'>;
-type ManifestCapability = ExportedDeclaration['capabilities'][number];
-type ManifestParam = ExportedDeclaration['params'][string];
+type ExportedDeclaration = Pick<components['schemas']['ImportTaskTemplateManifestDto'], 'version' | 'capabilities' | 'params' | 'entrypoints'>;
+type ManifestCapability = components['schemas']['ImportTaskTemplateManifestDto']['capabilities'][number];
+type ManifestParam = components['schemas']['ImportTaskTemplateManifestDto']['params'][string];
 
 function isManifestCapability(value: unknown): value is ManifestCapability {
   return value === 'browser' || value === 'gui' || value === 'filesystem' || value === 'http';

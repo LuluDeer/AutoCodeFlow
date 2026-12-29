@@ -47,6 +47,8 @@ import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import { useRaceGuard } from '../utils/raceGuard';
 import { scrollToSectionWhenReady } from '../utils/scroll-when-ready';
 import { sopsApi } from '../api/sops';
+import { applicationsApi } from '../api/applications';
+import { useAuthStore, isAdminUser } from '../store/auth';
 // P3-1 / R289：弹窗、指派操作单元格与澄清列表外提至 pages/sops/（守页面体量棘轮）
 import { useAssignableExecutors } from './sops/useAssignableExecutors';
 import AssignSopModal from './sops/AssignSopModal';
@@ -106,23 +108,51 @@ function assignmentStatusTag(status: SopAssignment['status'], t: (key: string) =
  * 候选包交付回报识别：`completed` 只代表包已生成并进入 executor_packages 通道，
  * 后端把 `pending_deploy` / `autoDeployed: false` / `deploymentNote` 写进 resultJson，
  * 此处据此把「包在哪、下一步怎么上线」如实展示给管理员。
+ *
+ * `packageRef` 有两种上报形态（都要兼容，不能把对象 String 成 `[object Object]`）：
+ *   · 字符串（旧）：只有包名/引用，**没有**稳定 packageId，无法「转为应用」，只展示；
+ *   · 对象 `{ packageId, name, version }`（桌面 agent，agent-host.ts:1332）：
+ *     带稳定 packageId，ADMIN 才可据此调用候选包转应用接口。
  */
-function candidatePackageInfo(a: SopAssignment): { packageRef: string; deploymentNote: string | null } | null {
+interface CandidatePackageInfo {
+  /** 展示/复制的包引用：字符串原样；对象取 packageId（缺失时退化为 name@version）。 */
+  packageRef: string;
+  /** 对象形态且带非空 packageId 时才能转应用；字符串形态恒为 null。 */
+  packageId: string | null;
+  deploymentNote: string | null;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function candidatePackageInfo(a: SopAssignment): CandidatePackageInfo | null {
   const result = a.resultJson;
   if (!result || typeof result !== 'object') return null;
   if (result.deploymentStatus !== 'pending_deploy' && result.autoDeployed !== false) return null;
-  if (result.packageRef === undefined || result.packageRef === null) return null;
-  const packageRef = String(result.packageRef).trim();
+  const raw = result.packageRef as unknown;
+  if (raw === undefined || raw === null) return null;
+  let packageRef: string | null;
+  let packageId: string | null = null;
+  if (typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    packageId = nonEmptyString(rec.packageId);
+    const name = nonEmptyString(rec.name);
+    const version = nonEmptyString(rec.version);
+    packageRef = packageId
+      ?? (name ? (version ? `${name}@${version}` : name) : null);
+  } else {
+    packageRef = String(raw).trim() || null;
+  }
   if (!packageRef) return null;
-  const deploymentNote = typeof result.deploymentNote === 'string' && result.deploymentNote.trim()
-    ? result.deploymentNote
-    : null;
-  return { packageRef, deploymentNote };
+  const deploymentNote = nonEmptyString(result.deploymentNote);
+  return { packageRef, packageId, deploymentNote };
 }
 
 function renderCandidatePackageCell(
-  info: { packageRef: string; deploymentNote: string | null },
+  info: CandidatePackageInfo,
   t: (key: string) => string,
+  promote: { onPromote: (info: CandidatePackageInfo) => void; busy: boolean } | null = null,
 ) {
   const displayRef = info.packageRef.length > 16 ? `${info.packageRef.slice(0, 16)}…` : info.packageRef;
   return (
@@ -140,6 +170,22 @@ function renderCandidatePackageCell(
         {t('sops.candidatePackage.nextStep')}{' '}
         <Link to="/applications">{t('sops.candidatePackage.goApplications')}</Link>
       </div>
+      {promote && info.packageId && (
+        <div>
+          <Button
+            size="small"
+            disabled={promote.busy}
+            onClick={(e) => {
+              // 按钮位于指派行内：不得触发行的展开/导航等旁路副作用。
+              e.stopPropagation();
+              e.preventDefault();
+              promote.onPromote(info);
+            }}
+          >
+            {t('sops.candidatePackage.promoteBtn')}
+          </Button>
+        </div>
+      )}
     </Space>
   );
 }
@@ -431,6 +477,11 @@ export default function SopsPage() {
   const [highlightedAssignmentId, setHighlightedAssignmentId] = useState<string | null>(null);
   // 深链带了 assignment 但当前 SOP 的指派列表里找不到（已终态/已归档/链接过期）⇒ 顶部中性提示。
   const [assignmentLinkMissing, setAssignmentLinkMissing] = useState(false);
+  // PROMOTE-CANDIDATE-PACKAGE：候选包 → 应用（ADMIN only）。只建/更新应用行，
+  // **不**走部署路径——部署仍需在应用页发起并走审批，故成功后只给直达链接。
+  const isAdmin = useAuthStore((s) => isAdminUser(s.user));
+  const [promotingPackageId, setPromotingPackageId] = useState<string | null>(null);
+  const [promotedApp, setPromotedApp] = useState<{ id: string; name: string } | null>(null);
 
   // B-14：silent 轮询不闪 loading（定时器每 15s 触发，spinner 抖动是纯噪音）
   // UX-05（对齐 ExecutorPackagesPage/TaskTemplatesPage 先例）：首次/手动加载失败
@@ -939,6 +990,37 @@ export default function SopsPage() {
     },
   ], [t, renderSopActions]);
 
+  /**
+   * PROMOTE-CANDIDATE-PACKAGE：把候选包变成应用行。
+   *
+   * 后端按 name 建新应用或更新同名应用，返回与 `GET /applications/:id` 同形的行；
+   * 前端只拿 id/name 用于「直达新应用」链接，不在这里推断部署状态（未部署是
+   * 契约保证，不是本地猜测）。
+   */
+  const promoteCandidate = async (packageId: string) => {
+    setPromotingPackageId(packageId);
+    try {
+      const app = await applicationsApi.promoteCandidatePackage({ packageId });
+      setPromotedApp({ id: app.id, name: app.name });
+    } catch (err) {
+      showApiError(err, t('sops.candidatePackage.promoteFail'));
+    } finally {
+      setPromotingPackageId(null);
+    }
+  };
+
+  const confirmPromoteCandidate = (info: CandidatePackageInfo) => {
+    if (!info.packageId) return;
+    const packageId = info.packageId;
+    confirmModal.confirm({
+      title: t('sops.candidatePackage.promoteConfirmTitle'),
+      content: t('sops.candidatePackage.promoteConfirmBody'),
+      okText: t('sops.candidatePackage.promoteConfirmOk'),
+      cancelText: t('sops.candidatePackage.promoteConfirmCancel'),
+      onOk: () => promoteCandidate(packageId),
+    });
+  };
+
   const assignmentColumns: ColumnsType<SopAssignment> = [
     {
       title: t('sops.col.id'),
@@ -971,7 +1053,13 @@ export default function SopsPage() {
       width: 260,
       render: (_: unknown, a: SopAssignment) => {
         const info = candidatePackageInfo(a);
-        return info ? renderCandidatePackageCell(info, t) : null;
+        return info
+          ? renderCandidatePackageCell(
+            info,
+            t,
+            isAdmin ? { onPromote: confirmPromoteCandidate, busy: promotingPackageId !== null } : null,
+          )
+          : null;
       },
     }] as ColumnsType<SopAssignment>) : []),
     {
@@ -1282,6 +1370,25 @@ export default function SopsPage() {
           void load();
         }} />
       <SopToolModals runnerTarget={runnerTarget} diffTarget={diffTarget} debugTarget={debugTarget} onCloseRunner={closeRunner} onCloseDiff={closeDiff} onCloseDebug={closeDebugger} onNavigate={(path) => navigate(path)} />
+      {/* PROMOTE-CANDIDATE-PACKAGE：成功态只给「去应用页发起部署」的直达入口，
+          明确不宣称已部署——部署仍要走审批。 */}
+      <Modal
+        open={promotedApp !== null}
+        title={t('sops.candidatePackage.promoteOkTitle')}
+        onCancel={() => setPromotedApp(null)}
+        okText={t('sops.candidatePackage.promoteLater')}
+        onOk={() => setPromotedApp(null)}
+        cancelButtonProps={{ style: { display: 'none' } }}
+      >
+        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+          <Text>{t('sops.candidatePackage.promoteOkBody', { name: promotedApp?.name ?? '' })}</Text>
+          {promotedApp && (
+            <Link to={`/applications/${promotedApp.id}`} onClick={() => setPromotedApp(null)}>
+              {t('sops.candidatePackage.promoteOpenApp')}
+            </Link>
+          )}
+        </Space>
+      </Modal>
     </div>
   );
 }

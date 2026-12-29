@@ -303,6 +303,14 @@ export const applicationsApi = {
   },
   get: (id: string) => client.get<Application>(`/applications/${id}`),
   create: (data: Partial<Application>) => client.post<Application>('/applications', data),
+  /**
+   * 候选包 → 应用（ADMIN only）：POST /applications/from-candidate-package。
+   *
+   * 后端按 name 建新应用或更新同名应用（同名则更新），**绝不自动部署**——
+   * 部署仍需在应用页发起并走审批。返回与 GET /applications/:id 同形的 Application。
+   */
+  promoteCandidatePackage: (body: { packageId: string; name?: string; version?: string }) =>
+    client.post<Application>('/applications/from-candidate-package', body),
   update: (id: string, data: Partial<Application>) =>
     client.put<Application>(`/applications/${id}`, data),
   delete: (id: string) => client.delete<void>(`/applications/${id}`),

@@ -3576,6 +3576,13 @@
       "reason": "workbenchMentions.ts 手写契约镜像（ResolveWorkbenchMentionsResponse），字段与生成 schema ResolveWorkbenchMentionsResponseDto 对齐；本轮新增量大按守卫②登记带主带期限的 allowlist 冻结，后续逐文件改为 components['schemas'] 派生。",
       "owner": "arch-core",
       "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/inbox.ts",
+      "name": "LoadInboxOptions",
+      "reason": "收件箱装载函数的调用选项（isAdmin 角色透传），不是 API 响应/请求体，无对应 components schema；视图模型按守卫②登记。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
     }
   ]
 }

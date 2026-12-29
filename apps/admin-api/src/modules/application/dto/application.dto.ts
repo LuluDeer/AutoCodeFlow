@@ -384,3 +384,54 @@ export class UploadApplicationDto {
   @Validate(ApplicationProjectIdConstraint)
   projectId?: string | null;
 }
+
+/**
+ * 候选包 → 应用（`POST /applications/from-candidate-package`）。
+ *
+ * 桌面 agent 把 SOP 指派结果打成候选包上传到 `executor_packages`
+ * （`POST /api/agent-collab/assignments/:id/candidate-package`，返回
+ * `{ packageId, name, version }`）。本 DTO 是该包「进应用列表」的写面载荷：
+ * 只有 `packageId` 必填，其余字段与 `/applications/upload` 的表单语义一致
+ * （缺省值由控制器派生），长度/字符闸也与之同口径。
+ */
+export class PromoteCandidatePackageDto {
+  @ApiProperty({
+    description: "executor_packages.id（agent 上传的候选包）",
+  })
+  @IsString()
+  @IsNotEmpty()
+  // 非 UUID 落 uuid 列会触发 PG 22P02 → 500，故在 DTO 层先 400。
+  @IsUUID()
+  packageId: string;
+
+  @ApiPropertyOptional({
+    maxLength: 100,
+    description: "目标应用名（缺省由候选包名派生，如 sop-<slug> → <slug>）",
+  })
+  @IsOptional()
+  @IsString()
+  @IsControlCharFree()
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional({
+    example: "1.0.0",
+    maxLength: 50,
+    description:
+      "目标版本（缺省 1.0.0——候选包版本带 +agent.<ts> 构建元数据，不直接沿用）",
+  })
+  @IsOptional()
+  @IsString()
+  @IsControlCharFree()
+  @MaxLength(50)
+  version?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "default",
+    description: "归属项目：'default' 或项目 UUID（null = 不分配）",
+  })
+  @IsOptional()
+  @Validate(ApplicationProjectIdConstraint)
+  projectId?: string | null;
+}

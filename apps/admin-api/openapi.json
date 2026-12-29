@@ -4033,9 +4033,10 @@
             "x-i18n-en": "Whether a count observation failure could cause a FALSE NEGATIVE (waiting/delayed/prioritized) — it does NOT change the verdict; when stalled it only notes that the queued count may be larger"
           },
           "pendingJobs": {
-            "description": "在排队等消费的 job 数（waiting + delayed + prioritized，不含 active）",
+            "description": "在排队等消费的 job 数（waiting + delayed + prioritized，不含 active）。仅全量视角（ADMIN）返回；普通用户视角有意省略（隐私口径，见 stallForViewer）",
+            "nullable": true,
             "type": "number",
-            "x-i18n-en": "Jobs queued for consumption (waiting + delayed + prioritized; excludes active)"
+            "x-i18n-en": "Number of jobs waiting to be consumed (waiting + delayed + prioritized, excluding active). Returned only for the full (ADMIN) view; intentionally omitted for regular users (privacy, see stallForViewer)"
           },
           "reason": {
             "description": "成因；不停摆时为 null。两者的处置不同（前者 resume，后者查进程）",
@@ -4061,7 +4062,6 @@
         "required": [
           "stalled",
           "reason",
-          "pendingJobs",
           "degraded",
           "degradedCounts",
           "workersKnown"
@@ -9195,6 +9195,78 @@
         ],
         "type": "object"
       },
+      "ApplicationShareDeleteResponseDto": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ApplicationShareItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "viewer",
+              "editor"
+            ],
+            "type": "string"
+          },
+          "userId": {
+            "type": "number"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "username",
+          "role",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ApplicationShareListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationShareItemDto"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ApplicationShareUpsertResponseDto": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ApplicationShareItemDto"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
       "ApplicationVersionHistoryRowDto": {
         "properties": {
           "commit": {
@@ -10314,7 +10386,8 @@
             "enum": [
               "agent_approval",
               "employee_grant_request",
-              "employee_decision"
+              "employee_decision",
+              "app_deployment"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -13739,7 +13812,8 @@
             "enum": [
               "agent_approval",
               "employee_grant_request",
-              "employee_decision"
+              "employee_decision",
+              "app_deployment"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -13804,7 +13878,8 @@
             "enum": [
               "agent_approval",
               "employee_grant_request",
-              "employee_decision"
+              "employee_decision",
+              "app_deployment"
             ],
             "type": "string",
             "x-i18n-en": "Todo source"
@@ -24530,6 +24605,13 @@
             "maxLength": 2048,
             "type": "string"
           },
+          "projectId": {
+            "description": "归属项目：'default' 或项目 UUID（null = 不分配）",
+            "example": "default",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project: 'default' or a project UUID (null = unassigned)"
+          },
           "runtime": {
             "description": "运行时类型（上限对齐 UploadApplicationDto.runtime）",
             "example": "node",
@@ -24549,6 +24631,30 @@
           "name",
           "version",
           "runtime"
+        ],
+        "type": "object"
+      },
+      "CreateApplicationShareDto": {
+        "properties": {
+          "role": {
+            "description": "分享角色：viewer（只读）或 editor（可更新应用）",
+            "enum": [
+              "viewer",
+              "editor"
+            ],
+            "type": "string",
+            "x-i18n-en": "Share role: viewer (read-only) or editor (can update the application)"
+          },
+          "userId": {
+            "description": "被授权用户 ID",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Authorized user ID"
+          }
+        },
+        "required": [
+          "userId",
+          "role"
         ],
         "type": "object"
       },
@@ -48348,6 +48454,66 @@
             "x-i18n-en": "Optional operation reason (max 200 chars), recorded in the audit log"
           }
         },
+        "type": "object"
+      },
+      "ExecutorBindableItemDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "appName": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pending": {
+            "description": "当前用户是否已有该设备的待审批绑定申请",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user already has a pending binding request for this device"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "appName",
+          "address",
+          "status",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "ExecutorBindableResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutorBindableItemDto"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "实际生效的上限",
+            "type": "number",
+            "x-i18n-en": "Effective limit"
+          },
+          "total": {
+            "type": "number"
+          },
+          "truncated": {
+            "description": "达到上限时为 true —— items 只是前缀，total 才是真实总数",
+            "type": "boolean",
+            "x-i18n-en": "true when the cap is reached - items is only a prefix, total is the real total"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "truncated",
+          "limit"
+        ],
         "type": "object"
       },
       "ExecutorBindingApprovalDto": {
@@ -78245,6 +78411,39 @@
         ],
         "type": "object"
       },
+      "PromoteCandidatePackageDto": {
+        "properties": {
+          "name": {
+            "description": "目标应用名（缺省由候选包名派生，如 sop-<slug> → <slug>）",
+            "maxLength": 100,
+            "type": "string",
+            "x-i18n-en": "Target application name (defaults to the candidate package name, e.g. sop-<slug> → <slug>)"
+          },
+          "packageId": {
+            "description": "executor_packages.id（agent 上传的候选包）",
+            "type": "string",
+            "x-i18n-en": "executor_packages.id (candidate package uploaded by the agent)"
+          },
+          "projectId": {
+            "description": "归属项目：'default' 或项目 UUID（null = 不分配）",
+            "example": "default",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project: 'default' or a project UUID (null = unassigned)"
+          },
+          "version": {
+            "description": "目标版本（缺省 1.0.0——候选包版本带 +agent.<ts> 构建元数据，不直接沿用）",
+            "example": "1.0.0",
+            "maxLength": 50,
+            "type": "string",
+            "x-i18n-en": "Target version (default 1.0.0 — candidate package versions carry +agent.<ts> build metadata and are not reused verbatim)"
+          }
+        },
+        "required": [
+          "packageId"
+        ],
+        "type": "object"
+      },
       "PromoteCheckDto": {
         "properties": {
           "confirmPromote": {
@@ -106554,6 +106753,13 @@
           "packageUrl": {
             "maxLength": 2048,
             "type": "string"
+          },
+          "projectId": {
+            "description": "归属项目：'default' 或项目 UUID（null = 不分配）",
+            "example": "default",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project: 'default' or a project UUID (null = unassigned)"
           },
           "runtime": {
             "description": "运行时类型（上限对齐 UploadApplicationDto.runtime）",
@@ -135125,6 +135331,48 @@
         }
       }
     },
+    "/applications/from-candidate-package": {
+      "post": {
+        "description": "读取候选包行，把包文件**复制**（不移动、不删除源包）到应用的内容寻址目录 uploads/packages/<appId>/<sha256>/<name>.zip，按应用名 upsert 并回填 manifest 的 entrypoint/runtime。同名应用复用同一行；缺省应用名由包名派生、缺省版本 1.0.0。",
+        "operationId": "ApplicationController_promoteCandidatePackage",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteCandidatePackageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "把 agent 候选包（executor_packages）转成可部署应用",
+        "tags": [
+          "Application Management"
+        ],
+        "x-i18n-en": {
+          "description": "Loads the candidate package row and copies (never moves or deletes the source) the package file into the content-addressed directory uploads/packages/<appId>/<sha256>/<name>.zip, upserts the application by name and backfills entrypoint/runtime from the manifest. Same-name applications reuse the same row; default name derives from the package name and default version is 1.0.0.",
+          "summary": "Promote an agent candidate package (executor_packages) into a deployable application"
+        }
+      }
+    },
     "/applications/upload": {
       "post": {
         "operationId": "ApplicationController_upload",
@@ -135665,6 +135913,139 @@
         "x-i18n-en": {
           "description": "R1 (deployment model review 2026-10-23 §4.2): restores the application's current fields from the application_versions snapshot only (version/gitCommit/gitBranch/packageUrl/env/entrypoint/manifest/runtime, same mapping as rollback) and never touches deployment rows or devices. The response carries dispatched:false. Validation and error codes match the rollback snapshot path (404 when the version does not exist, 400 for another app's version or a non-released one).",
           "summary": "Set the application's current fields from a version snapshot (no deployments or devices touched)"
+        }
+      }
+    },
+    "/applications/{id}/shares": {
+      "get": {
+        "operationId": "ApplicationController_listShares",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationShareListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "列出应用分享成员（仅 ADMIN 或属主）",
+        "tags": [
+          "Application Management"
+        ],
+        "x-i18n-en": {
+          "summary": "List application share members (ADMIN or owner only)"
+        }
+      },
+      "post": {
+        "operationId": "ApplicationController_upsertShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApplicationShareDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationShareUpsertResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新增/更新应用分享成员（upsert，仅 ADMIN 或属主）",
+        "tags": [
+          "Application Management"
+        ],
+        "x-i18n-en": {
+          "summary": "Add or update an application share member (upsert, ADMIN or owner only)"
+        }
+      }
+    },
+    "/applications/{id}/shares/{userId}": {
+      "delete": {
+        "operationId": "ApplicationController_deleteShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationShareDeleteResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "撤销应用分享成员（幂等，仅 ADMIN 或属主）",
+        "tags": [
+          "Application Management"
+        ],
+        "x-i18n-en": {
+          "summary": "Revoke an application share member (idempotent, ADMIN or owner only)"
         }
       }
     },
@@ -136319,7 +136700,8 @@
               "enum": [
                 "agent_approval",
                 "employee_grant_request",
-                "employee_decision"
+                "employee_decision",
+                "app_deployment"
               ],
               "type": "string"
             },
@@ -157231,6 +157613,39 @@
         }
       }
     },
+    "/executors/bindable": {
+      "get": {
+        "description": "仅返回 id/appName/address/status 与当前用户本人是否已有待审批绑定申请；不含凭据、元数据或他人绑定信息。",
+        "operationId": "ExecutorController_findBindable",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorBindableResponseDto"
+                }
+              }
+            },
+            "description": "无主执行器候选列表（上限 50），并标注本人是否已有待审批绑定申请",
+            "x-i18n-en": "Candidate list of unowned executors (limit 50) annotated with whether the current user already has a pending binding request"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出可申请绑定的无主执行器",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "description": "Returns only id/appName/address/status plus whether the current user already has a pending binding request; no credentials, metadata or other users' bindings.",
+          "summary": "List unowned executors that can be requested for binding"
+        }
+      }
+    },
     "/executors/binding-requests/{key}/decide": {
       "post": {
         "operationId": "ExecutorController_decideBindingRequest",
@@ -157766,6 +158181,39 @@
         "x-i18n-en": {
           "description": "Minimal read surface for the executor picker dropdown (deploy dialog): only id/appName/address/status/runningTaskCount/maxConcurrentTasks, rather than the full entity projection of GET /executors. Returns at most EXECUTOR_PICKER_LIMIT rows (createdAt DESC); when total > items.length the response carries truncated=true so the UI can warn explicitly - unlike the full list capped at 500, which truncates silently.",
           "summary": "List executor selector options (lightweight)"
+        }
+      }
+    },
+    "/executors/picker/mine": {
+      "get": {
+        "description": "与 GET /executors/picker 相同的 6 列轻读面，但按 executor_user_bindings 收口到当前用户绑定设备；ADMIN 不收口。",
+        "operationId": "ExecutorController_findMyPickerOptions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutorPickerResponseDto"
+                }
+              }
+            },
+            "description": "仅当前用户绑定设备；ADMIN 为全量，ApiKey 返回空列表",
+            "x-i18n-en": "Current user's bound devices only; ADMIN sees all; ApiKey returns an empty list"
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出当前用户可部署的执行器选择器选项",
+        "tags": [
+          "Executors"
+        ],
+        "x-i18n-en": {
+          "description": "Same 6-column lightweight projection as GET /executors/picker, but narrowed to the current user's bound devices via executor_user_bindings; ADMIN is not narrowed.",
+          "summary": "List executor picker options deployable by the current user"
         }
       }
     },

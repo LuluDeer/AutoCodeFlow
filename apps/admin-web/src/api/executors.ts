@@ -1,4 +1,5 @@
 import { client } from './client';
+import type { components } from '../types/generated/api-types';
 import { parsePageResponse, type PageEnvelope } from './pagination';
 import { HEARTBEAT_TIMEOUT_FALLBACK_MS } from '../utils/executorLiveness';
 
@@ -424,21 +425,10 @@ export interface ExecutorPickerResult {
   limit: number;
 }
 
-/** GET /executors/bindable 的单项：最小只读投影 + 本人 pending 标记。 */
-export interface BindableExecutor {
-  id: string;
-  appName: string;
-  address: string;
-  status: string;
-  pending: boolean;
-}
+/** GET /executors/bindable 的单项：最小只读投影 + 本人 pending 标记（合同派生）。 */
+export type BindableExecutor = components['schemas']['ExecutorBindableItemDto'];
 
-export interface BindableExecutorResult {
-  items: BindableExecutor[];
-  total: number;
-  truncated: boolean;
-  limit: number;
-}
+export type BindableExecutorResult = components['schemas']['ExecutorBindableResponseDto'];
 
 export const executorsApi = {
   getSharedToken: () =>

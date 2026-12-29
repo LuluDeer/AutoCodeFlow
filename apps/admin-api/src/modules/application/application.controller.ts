@@ -69,9 +69,18 @@ import {
 import { DeploymentTriggerType } from "./entities/app-deployment.entity";
 import {
   CreateApplicationDto,
+  PromoteCandidatePackageDto,
   UpdateApplicationDto,
   UploadApplicationDto,
 } from "./dto/application.dto";
+// P7d（候选包 → 应用）：读 executor_packages 行 + 复用其 filePath 包含性判据
+// （`isPathInsideUploadRoot` 是执行器包域的单一事实源，不在此复制第二份实现）。
+import {
+  ExecutorPackageService,
+  isPathInsideUploadRoot,
+} from "../executor-package/executor-package.service";
+// 写面 UUID 形态校验（与全局 ValidationPipe 的 @IsUUID 同一判据，兼防直调）。
+import { isUUID } from "class-validator";
 // R1（2026-10-24 部署模型评审 §4.2）：应用回滚拆分出的两个显式动作请求体。
 import {
   DeployVersionDto,
@@ -135,6 +144,22 @@ const APP_UPLOAD_STAGING_DIR = path.join(
   ".app-upload-tmp",
 );
 
+/**
+ * 应用包体积上限：`/applications/upload` 与「候选包 → 应用」同一口径
+ * （multer FileInterceptor 的 limits 与转换路径的 stat.size 闸共用此值）。
+ */
+const APP_PACKAGE_MAX_BYTES = 200 * 1024 * 1024;
+
+/** ZIP 魔数（`PK\x03\x04`）——内容闸，与扩展名闸并列。 */
+const APP_ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+
+/**
+ * 候选包 manifest.runtime 只认这些运行时（其余回落 python）。
+ * 白名单而非透传：runtime 会进部署启动命令的分支选择，透传任意字符串等于
+ * 把「用哪种解释器起进程」交给包内文本决定。
+ */
+const CANDIDATE_RUNTIMES = new Set(["node", "python", "shell"]);
+
 @ApiTags("Application Management")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -168,6 +193,11 @@ export class ApplicationController {
     // ADR-013：应用成员分享（@Optional 保持既有单测位置装配兼容）。
     @Optional()
     private readonly shareService?: ApplicationShareService | null,
+    // P7d（候选包 → 应用）：需要按 id 读 executor_packages 行。生产由
+    // ApplicationModule imports ExecutorPackageModule 提供（该模块不回指
+    // ApplicationModule，无环）；@Optional 保持既有直调单测的位置参数兼容。
+    @Optional()
+    private readonly packages?: ExecutorPackageService | null,
   ) {
     // multer diskStorage resolves `destination` at request time; ensure the
     // staging dir exists at boot so a first upload never hits ENOENT.
@@ -230,6 +260,65 @@ export class ApplicationController {
     }
     if (cleaned.length > 120) cleaned = `${cleaned.slice(0, 116)}.zip`;
     return cleaned;
+  }
+
+  /**
+   * P1-11 / R5a：从 zip 中读 manifest 并抽出回填字段（`/applications/upload`
+   * 与「候选包 → 应用」共用同一份解析口径）。
+   *
+   * 容错语义：找不到 / 损坏 / 非法 JSON / 复杂 YAML 一律只 warn 并返回空对象
+   * ——manifest 是增强不是闸门。`label` 只进日志，调用方须先经 `firstLineOf`
+   * 归一（用户可控文本不得原样插值进日志）。
+   */
+  private readManifestFields(
+    zipPath: string,
+    label: string,
+  ): {
+    manifest?: Record<string, unknown>;
+    entrypoint?: string;
+    runtime?: string;
+  } {
+    try {
+      const manifestText = readManifestFromZip(zipPath);
+      if (!manifestText) return {};
+      const parsed: unknown = JSON.parse(manifestText);
+      if (!parsed || typeof parsed !== "object") return {};
+      const manifest = parsed as Record<string, unknown>;
+      const entrypoint =
+        typeof manifest.entrypoint === "string" && manifest.entrypoint
+          ? manifest.entrypoint
+          : undefined;
+      const runtime =
+        typeof manifest.runtime === "string" && manifest.runtime
+          ? manifest.runtime
+          : undefined;
+      this.logger.log(
+        `Parsed manifest from ${label}: runtime=${firstLineOf(runtime ?? "-")} entrypoint=${firstLineOf(entrypoint ?? "-")}`,
+      );
+      return { manifest, entrypoint, runtime };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `zip manifest 解析失败（忽略，继续）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return {};
+    }
+  }
+
+  /**
+   * P7d：候选包名 → 目标应用名。`sop-<slug>` 去前导 `sop-`，只留
+   * `[A-Za-z0-9._-]`（与 `sanitizePackageFilename` 同一字符类，避免把
+   * 包名里的路径/控制字符带进应用名），空则 `candidate-app`，并按
+   * `applications.name` 的 100 字符上限截断。
+   */
+  private deriveApplicationName(
+    packageName: string | null | undefined,
+  ): string {
+    const raw = typeof packageName === "string" ? packageName.trim() : "";
+    const withoutPrefix = raw.toLowerCase().startsWith("sop-")
+      ? raw.slice(4)
+      : raw;
+    const cleaned = withoutPrefix.replace(/[^A-Za-z0-9._-]/g, "");
+    return (cleaned || "candidate-app").slice(0, 100);
   }
 
   @Get()
@@ -440,7 +529,7 @@ export class ApplicationController {
   @UseInterceptors(
     FileInterceptor("file", {
       storage: diskStorage({ destination: APP_UPLOAD_STAGING_DIR }),
-      limits: { fileSize: 200 * 1024 * 1024 },
+      limits: { fileSize: APP_PACKAGE_MAX_BYTES },
     }),
   )
   async upload(
@@ -467,10 +556,9 @@ export class ApplicationController {
       if (ext !== ".zip") {
         throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP);
       }
-      const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
       // Read only the first 4 bytes from the staged temp file.
       const head = await this.readHeadBytes(tmpPath, 4);
-      if (head.length < 4 || !head.equals(ZIP_MAGIC)) {
+      if (head.length < 4 || !head.equals(APP_ZIP_MAGIC)) {
         throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP_ARCHIVE);
       }
 
@@ -588,37 +676,15 @@ export class ApplicationController {
       // 容错：找不到/损坏/非法 JSON 或 YAML 复杂结构只 warn，不阻断上传
       // （manifest 是增强不是闸门）。
       // 优先级：用户在表单显式选的 runtime > manifest.runtime > 既有值。
-      let manifestParsed: Record<string, unknown> | undefined;
-      let manifestEntrypoint: string | undefined;
-      let manifestRuntime: string | undefined;
-      try {
-        const manifestText = readManifestFromZip(tmpPath);
-        if (manifestText) {
-          const parsed: unknown = JSON.parse(manifestText);
-          if (parsed && typeof parsed === "object") {
-            manifestParsed = parsed as Record<string, unknown>;
-            if (
-              typeof manifestParsed.entrypoint === "string" &&
-              manifestParsed.entrypoint
-            ) {
-              manifestEntrypoint = manifestParsed.entrypoint;
-            }
-            if (
-              typeof manifestParsed.runtime === "string" &&
-              manifestParsed.runtime
-            ) {
-              manifestRuntime = manifestParsed.runtime;
-            }
-            this.logger.log(
-              `Parsed manifest from uploaded package for ${firstLineOf(name)}: runtime=${firstLineOf(manifestRuntime ?? "-")} entrypoint=${firstLineOf(manifestEntrypoint ?? "-")}`,
-            );
-          }
-        }
-      } catch (err: unknown) {
-        this.logger.warn(
-          `zip manifest 解析失败（忽略，继续上传）: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+      // （解析实现见 readManifestFields；容错口径与候选包转换路径共用一份。）
+      const {
+        manifest: manifestParsed,
+        entrypoint: manifestEntrypoint,
+        runtime: manifestRuntime,
+      } = this.readManifestFields(
+        tmpPath,
+        `uploaded package for ${firstLineOf(name)}`,
+      );
 
       // R5a：内容寻址路径嵌 <appId>，应用行必须先于文件落地存在。已有应用直接
       // 用其 id；新应用先建行（暂不带 packageUrl——URL 由 appId+sha 唯一决定，
@@ -723,6 +789,208 @@ export class ApplicationController {
         // best-effort
       }
     }
+  }
+
+  /**
+   * P7d（候选包 → 应用）：把 agent 上传到 `executor_packages` 的候选包变成
+   * `applications` 里可部署的一行。
+   *
+   * 为什么需要：桌面 agent 完成 SOP 指派后只把候选包放进 `executor_packages`
+   * （`sop-collab.controller.uploadCandidatePackage`），此前没有任何后端路径
+   * 把它转成应用——管理员只能手工下载 zip 再走 `/applications/upload`。
+   *
+   * ## 与 `/applications/upload` 的差异
+   *   · **源包只读**：候选包的 `filePath` 绝不能移动/删除——执行器仍要按
+   *     `packageUrl`（executor-package 的下载端点）拉这个包，故这里用
+   *     `copyFile` 复制到应用的内容寻址目录，而不是 upload 路径的 rename。
+   *   · 其它语义（内容寻址布局 `uploads/packages/<appId>/<sha>/<name>.zip`、
+   *     同名复用、`recordUploadVersion` 快照、`trustedPackageUrl` 声明）
+   *     与 upload 逐项对齐，避免两条入口写出两种形态的应用行。
+   *
+   * ## 安全闸（顺序即判据，全部在落盘之前）
+   *   1. `filePath` 必须存在；2. 必须位于执行器包上传根内（复用
+   *      `isPathInsideUploadRoot`，并按 realpath 复核一次防符号链接跳出）；
+   *   3. 必须是常规文件（目录/FIFO 不可读）；4. ≤200MB（与 upload 同限）；
+   *   5. 内容魔数必须是 zip（`readManifestFromZip` 的解析失败只 warn）。
+   */
+  @Post("from-candidate-package")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "把 agent 候选包（executor_packages）转成可部署应用",
+    description:
+      "读取候选包行，把包文件**复制**（不移动、不删除源包）到应用的内容寻址目录 uploads/packages/<appId>/<sha256>/<name>.zip，按应用名 upsert 并回填 manifest 的 entrypoint/runtime。同名应用复用同一行；缺省应用名由包名派生、缺省版本 1.0.0。",
+  })
+  @ApiCreatedResponse({ type: ApplicationResponseDto })
+  async promoteCandidatePackage(
+    @Body() dto: PromoteCandidatePackageDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (!this.packages) {
+      // 生产由 ApplicationModule 装配；缺席是接线错误，不是调用方可修复的
+      // 输入问题，故按 500 报，而不是伪装成包不存在。
+      throw new AppError(ErrorCode.INTERNAL_ERROR);
+    }
+    // 纵深第一层：JSON body 先由全局 ValidationPipe 的 @IsUUID 把关，这里
+    // 再挡一次直调（非 UUID 会到 PG 触发 22P02 → 500）。
+    if (!isUUID(dto.packageId)) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "packageId 必须为合法 UUID",
+      });
+    }
+    const pkg = await this.packages.findOne(dto.packageId);
+
+    // 纵深第二层：包含性断言（执行器包域单一判据）——不校验时，DB 里的脏行
+    // 或 PATCH 写入的绝对路径会把这个端点变成「复制任意文件进可下载目录」。
+    if (!pkg.filePath) {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_FILE_MISSING, {
+        packageId: pkg.id,
+      });
+    }
+    if (!isPathInsideUploadRoot(pkg.filePath)) {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_STORAGE_PATH_ESCAPED, {
+        packageId: pkg.id,
+      });
+    }
+    // 符号链接可能是「路径字符串在根内、实体在根外」：按真实路径再断言一次。
+    let sourceFile: string;
+    try {
+      sourceFile = await fs.promises.realpath(pkg.filePath);
+    } catch {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_FILE_MISSING, {
+        packageId: pkg.id,
+      });
+    }
+    if (!isPathInsideUploadRoot(sourceFile)) {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_STORAGE_PATH_ESCAPED, {
+        packageId: pkg.id,
+      });
+    }
+    let sourceStat: fs.Stats;
+    try {
+      sourceStat = await fs.promises.stat(sourceFile);
+    } catch {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_FILE_MISSING, {
+        packageId: pkg.id,
+      });
+    }
+    if (!sourceStat.isFile()) {
+      throw new AppError(ErrorCode.EXECUTOR_PACKAGE_FILE_MISSING, {
+        packageId: pkg.id,
+      });
+    }
+    if (sourceStat.size > APP_PACKAGE_MAX_BYTES) {
+      this.logger.warn(
+        `Candidate package ${pkg.id} rejected: ${sourceStat.size} bytes exceeds the ${APP_PACKAGE_MAX_BYTES}-byte app package limit`,
+      );
+      throw new AppError(ErrorCode.APP_UPLOAD_ZIP_GUARD_REJECTED, {
+        violation: "oversize-candidate-package",
+      });
+    }
+    const head = await this.readHeadBytes(sourceFile, 4);
+    if (head.length < 4 || !head.equals(APP_ZIP_MAGIC)) {
+      throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP_ARCHIVE);
+    }
+
+    // manifest 解析（失败只 warn）：entrypoint/runtime 回填，避免管理员手工补。
+    const {
+      manifest: manifestParsed,
+      entrypoint: manifestEntrypoint,
+      runtime: manifestRuntime,
+    } = this.readManifestFields(sourceFile, `candidate package ${pkg.id}`);
+
+    // 与 upload 同口径：缺 API_BASE_URL 时 fail-fast，且在任何落盘之前。
+    const apiBase = this.configService.get<string>("app.apiBaseUrl");
+    if (!apiBase) {
+      this.logger.error(
+        "API_BASE_URL is not configured — cannot build a package download URL reachable by executors. Set API_BASE_URL to the externally reachable base URL of this API and retry.",
+      );
+      throw new AppError(ErrorCode.APP_UPLOAD_BASE_URL_NOT_CONFIGURED);
+    }
+
+    // 缺省值派生：候选包版本带 `+agent.<ts>` 构建元数据（且可能 64 字符），
+    // 直接沿用会把每次交付都变成新版本，故默认 1.0.0 由调用方显式抬版本。
+    const explicitName = typeof dto.name === "string" ? dto.name.trim() : "";
+    const name = explicitName || this.deriveApplicationName(pkg.name);
+    const explicitVersion =
+      typeof dto.version === "string" ? dto.version.trim() : "";
+    const version = explicitVersion || "1.0.0";
+
+    // 应用行先查（内容寻址路径嵌 <appId>，且 runtime 需要知道既有值）；同名
+    // 应用复用，upsert 语义与 upload 一致（create 只在缺行时发生）。
+    let app = await this.svc.findByName(name);
+
+    // runtime 优先级：manifest 白名单内的值 > 包类型（node/python）> 既有行的
+    // runtime > python。第三档是必要的：候选包 type=universal 且无 manifest 时，
+    // 直接回落 python 会把一个既有的 node 应用静默改成 python，下次部署必失败。
+    const derivedRuntime =
+      (manifestRuntime && CANDIDATE_RUNTIMES.has(manifestRuntime)
+        ? manifestRuntime
+        : undefined) ??
+      (pkg.type === "node" || pkg.type === "python" ? pkg.type : undefined);
+    const runtime = derivedRuntime ?? app?.runtime ?? "python";
+
+    const sha = await this.sha256File(sourceFile);
+
+    if (!app) {
+      app = await this.svc.create(
+        {
+          name,
+          runtime,
+          version,
+          ...(manifestParsed ? { manifest: manifestParsed } : {}),
+          ...(manifestEntrypoint ? { entrypoint: manifestEntrypoint } : {}),
+          ...(dto.projectId !== undefined ? { projectId: dto.projectId } : {}),
+        },
+        user,
+      );
+    }
+
+    // 落地：复制源包（绝不 rename/unlink 源包——执行器还要从这个路径下载）。
+    // 同字节已存在（内容寻址重复交付）则复用既有文件，不覆盖（稳定 mtime）。
+    const uploadsDir = path.join(process.cwd(), "uploads", "packages");
+    const targetDir = path.join(uploadsDir, app.id, sha);
+    if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+    const origName = this.sanitizePackageFilename(
+      pkg.originalFilename || pkg.filename || `${pkg.name}.zip`,
+    );
+    const zipPath = path.join(targetDir, origName);
+    let landedFresh = false;
+    if (!fs.existsSync(zipPath)) {
+      await fs.promises.copyFile(sourceFile, zipPath);
+      landedFresh = true;
+    }
+    const packageUrl = `${apiBase}/uploads/packages/${app.id}/${sha}/${origName}`;
+
+    try {
+      app = await this.svc.update(
+        app.id,
+        {
+          packageUrl,
+          runtime,
+          version,
+          ...(manifestParsed ? { manifest: manifestParsed } : {}),
+          ...(manifestEntrypoint ? { entrypoint: manifestEntrypoint } : {}),
+          ...(dto.projectId !== undefined ? { projectId: dto.projectId } : {}),
+        },
+        user,
+        // 与 upload 同：URL 来自 API_BASE_URL 而非用户输入 ⇒ 可信来源。
+        { trustedPackageUrl: true },
+      );
+    } catch (err: unknown) {
+      // 只清理本次请求新落下的文件；复用既有内容寻址文件可能仍被别的版本
+      // 快照引用（同字节、不同版本号），删掉会破坏那些回滚目标。
+      if (landedFresh) {
+        try {
+          await fs.promises.unlink(zipPath);
+        } catch {
+          // best-effort
+        }
+      }
+      throw err;
+    }
+    // 上传即产生版本（方案 A）：best-effort，内部自吞异常，不影响转换结果。
+    await this.svc.recordUploadVersion(app, user);
+    return app;
   }
 
   @Public()

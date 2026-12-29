@@ -33,6 +33,10 @@ import { AuditModule } from "../audit/audit.module";
 // DEEP-AUDIT B·4.3: 应用删除的执行器清理扇出失败附通知（NotificationModule
 // 无环：仅依赖 AuditModule/TypeOrm/Config，不回指 application 域）。
 import { NotificationModule } from "../notification/notification.module";
+// P7d（候选包 → 应用）：POST /applications/from-candidate-package 需要按 id 读
+// executor_packages 行。该模块只 import ExecutorModule / SystemConfigModule /
+// UsersModule（均不回指 ApplicationModule），故这里**不需要 forwardRef**。
+import { ExecutorPackageModule } from "../executor-package/executor-package.module";
 
 @Module({
   imports: [
@@ -51,6 +55,7 @@ import { NotificationModule } from "../notification/notification.module";
     AiModule,
     AuditModule,
     NotificationModule,
+    ExecutorPackageModule,
   ],
   controllers: [
     ApplicationController,

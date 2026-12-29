@@ -47,6 +47,7 @@ import {
   ExecutorExecutionsResponseDto,
   ExecutorHeartbeatResponseDto,
   ExecutorPickerResponseDto,
+  ExecutorBindableResponseDto,
   ExecutorPullResponseDto,
   ExecutorRemovalImpactResponseDto,
   ExecutorReloadConfigResponseDto,
@@ -1267,6 +1268,11 @@ export class ExecutorController extends ExecutorPullAckApiBase {
   @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.ADMIN)
   @Get("bindable")
+  @ApiOkResponse({
+    type: ExecutorBindableResponseDto,
+    description:
+      "无主执行器候选列表（上限 50），并标注本人是否已有待审批绑定申请",
+  })
   @ApiOperation({
     summary: "列出可申请绑定的无主执行器",
     description:
