@@ -266,7 +266,14 @@
     "src/main/renderer-crash-recovery.ts",
     "src/main/renderer-crash-recovery.selftest.ts",
     "src/main/executor-update-status.ts",
-    "src/main/executor-update-status.selftest.ts"
+    "src/main/executor-update-status.selftest.ts",
+    "src/main/credential-vault/types.ts",
+    "src/main/credential-vault/audit.ts",
+    "src/main/credential-vault/store.ts",
+    "src/main/credential-vault/sinks.ts",
+    "src/main/credential-vault/service.ts",
+    "src/main/credential-vault/ipc.ts",
+    "src/main/credential-vault/credential-vault.selftest.ts"
   ],
   "exclude": []
 }
