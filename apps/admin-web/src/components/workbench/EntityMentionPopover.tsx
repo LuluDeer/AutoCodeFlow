@@ -30,6 +30,7 @@ import {
   searchWorkbenchMentions,
   type WorkbenchMentionItem,
   type WorkbenchMentionKind,
+  type WorkbenchMentionSearchResponse,
   type WorkbenchMentionSearchKind,
 } from '../../api/workbenchMentions';
 import {
@@ -41,6 +42,11 @@ const { Text } = Typography;
 
 const DEFAULT_DEBOUNCE_MS = 180;
 const HANDLED_KEY_EVENTS = new WeakSet<Event>();
+
+/** R83-Y2：结构化降级项（与 API 响应的 degradations 元素同型）。 */
+type MentionDegradation = NonNullable<
+  WorkbenchMentionSearchResponse['degradations']
+>[number];
 
 export interface EntityMentionPopoverHandle {
   /** 处理来自输入框的键盘事件；若已消费返回 `true`（调用方可跳过默认提交）。 */
@@ -235,6 +241,7 @@ export default function EntityMentionPopover({
   const [degradedKinds, setDegradedKinds] = useState<WorkbenchMentionKind[]>(
     [],
   );
+  const [degradations, setDegradations] = useState<MentionDegradation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -290,6 +297,9 @@ export default function EntityMentionPopover({
           if (controller.signal.aborted) return;
           setItems(res.items);
           setDegradedKinds(res.degradedKinds);
+          setDegradations(
+            Array.isArray(res.degradations) ? res.degradations : [],
+          );
           setActiveIndex(0);
           setLoading(false);
         })
@@ -798,10 +808,11 @@ export default function EntityMentionPopover({
         )}
       </div>
 
-      {/* 部分源降级提示 */}
-      {degradedKinds.length > 0 ? (
+      {/* 部分源降级提示（R83-Y2：有结构化 degradations 时给原因 + 重试；旧后端仅 degradedKinds 时回退旧文案） */}
+      {degradedKinds.length > 0 || degradations.length > 0 ? (
         <div
           data-testid="mention-degraded-notice"
+          role="status"
           style={{
             padding: '4px 10px',
             borderTop: `1px solid ${token.colorBorderSecondary}`,
@@ -810,20 +821,65 @@ export default function EntityMentionPopover({
             fontSize: 11,
             display: 'flex',
             alignItems: 'center',
+            flexWrap: 'wrap',
             gap: 6,
           }}
         >
           <ExclamationCircleOutlined aria-hidden />
-          <span>
-            {t('workbench.mentions.degraded', {
-              kinds: degradedKinds
-                .map((k) => getKindMeta(k, zh, token).label)
-                .join(' / '),
-              defaultValue: zh
-                ? '部分实体类型检索临时降级：{{kinds}}'
-                : 'Some entity sources temporarily degraded: {{kinds}}',
-            })}
-          </span>
+          {degradations.length > 0 ? (
+            <>
+              <span data-testid="mention-degraded-reason">
+                {degradations
+                  .map((d) => {
+                    const kindLabel = getKindMeta(d.kind, zh, token).label;
+                    const reasonLabel =
+                      d.reason === 'timeout'
+                        ? t('workbench.mentions.degradedReasonTimeout')
+                        : d.reason === 'source_query_failed'
+                          ? t('workbench.mentions.degradedReasonQueryFailed')
+                          : t('workbench.mentions.degradedReasonUnknown');
+                    return `${kindLabel} · ${reasonLabel}`;
+                  })
+                  .join(', ')}
+              </span>
+              {degradations.some((d) => d.repair === 'retry') ? (
+                <button
+                  type="button"
+                  data-testid="mention-degraded-retry"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    minWidth: 24,
+                    minHeight: 24,
+                    padding: '0 8px',
+                    borderRadius: 6,
+                    border: `1px solid ${token.colorWarningBorder}`,
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('workbench.mentions.retry')}
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <span>
+              {t('workbench.mentions.degraded', {
+                kinds: degradedKinds
+                  .map((k) => getKindMeta(k, zh, token).label)
+                  .join(' / '),
+                defaultValue: zh
+                  ? '部分实体类型检索临时降级：{{kinds}}'
+                  : 'Some entity sources temporarily degraded: {{kinds}}',
+              })}
+            </span>
+          )}
         </div>
       ) : null}
 

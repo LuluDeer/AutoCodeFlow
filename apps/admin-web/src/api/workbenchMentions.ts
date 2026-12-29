@@ -56,6 +56,38 @@ export interface WorkbenchMentionItem {
 export interface WorkbenchMentionSearchResponse {
   items: WorkbenchMentionItem[];
   degradedKinds: WorkbenchMentionKind[];
+  /**
+   * R83-Y2：结构化降级事实（与 admin-api workbench-mentions-degradation.util.ts 同型：
+   * kind / reason / severity / repair）；旧后端可能缺省。
+   * 这里用内联结构而不是新增具名类型：手写类型棘轮只减不增，而生成合同
+   * （components['schemas']）尚无该 DTO，等 openapi 刷新后再改合同派生。
+   */
+  degradations?: Array<{
+    kind: WorkbenchMentionKind;
+    reason: string;
+    severity: string;
+    repair: string;
+  }>;
+}
+
+/** 归一响应里的 degradations（数组 + 每项必需字段为字符串），否则 []。 */
+export function normalizeWorkbenchMentionDegradations(
+  raw: unknown,
+): NonNullable<WorkbenchMentionSearchResponse['degradations']> {
+  if (!Array.isArray(raw)) return [];
+  const out: NonNullable<WorkbenchMentionSearchResponse['degradations']> = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.kind !== 'string' || !rec.kind) continue;
+    out.push({
+      kind: rec.kind as WorkbenchMentionKind,
+      reason: typeof rec.reason === 'string' ? rec.reason : '',
+      severity: typeof rec.severity === 'string' ? rec.severity : '',
+      repair: typeof rec.repair === 'string' ? rec.repair : '',
+    });
+  }
+  return out;
 }
 
 export interface WorkbenchMentionReference {
@@ -145,6 +177,10 @@ export async function searchWorkbenchMentions(
   return {
     items: Array.isArray(res?.items) ? res.items : [],
     degradedKinds: Array.isArray(res?.degradedKinds) ? res.degradedKinds : [],
+    // 旧后端缺 degradations 时保持字段缺省（消费方回退到 degradedKinds 旧文案）。
+    ...(Array.isArray(res?.degradations)
+      ? { degradations: normalizeWorkbenchMentionDegradations(res.degradations) }
+      : {}),
   };
 }
 
