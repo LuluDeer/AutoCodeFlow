@@ -7,17 +7,17 @@
  *    成本分摊与预算预测、事故作战室、多员工圆桌、活跃工作台会话），让页面渲染真实业务数据
  *    而非 404 空态/报错态；
  * 2. 对未命中的只读 `GET /api/*` 请求优雅回落为安全的空列表/空对象 JSON，不触发假 404 告警；
- * 3. 提供精选的 `WEB_PAGES`（22 个基线路由，与 `apps/admin-web/src/router.tsx` 逐一核对）、
- *    `EXTENDED_WEB_PAGES`（24 个高价值扩展路由，仅在 `--extended` 时参与）与
+* 3. 提供精选的 `WEB_PAGES`（22 个基线路由，与 `apps/admin-web/src/router.tsx` 逐一核对）、
+*    `EXTENDED_WEB_PAGES`（24 个高价值扩展路由，仅在 `--extended` 时参与）与
  *    `DESKTOP_PAGES`（全部 8 个 `TAB_ORDER` 页签 + 活跃会话 `workbench-active`）、
  *    `EXTENDED_DESKTOP_PAGES`（首启向导 + 设置二级分区，仅扩展模式参与）；
  * 4. 提供桌面端渲染层初始化钩子 `createDesktopInitFn()`，保留默认模拟会话、按需预选活跃会话，
  *    并为 `#employee` 页签补齐数字员工模拟桥方法；
  * 5. `dataMode: 'stress'` 时对夹具响应做统一极端数据放大（超长标题/无空格 URL/1e9 数值），
- *    并用空列表、接口 500 覆盖空态与报错态。默认 `normal` 完全不动，保证 186 例基线可比。
+ *    并用空列表、接口 500 覆盖空态与报错态。默认 `normal` 完全不动。
  *
- * 为什么扩展路由不直接塞进 `WEB_PAGES`：主 agent 需要不带参数时的 186 例数字做前后对比，
- * 所以新路由必须显式 `--extended` 才参与，基线清单保持一字不差。
+ * 为什么扩展路由不直接塞进 `WEB_PAGES`：基线清单要保持可对比，Router 新增页面按「用户可验收
+ * 路径」逐个准入（Wave 64 准入 3 条：群聊列表 / 群聊详情 / 员工的一天），其余仍走 `--extended`。
  */
 import { apiHandler, USER } from '../../apps/admin-web/scripts/ux-walkthrough.mjs';
 
@@ -43,8 +43,8 @@ function utcDateKey(offsetDays = 0) {
 // ── 精选路由清单（与 apps/admin-web/src/router.tsx 核对）─────────────────────
 
 /**
- * 22 个高价值 admin-web 路由：覆盖登录、工作台（空态 + 活跃会话含审批卡与 Inspector）、
- * 核心调度/执行器/应用/SOP、以及 Wave 40–58 新增治理与协作页面。
+ * 25 个高价值 admin-web 路由：覆盖登录、工作台（空态 + 活跃会话含审批卡与 Inspector）、
+ * 核心调度/执行器/应用/SOP、Wave 40–58 治理与协作页面，以及 Wave 62/63 的群聊与员工的一天。
  */
 export const WEB_PAGES = [
   { key: 'login', path: '/login', auth: false, group: 'auth' },
@@ -170,6 +170,11 @@ export const WEB_PAGES = [
   },
   { key: 'incident-war-room', path: '/incident-war-room', group: 'wave50' },
   { key: 'roundtables', path: '/roundtables', group: 'wave50' },
+  // Wave 62/63 新页面准入（路由见 apps/admin-web/src/router.tsx:265/790/794）：
+  // 群聊列表（空选中态）/ 群聊详情（消息流 + 成员）/ 员工的一天（Wave 63 聚合读面）。
+  { key: 'chat-groups', path: '/chat-groups', group: 'wave60' },
+  { key: 'chat-groups-detail', path: '/chat-groups/cg-sre-01', group: 'wave60' },
+  { key: 'employee-day', path: '/employee-desk/emp-sre-01/day', group: 'wave60' },
   {
     key: 'settings',
     path: '/settings',
@@ -2187,6 +2192,238 @@ export function createWebApiHandler(options = {}) {
     },
   ];
 
+  // ── Wave 62/63 新页面夹具：群聊（/chat-groups*）与员工的一天（/employee-desk/:id/day）──
+  // 字段对齐 apps/admin-web/src/pages/chat-groups/chatGroupTypes.ts 与
+  // pages/employee-day/types.ts（normalizeEmployeeDay / normalizeDeliveryNoticeMap）。
+  const chatGroupMembers = [
+    {
+      id: 'cgm-sre-1',
+      memberType: 'human',
+      memberKey: 'user:1',
+      memberRef: '1',
+      displayName: 'admin',
+      roleLabel: '群主',
+      listenMode: 'active',
+      notificationLevel: 'all',
+      active: true,
+      lastReadSeq: 4,
+    },
+    {
+      id: 'cgm-sre-2',
+      memberType: 'employee',
+      memberKey: 'employee:emp-sre-01',
+      memberRef: 'emp-sre-01',
+      displayName: fx.employees[0].name,
+      roleLabel: 'SRE 值守',
+      listenMode: 'active',
+      notificationLevel: 'important',
+      active: true,
+      lastReadSeq: 0,
+    },
+    {
+      id: 'cgm-sre-3',
+      memberType: 'employee',
+      memberKey: 'employee:emp-sec-02',
+      memberRef: 'emp-sec-02',
+      displayName: fx.employees[1].name,
+      roleLabel: '安全评审',
+      listenMode: 'passive',
+      notificationLevel: 'all',
+      active: true,
+      lastReadSeq: 0,
+    },
+  ];
+  const chatGroupMessages = [
+    {
+      id: 'cgm-msg-1',
+      seq: 1,
+      senderType: 'human',
+      senderKey: 'user:1',
+      senderLabel: 'admin',
+      content: '昨晚回调队列积压到 1.2 万条，先看下影响面。',
+      mode: 'request',
+      mentionedMemberKeys: [],
+      mentionAll: false,
+      whisperToMemberKeys: null,
+      toMemberKeys: null,
+      replyToMessageId: null,
+      important: false,
+      createdAt: iso(-45 * MIN),
+    },
+    {
+      id: 'cgm-msg-2',
+      seq: 2,
+      senderType: 'employee',
+      senderKey: 'employee:emp-sre-01',
+      senderLabel: fx.employees[0].name,
+      content: '已定位：重试风暴来自 02:10 的一批超时回调。建议先限流再分批重放。',
+      mode: 'request',
+      mentionedMemberKeys: [],
+      mentionAll: false,
+      whisperToMemberKeys: null,
+      toMemberKeys: ['user:1'],
+      replyToMessageId: 'cgm-msg-1',
+      important: true,
+      createdAt: iso(-32 * MIN),
+    },
+    {
+      id: 'cgm-msg-3',
+      seq: 3,
+      senderType: 'human',
+      senderKey: 'user:1',
+      senderLabel: 'admin',
+      content: '@林值守 出一份回滚预案，@顾安审 复核权限影响。',
+      mode: 'request',
+      mentionedMemberKeys: ['employee:emp-sre-01', 'employee:emp-sec-02'],
+      mentionAll: false,
+      whisperToMemberKeys: null,
+      toMemberKeys: null,
+      replyToMessageId: null,
+      important: false,
+      createdAt: iso(-18 * MIN),
+    },
+    {
+      id: 'cgm-msg-4',
+      seq: 4,
+      senderType: 'employee',
+      senderKey: 'employee:emp-sre-01',
+      senderLabel: fx.employees[0].name,
+      content: '回滚预案已生成，等待人工确认后执行。',
+      mode: 'notice',
+      mentionedMemberKeys: [],
+      mentionAll: false,
+      whisperToMemberKeys: null,
+      toMemberKeys: null,
+      replyToMessageId: 'cgm-msg-3',
+      important: false,
+      createdAt: iso(-10 * MIN),
+    },
+  ];
+  const chatGroups = [
+    {
+      id: 'cg-sre-01',
+      name: 'SRE 值班群',
+      description: '生产告警、值守交接与回滚决策',
+      status: 'active',
+      memberCount: 3,
+      unreadCount: 2,
+      lastMessageAt: iso(-10 * MIN),
+      lastMessagePreview: '林值守：回滚预案已生成，等待人工确认后执行。',
+      createdAt: iso(-10 * DAY),
+      updatedAt: iso(-10 * MIN),
+    },
+    {
+      id: 'cg-review-02',
+      name: '变更评审群',
+      description: '高风险变更的双人复核与放行',
+      status: 'archived',
+      memberCount: 2,
+      unreadCount: 0,
+      lastMessageAt: iso(-1 * DAY),
+      lastMessagePreview: '顾安审：本周 3 个高风险变更已完成复核。',
+      createdAt: iso(-20 * DAY),
+      updatedAt: iso(-1 * DAY),
+    },
+  ];
+  // 员工的一天（GET /employee-desk/:id/day 聚合形状，字段同 pages/employee-day/types.ts）
+  const employeeDay = {
+    employee: {
+      id: 'emp-sre-01',
+      name: fx.employees[0].name,
+      title: fx.employees[0].title,
+      status: 'active',
+      grade: 'P3',
+      projectId: 'p-1001',
+    },
+    presence: {
+      onDuty: true,
+      shifts: [
+        {
+          id: 'shift-sre-day',
+          title: 'SRE 白班值守',
+          startsAt: iso(-2 * HOUR),
+          endsAt: iso(6 * HOUR),
+          status: 'active',
+        },
+        {
+          id: 'shift-sre-next',
+          title: 'SRE 夜间待命',
+          startsAt: iso(1 * DAY),
+          endsAt: iso(1 * DAY + 12 * HOUR),
+          status: null,
+        },
+      ],
+      nextShiftAt: iso(1 * DAY),
+    },
+    workItems: {
+      open: 5,
+      dueSoon: 2,
+      overdue: 1,
+      recent: [
+        { id: 'wi-day-1', title: '处理回调队列积压', status: 'in_progress', dueAt: iso(3 * HOUR), priority: 1 },
+        { id: 'wi-day-2', title: '复核夜间巡检报告', status: 'open', dueAt: iso(1 * DAY), priority: 2 },
+        { id: 'wi-day-3', title: '更新回滚预案', status: 'open', dueAt: iso(-2 * HOUR), priority: 0 },
+      ],
+    },
+    approvals: {
+      pending: 1,
+      recent: [
+        { id: 'ap-day-1', source: 'tool', title: '回滚预案执行批准', status: 'pending', createdAt: iso(-30 * MIN) },
+        { id: 'ap-day-2', source: 'grant', title: '知识库写入授权申请', status: 'approved', createdAt: iso(-5 * HOUR) },
+      ],
+    },
+    deliveries: [
+      {
+        id: 'dlv-day-1',
+        title: '夜间巡检报告',
+        deliveryStatus: 'completed',
+        summary: '巡检 42 项，2 项待跟进',
+        createdAt: iso(-1 * HOUR),
+      },
+      {
+        id: 'dlv-day-2',
+        title: '回调积压处置建议',
+        deliveryStatus: 'completed',
+        summary: '已给出限流与分批重放方案',
+        createdAt: iso(-40 * MIN),
+      },
+    ],
+    capabilityHealth: { total: 6, ready: 5, missingGrants: ['kb.write'], missingCredentials: ['object_storage'] },
+    cost: { todayUsd: 1.28, monthUsd: 18.42 },
+    quickActions: { startSession: true, proposeDelegation: true },
+    degraded: [],
+  };
+  // 交付回执态（GET /employee-deliveries；id 与 employeeDay.deliveries[].id 对齐）：
+  // 一条 sent、一条 failed → 页面展示「回执失败原因 + 重放」新 UI。
+  const employeeDeliveryNotices = [
+    {
+      id: 'dlv-day-1',
+      delegationId: 'dlg-day-1',
+      sourceKind: 'chat_group',
+      sourceRef: 'cg-sre-01',
+      deliveryStatus: 'delivered',
+      noticeStatus: 'sent',
+      noticeError: null,
+      noticeAttemptedAt: iso(-1 * HOUR),
+      title: '夜间巡检报告',
+      summary: '巡检 42 项，2 项待跟进',
+      createdAt: iso(-1 * HOUR),
+    },
+    {
+      id: 'dlv-day-2',
+      delegationId: 'dlg-day-2',
+      sourceKind: 'chat_group',
+      sourceRef: 'cg-review-02',
+      deliveryStatus: 'delivered',
+      noticeStatus: 'failed',
+      noticeError: '群消息发送失败：目标群已归档',
+      noticeAttemptedAt: iso(-35 * MIN),
+      title: '回调积压处置建议',
+      summary: '已给出限流与分批重放方案',
+      createdAt: iso(-40 * MIN),
+    },
+  ];
+
   const supplementalGetRoutes = [
     // ── 壳层与工作台通用只读轮询 ──
     [/^\/user-notifications\/unread-count$/, () => ({ count: 3 })],
@@ -2636,6 +2873,32 @@ export function createWebApiHandler(options = {}) {
     // ── 技能大厅辅助读面 ──
     [/^\/me\/(favorite-capabilities|installations)$/, () => ({ items: [], total: 0 })],
     [/^\/me\/skill-hub\/review-summary$/, () => ({ items: [] })],
+    // ── Wave 62 群聊（/chat-groups）──
+    [/^\/chat-groups$/, () => ({ items: chatGroups })],
+    [
+      /^\/chat-groups\/([^/]+)\/messages$/,
+      (_u, _q, m) => {
+        const items = m[1] === 'cg-sre-01' ? chatGroupMessages : [];
+        const lastSeq = items.length > 0 ? items[items.length - 1].seq : 0;
+        return { items, lastSeq, hasMore: false };
+      },
+    ],
+    [
+      /^\/chat-groups\/([^/]+)\/read-cursor$/,
+      (_u, _q, m) => ({ groupId: m[1], lastReadSeq: m[1] === 'cg-sre-01' ? 4 : 0, unreadCount: 0 }),
+    ],
+    [
+      /^\/chat-groups\/([^/]+)$/,
+      (_u, _q, m) => {
+        const group = chatGroups.find((g) => g.id === m[1]) ?? chatGroups[0];
+        const members = group.id === 'cg-sre-01' ? chatGroupMembers : chatGroupMembers.slice(0, 2);
+        return { ...group, members };
+      },
+    ],
+    // ── Wave 63 员工的一天（/employee-desk/:employeeId/day）与交付回执态 ──
+    [/^\/employee-desk\/[^/]+\/day$/, () => employeeDay],
+    [/^\/employee-deliveries$/, () => ({ items: employeeDeliveryNotices })],
+
   ];
 
   async function webApiHandler(route) {
@@ -2701,6 +2964,32 @@ export function createWebApiHandler(options = {}) {
           provenance: {},
           rejectedOverrides: [],
         }),
+      });
+    }
+
+    // 群聊页：选中群即上报已读（POST /chat-groups/:id/read-cursor），并刷新「将通知谁」
+    // 预览（POST /chat-groups/:id/recipients/preview）。缺夹具会在每次打开群聊时稳定 404、
+    // 把「交互态真实失败」和「夹具缺口」混在一起。
+    if (method === 'POST' && /^\/chat-groups\/[^/]+\/(read-cursor|recipients\/preview)$/.test(pathname)) {
+      const isPreview = pathname.endsWith('/recipients/preview');
+      const groupId = pathname.split('/')[2] ?? '';
+      const memberKeys = ['employee:emp-sre-01', 'employee:emp-sec-02'];
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(
+          isPreview
+            ? {
+                directed: false,
+                everyone: true,
+                recipientIds: memberKeys,
+                activeIds: memberKeys,
+                blockedCount: 0,
+                incomplete: false,
+                unknownMemberKeys: [],
+              }
+            : { groupId, lastReadSeq: 4, unreadCount: 0 },
+        ),
       });
     }
 
