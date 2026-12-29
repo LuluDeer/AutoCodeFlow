@@ -1214,6 +1214,25 @@ const ALLOWLIST = [
     name: "JSONRPC_ERROR_CODES",
     reason: "JSON-RPC 2.0 标准错误码与 MCP Hub 受控错误码（-32700..-32050 数值常量），协议层数值码、非持久化列枚举、无 PG enum 可比",
   },
+  // ── 2026-12-30 Wave 60/61 新增 const-object 覆盖登记（R83-Y3）──────────────
+  {
+    name: "IDLE_COMPACTION_DEFAULTS",
+    reason:
+      "Wave 60 空闲压缩策略默认值对象（idleMs/cacheWindowMs/lateFireGraceMs/minTokens，数值阈值），" +
+      "进程内计算参数、不落任何列、PG 侧无 CREATE TYPE 可比；消费面见 idle-compaction 相关 spec",
+  },
+  {
+    name: "AGENT_STREAM_CAPABILITY",
+    reason:
+      "Wave 61 会话事件流能力协商词表（read_cursor/dual_cursor），SSE 查询参数 capabilities 的开放词表，" +
+      "不落任何列（非 PG enum）；词表消费面是 agent-stream-lost.ts 的 normalizeStreamCapabilities 与对应 spec",
+  },
+  {
+    name: "EMPLOYEE_SESSION_SCHEDULER",
+    reason:
+      "Wave 60 内置 App 清单里的**单个** BuiltinAppDefinition 对象（id/name/version/capabilities，Object.freeze 字面量），" +
+      "不是值域枚举/字典；内置 App 清单不落 PG enum 列（绑定事实在 builtin_app_operations 表，app_id 为 varchar），PG 侧无 CREATE TYPE 可比",
+  },
 ];
 
 
