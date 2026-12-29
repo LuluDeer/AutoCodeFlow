@@ -39,6 +39,41 @@ export function isValidAssignmentId(id: unknown): id is string {
 }
 
 /**
+ * 预检只读遮罩的敏感路径判定（最小导出，供 local-agent/tool-preflight 使用）。
+ *
+ * 只命中明确敏感的元数据 / 凭据目标，不把整个隐藏文件面一刀切：
+ * - `.git` / `.acf` 等元数据目录（按路径段匹配，`foo.git` 不算）；
+ * - `.env` 与 `.env.*`；
+ * - 已知凭据文件（私钥、证书、凭据存储、常见 CLI 凭据配置）。
+ * 因此 `.gitignore`、`.github/config.yml` 等普通隐藏文件仍然放行。
+ */
+const SENSITIVE_PATH_SEGMENTS = new Set(['.git', '.acf', '.ssh', '.aws', '.kube', '.gnupg']);
+const SENSITIVE_BASENAMES = new Set([
+  '.env', '.npmrc', '.pypirc', '.netrc', '.htpasswd', '.git-credentials',
+  'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa',
+  'credentials', 'credentials.json', 'secrets.json', 'secrets.yaml', 'secrets.yml',
+  'service-account.json', 'auth.json', 'token.json',
+]);
+const SENSITIVE_EXTENSIONS = new Set(['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore', '.kdbx']);
+
+export function isSensitiveWorkspacePath(relPath: unknown): boolean {
+  if (typeof relPath !== 'string') return false;
+  const normalized = relPath.trim().replace(/\\/g, '/');
+  if (!normalized) return false;
+  const segments = normalized
+    .split('/')
+    .filter((segment) => segment.length > 0 && segment !== '.')
+    .map((segment) => segment.toLowerCase());
+  if (segments.length === 0) return false;
+  if (segments.some((segment) => SENSITIVE_PATH_SEGMENTS.has(segment))) return true;
+  const base = segments[segments.length - 1] ?? '';
+  if (base === '.env' || base.startsWith('.env.')) return true;
+  if (SENSITIVE_BASENAMES.has(base)) return true;
+  const dot = base.lastIndexOf('.');
+  return dot > 0 && SENSITIVE_EXTENSIONS.has(base.slice(dot));
+}
+
+/**
  * 创建（或复用）一次指派的沙箱工作区，返回绝对根路径。
  * `assignmentId` 必须通过封闭字符集校验——它直接拼进路径。
  */

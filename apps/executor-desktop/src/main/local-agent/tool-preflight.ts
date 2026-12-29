@@ -14,8 +14,13 @@
  * 纯 Node 实现，不依赖 Electron，selftest 可直跑。
  */
 import { extractJsonObject, type LlmClient } from '../agent/runtime';
-import { writeWorkspaceFile } from '../agent/workspace';
+import { isSensitiveWorkspacePath, writeWorkspaceFile } from '../agent/workspace';
 import { sanitizeToolText } from './runner';
+import {
+  createReadFileStateSession,
+  readFileStateMatches,
+  type ReadFileStateSession,
+} from './read-file-state';
 import {
   evaluateShellCommandPolicy,
   extractVerifiedCwdFromOutput,
@@ -43,6 +48,7 @@ export const PREFLIGHT_SYSTEM_PROMPT = [
   '  {"tool":"edit","args":{"path":"相对/路径/文件","oldString":"唯一原文片段","newString":"替换后的片段"}}',
   '  {"tool":"done"}',
   '规则：path 必须是工作区内的相对路径（/ 分隔），不得绝对、不得含 ..；不得编造文件名——先 list 再 read_file/grep。',
+  '敏感路径（.git/、.acf/、.env 与 .env.*、已知凭据文件）受只读遮罩保护：list/grep/read_file 不返回其内容，edit 一律拒绝；普通隐藏文件（如 .gitignore、.github/config.yml）不受影响。',
   'grep 的 pattern 限 1-200 字符，按行返回 相对路径:行号:行文本；结果进上下文。',
   'edit 只改必要片段：oldString 必须在全文中**恰好出现 1 次**（0 次或多次都会回喂错误让你重选片段），oldString/newString 各 ≤8KB。',
   'edit 写盘成功后该文件会记入上下文末尾的「已由 edit 工具直接修改」清单，后续规划不要在 files 数组里重发这些文件。',
@@ -63,6 +69,11 @@ const EDIT_STRING_MAX = 8 * 1024;
 /** diff 片段入 step 前的长度上限（2KB ≈ 2048 字符）。 */
 const CHANGE_MAX = 2 * 1024;
 
+/** 敏感路径只读遮罩的统一拒绝文案（不回显任何文件内容）。 */
+const SENSITIVE_READ_MESSAGE = '读取失败：敏感路径（.git / .acf / .env / 凭据文件）受只读遮罩保护，禁止读取内容';
+const SENSITIVE_GREP_MESSAGE = 'grep 失败：敏感路径受只读遮罩保护，禁止检索内容';
+const SENSITIVE_EDIT_MESSAGE = 'edit 失败：敏感路径受只读遮罩保护，禁止修改';
+
 export interface PreflightEditApprovalArgs {
   path?: unknown;
   oldString?: unknown;
@@ -82,6 +93,13 @@ export interface PreflightShellPolicyAlert {
   code: ShellPolicyCode;
   destructive: boolean;
   reason: string;
+}
+
+export interface PreflightReadStateAlert {
+  path: string;
+  kind: 'changed' | 'cap_exceeded';
+  tool: 'read_file' | 'grep' | 'edit';
+  turn: number;
 }
 
 /**
@@ -137,6 +155,8 @@ export interface PreflightOptions {
   }) => Promise<string>;
   /** 是否在 POSIX 平台下自动套用 `pwd -P` 哨兵并校验工作目录 containment（默认 true）。 */
   usePwdSentinel?: boolean;
+  /** 可选注入已读文件状态会话（测试用）；未注入时每次 runPreflight 独立创建，结束时统一 dispose。 */
+  readFileState?: ReadFileStateSession;
 }
 
 export interface PreflightResult {
@@ -152,6 +172,8 @@ export interface PreflightResult {
   changes?: ToolChange[];
   /** 预检阶段被 AST 策略拒绝的 shell 命令告警（含 destructive 信号）；未触发时省略。 */
   shellPolicyAlerts?: PreflightShellPolicyAlert[];
+  /** 已读文件状态拒绝/降级告警（外部改动或达到上限）；未触发时省略。 */
+  readStateAlerts?: PreflightReadStateAlert[];
   error?: string;
   truncated?: boolean;
 }
@@ -215,6 +237,34 @@ function friendlyReadError(err: unknown): string {
   return `读取失败：${raw.slice(0, 160)}`;
 }
 
+/** 未通过只读遮罩的敏感路径返回拒绝文案；非敏感路径返回 null。 */
+function sensitiveDenial(pathArg: unknown, message: string): string | null {
+  return typeof pathArg === 'string' && isSensitiveWorkspacePath(pathArg) ? message : null;
+}
+
+/**
+ * shell 命令是否引用明确敏感路径（token 级别检查，含 `.env*` / `*.pem` 这类通配前缀）。
+ * 只读 AST 已放行 `cat .env` 之类命令，因此这里再补一道只读遮罩。
+ */
+function commandMentionsSensitivePath(command: unknown): boolean {
+  if (typeof command !== 'string') return false;
+  const tokens = command.split(/[\s;&|<>()`'"]+/).filter((token) => token.length > 0);
+  for (const token of tokens) {
+    if (token.startsWith('-')) continue;
+    const cleaned = token.replace(/^\.\//, '');
+    if (isSensitiveWorkspacePath(cleaned)) return true;
+    const wildcardAt = cleaned.search(/[*?[]/);
+    if (wildcardAt > 0) {
+      const prefix = cleaned.slice(0, wildcardAt).replace(/\/+$/, '');
+      if (prefix && isSensitiveWorkspacePath(prefix)) return true;
+    } else if (wildcardAt === 0) {
+      // `*.pem` / `*.key` 这类后缀型通配：按扩展名命中敏感凭据文件。
+      if (isSensitiveWorkspacePath(`probe${cleaned}`)) return true;
+    }
+  }
+  return false;
+}
+
 /** 全文字串出现次数（非重叠计数，与 String.replace 的语义一致）。 */
 function countOccurrences(text: string, needle: string): number {
   let count = 0;
@@ -227,9 +277,19 @@ function countOccurrences(text: string, needle: string): number {
 }
 
 /** 纯文本子串 / 正则逐行搜索；任何失败只回文本，不抛断主链。 */
-function grepWorkspace(root: string, pattern: unknown, onlyPath: unknown): string {
+function grepWorkspace(
+  root: string,
+  pattern: unknown,
+  onlyPath: unknown,
+  readState: ReadFileStateSession,
+  turn: number,
+  readStateAlerts: PreflightReadStateAlert[],
+): string {
   if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > GREP_PATTERN_MAX) {
     return `grep 失败：pattern 必须是 1-${GREP_PATTERN_MAX} 字符的子串或正则`;
+  }
+  if (typeof onlyPath === 'string' && isSensitiveWorkspacePath(onlyPath)) {
+    return SENSITIVE_GREP_MESSAGE;
   }
   let re: RegExp;
   try {
@@ -239,12 +299,24 @@ function grepWorkspace(root: string, pattern: unknown, onlyPath: unknown): strin
     return `grep 失败：非法正则（${why}）`;
   }
 
-  let files = listWorkspaceFiles(root);
+  let files = listWorkspaceFiles(root).filter((file) => !isSensitiveWorkspacePath(file));
   if (onlyPath !== undefined && onlyPath !== null) {
     if (typeof onlyPath !== 'string') return 'grep 失败：可选 path 必须是工作区内文件相对路径';
     try {
       const target = readWorkspaceFile(root, onlyPath, GREP_FILE_MAX_BYTES);
-      files = files.filter((f) => f === target.path);
+      const prior = readState.get(target.path);
+      if (prior && !readFileStateMatches(prior, target.content)) {
+        readStateAlerts.push({ path: target.path, kind: 'changed', tool: 'grep', turn });
+        return `grep 失败：${target.path} 自上次读取后已被外部改动，已读证据已锁定，拒绝基于旧快照检索（fail-closed）`;
+      }
+      if (files.includes(target.path)) {
+        files = files.filter((f) => f === target.path);
+      } else if (target.path.split('/').some((segment) => segment.startsWith('.'))) {
+        // 显式指定的非敏感隐藏文件（如 .gitignore / .github/config.yml）不被默认扫描口径遮蔽。
+        files = [target.path];
+      } else {
+        files = files.filter((f) => f === target.path);
+      }
     } catch (err) {
       return `grep 失败：${friendlyReadError(err)}`;
     }
@@ -252,6 +324,7 @@ function grepWorkspace(root: string, pattern: unknown, onlyPath: unknown): strin
 
   const hits: string[] = [];
   let total = 0;
+  let skippedChanged = 0;
   for (const file of files) {
     if (total >= GREP_TOTAL_MAX) break;
     let read: ReturnType<typeof readWorkspaceFile>;
@@ -259,6 +332,12 @@ function grepWorkspace(root: string, pattern: unknown, onlyPath: unknown): strin
       read = readWorkspaceFile(root, file, GREP_FILE_MAX_BYTES);
     } catch {
       continue; // 单个竞态/超长文件不拖垮整轮
+    }
+    const prior = readState.get(read.path);
+    if (prior && !readFileStateMatches(prior, read.content)) {
+      skippedChanged += 1;
+      readStateAlerts.push({ path: read.path, kind: 'changed', tool: 'grep', turn });
+      continue; // 外部改动过的文件不再注入任何行，避免证据污染
     }
     const lines = read.content.split(/\r?\n/);
     let perFile = 0;
@@ -271,10 +350,16 @@ function grepWorkspace(root: string, pattern: unknown, onlyPath: unknown): strin
     }
   }
   if (hits.length === 0) {
-    return `grep 无匹配：pattern="${pattern.slice(0, 60)}"，已搜 ${files.length} 个文件。`;
+    const skippedNote = skippedChanged > 0
+      ? `；另有 ${skippedChanged} 个文件自上次读取后发生外部改动，已跳过（已读证据已锁定）`
+      : '';
+    return `grep 无匹配：pattern="${pattern.slice(0, 60)}"，已搜 ${files.length} 个文件${skippedNote}。`;
   }
   const cap = total >= GREP_TOTAL_MAX ? `（已达总命中上限 ${GREP_TOTAL_MAX}）` : '';
-  return `grep 命中 ${hits.length} 处${cap}，格式 相对路径:行号:行文本\n${hits.join('\n')}`;
+  const skippedNote = skippedChanged > 0
+    ? `\n（已跳过 ${skippedChanged} 个自上次读取后发生外部改动的文件，已读证据已锁定）`
+    : '';
+  return `grep 命中 ${hits.length} 处${cap}，格式 相对路径:行号:行文本\n${hits.join('\n')}${skippedNote}`;
 }
 
 /** 精确片段替换：唯一性断言 + containment 写盘；失败全部回文本。 */
@@ -285,10 +370,14 @@ function editWorkspace(
   newString: unknown,
   editedPaths: string[],
   changes: ToolChange[],
+  readState: ReadFileStateSession,
+  turn: number,
+  readStateAlerts: PreflightReadStateAlert[],
 ): string {
   if (typeof pathArg !== 'string' || typeof oldString !== 'string' || typeof newString !== 'string') {
     return 'edit 失败：args 需要 path / oldString / newString 三个字符串';
   }
+  if (isSensitiveWorkspacePath(pathArg)) return SENSITIVE_EDIT_MESSAGE;
   if (oldString.length === 0 || oldString.length > EDIT_STRING_MAX || newString.length > EDIT_STRING_MAX) {
     return `edit 失败：oldString 不得为空，oldString/newString 各 ≤${EDIT_STRING_MAX} 字符`;
   }
@@ -298,6 +387,11 @@ function editWorkspace(
   } catch (err) {
     return friendlyReadError(err).replace(/^读取失败/, 'edit 失败');
   }
+  const prior = readState.get(read.path);
+  if (prior && !readFileStateMatches(prior, read.content)) {
+    readStateAlerts.push({ path: read.path, kind: 'changed', tool: 'edit', turn });
+    return `edit 失败：${read.path} 自上次读取后已被外部改动，已读证据已锁定，拒绝基于旧快照修改（fail-closed）`;
+  }
   const count = countOccurrences(read.content, oldString);
   if (count === 0) {
     return 'edit 失败：oldString 未在文件中出现（0 次），请先用 grep/read_file 核对原文片段';
@@ -305,10 +399,12 @@ function editWorkspace(
   if (count > 1) {
     return `edit 失败：oldString 出现 ${count} 次（要求恰好 1 次），请把上下文加长到唯一`;
   }
-  const written = writeWorkspaceFile(root, read.path, read.content.replace(oldString, newString));
+  const nextContent = read.content.replace(oldString, newString);
+  const written = writeWorkspaceFile(root, read.path, nextContent);
   if (!written.ok) {
     return `edit 写盘失败：${written.error.slice(0, 160)}；文件未改动`;
   }
+  readState.recordSelfWrite(read.path, nextContent, turn);
   if (!editedPaths.includes(read.path)) editedPaths.push(read.path);
   // 只有写盘成功这一步才记结构化 diff；任何失败分支都已在上面 return，不产生 change。
   changes.push({
@@ -349,6 +445,8 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
   const editedPaths: string[] = [];
   const changes: ToolChange[] = [];
   const shellPolicyAlerts: PreflightShellPolicyAlert[] = [];
+  const readStateAlerts: PreflightReadStateAlert[] = [];
+  const readState = options.readFileState ?? createReadFileStateSession();
   let currentCwd = root;
 
   const pushContext = (text: string): void => {
@@ -369,6 +467,8 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     if (body.length < context.length) truncated = true;
     body += truncated ? TRUNC_MARK : '';
     body += notice;
+    // 会话结束统一清理已读快照（含外部注入的会话，dispose 幂等）。
+    readState.dispose();
     return {
       context: body.slice(0, CONTEXT_CAP),
       toolCalls,
@@ -376,6 +476,7 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       editedPaths: [...editedPaths],
       ...(changes.length > 0 ? { changes: [...changes] } : {}),
       ...(shellPolicyAlerts.length > 0 ? { shellPolicyAlerts: [...shellPolicyAlerts] } : {}),
+      ...(readStateAlerts.length > 0 ? { readStateAlerts: [...readStateAlerts] } : {}),
       ...(error ? { error } : {}),
       ...(truncated ? { truncated: true } : {}),
     };
@@ -410,18 +511,34 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
     let output: string;
     if (call.tool === 'list') {
       // files 由调用方（baseContext 已扫过）透传；空数组时回落到 workspace 实时扫描。
-      const entries = known.length > 0 ? known : listWorkspaceFiles(root);
-      output = `工作区文件列表（${entries.length} 项）：\n${entries.join('\n') || '(空工作区)'}`;
+      const rawEntries = known.length > 0 ? known : listWorkspaceFiles(root);
+      const entries = rawEntries.filter((entry) => !isSensitiveWorkspacePath(entry));
+      const masked = rawEntries.length - entries.length;
+      output = `工作区文件列表（${entries.length} 项）：\n${entries.join('\n') || '(空工作区)'}${masked > 0 ? `\n（已遮罩 ${masked} 个敏感路径，不展示内容）` : ''}`;
     } else if (call.tool === 'read_file') {
-      try {
-        const read = readWorkspaceFile(root, call.path);
-        readFiles += 1;
-        output = `--- ${read.path} ---\n${read.content}`;
-      } catch (err) {
-        output = friendlyReadError(err);
+      const blocked = sensitiveDenial(call.path, SENSITIVE_READ_MESSAGE);
+      if (blocked) {
+        output = blocked;
+      } else {
+        try {
+          const read = readWorkspaceFile(root, call.path);
+          const snap = readState.recordRead(read.path, read.content, turn + 1);
+          if (!snap.ok) {
+            const kind = snap.status === 'changed' ? 'changed' : 'cap_exceeded';
+            readStateAlerts.push({ path: read.path, kind, tool: 'read_file', turn: turn + 1 });
+            output = snap.status === 'changed'
+              ? `读取失败：${read.path} 自上次读取后已被外部改动，已读证据已锁定，拒绝用新内容覆盖旧快照（fail-closed）；请重新核对工作区现状。`
+              : `读取失败：已读文件状态表达到上限，无法记录 ${read.path} 的读取快照，已按 fail-closed 拒绝返回内容。`;
+          } else {
+            readFiles += 1;
+            output = `--- ${read.path} ---\n[已读状态 ${snap.status} digest=${snap.digest} bytes=${snap.byteLength} turn=${snap.turn}]\n${read.content}`;
+          }
+        } catch (err) {
+          output = friendlyReadError(err);
+        }
       }
     } else if (call.tool === 'grep') {
-      output = grepWorkspace(root, call.pattern, call.path);
+      output = grepWorkspace(root, call.pattern, call.path, readState, turn + 1, readStateAlerts);
     } else if (call.tool === 'shell') {
       const decision = evaluatePreflightShellCommand(call.command);
       if (!decision.allowed) {
@@ -433,6 +550,13 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
         output = decision.destructive
           ? `shell 失败：检测到破坏性命令（${decision.code}），只读预检已拒绝执行。`
           : `shell 失败：命令未通过只读 AST 安全策略（${decision.code}），仅允许只读探查命令。`;
+      } else if (commandMentionsSensitivePath(call.command)) {
+        shellPolicyAlerts.push({
+          code: 'unsafe_command_args',
+          destructive: false,
+          reason: 'sensitive_path_denied',
+        });
+        output = 'shell 失败：命令引用了敏感路径，预检只读遮罩已拒绝执行（fail-closed）。';
       } else if (typeof options.runReadOnlyShell !== 'function') {
         output = 'shell 失败：当前预检未启用只读 shell 执行器，请改用 list / read_file / grep。';
       } else {
@@ -466,6 +590,9 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
           output = `shell 执行失败：${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}`;
         }
       }
+    } else if (sensitiveDenial(call.path, SENSITIVE_EDIT_MESSAGE)) {
+      // 敏感路径一律拒绝 edit（先于只读/审批判定，任何权限模式都不能放行）。
+      output = SENSITIVE_EDIT_MESSAGE;
     } else if (!allowEdit) {
       output = 'edit 失败：当前为只读预检模式，禁止直接修改工作区文件，请改为只读探查或将修改放入后续计划。';
     } else if (typeof options.approveEdit === 'function') {
@@ -482,10 +609,10 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
       }
       if (signal?.aborted) return finish('用户取消（首轮预检中止）');
       output = approved
-        ? editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes)
+        ? editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes, readState, turn + 1, readStateAlerts)
         : 'edit 失败：用户拒绝直接修改该文件，请停止直接写盘。';
     } else {
-      output = editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes);
+      output = editWorkspace(root, call.path, call.oldString, call.newString, editedPaths, changes, readState, turn + 1, readStateAlerts);
     }
 
     // 脱敏 + 截断后同时回喂 LLM 与累积进 context。
