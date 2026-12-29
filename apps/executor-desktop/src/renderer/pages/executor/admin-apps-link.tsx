@@ -104,7 +104,7 @@ export function AdminAppsEntry({
         data-admin-url={url ?? ''}
         title={url ?? t('adminApps.unconfigured')}
         className={compact
-          ? 'inline-flex items-center gap-1 text-ui-xs font-medium text-fg-primary underline underline-offset-2 cursor-pointer'
+          ? 'inline-flex min-h-[var(--control-h-icon)] items-center gap-1 text-ui-xs font-medium text-fg-primary underline underline-offset-2 cursor-pointer'
           : 'inline-flex items-center gap-1.5 rounded-sm border border-border-subtle bg-elevated px-3 py-1.5 text-ui-sm font-medium text-fg-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'}
       >
         <ExternalLink className="size-3.5" aria-hidden="true" />

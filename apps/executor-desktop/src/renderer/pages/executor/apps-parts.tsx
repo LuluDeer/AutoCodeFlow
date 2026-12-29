@@ -247,7 +247,8 @@ export function ReleasePane(props: {
       {app.entries.length === 0 ? <EmptyState icon="box" title={t('apps2.release.empty')} className="mt-2" /> : app.entries.map((entry) => {
         const blocked = deleteBlockKey(entry, app, props.running, props.runningUnknown), isRunning = props.running[entry.deploymentId]?.running === true;
         return (
-          <div key={entry.releaseKey} data-testid={`apps2-release-${entry.releaseKey}`} className={cn(RELEASE_GRID, '-mx-2 border-b border-border-subtle px-2 py-1 last:border-0', props.selectedKey === entry.releaseKey && 'rounded-sm bg-card-selected')}>
+          <div key={entry.releaseKey} data-testid={`apps2-release-${entry.releaseKey}`} className={cn('-mx-2 border-b border-border-subtle py-1 last:border-0', props.selectedKey === entry.releaseKey && 'rounded-sm bg-card-selected')}>
+            <div className={cn(RELEASE_GRID, 'px-2')}>
             <button type="button" onClick={() => props.onSelect(entry.releaseKey)} aria-pressed={props.selectedKey === entry.releaseKey} title={entry.releaseKey} className="col-span-3 grid min-h-[28px] min-w-0 grid-cols-subgrid items-center rounded-sm py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
               <span className="truncate font-mono text-ui-caption text-fg-primary">{entry.version ? `v${entry.version.replace(/^v/i, '')}` : t('apps2.release.versionUnknown')}</span>
               <span className="hidden truncate text-ui-xs text-fg-muted sm:block">{formatTime(entry.deployedAt, t('apps2.dash'))}</span>
@@ -263,6 +264,7 @@ export function ReleasePane(props: {
                   <DropdownMenuItem danger onSelect={() => props.onDelete(entry)} disabled={!props.canDelete || blocked !== null || props.busy !== null} title={blocked ? t(blocked) : t('apps2.action.deleteRelease')} aria-label={t('apps2.action.deleteRelease')} data-testid={`apps2-delete-${entry.releaseKey}`}>{t('apps2.action.deleteRelease')}</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+            </div>
             </div>
           </div>
         );
