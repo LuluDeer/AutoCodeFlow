@@ -1,0 +1,39 @@
+/*
+ * AutoCodeFlow Desktop — 窗口釉色壳底（glaze-shell.css）
+ *
+ * Wave 59 · R16 净室借鉴：窗口根「单次绘制」的釉色底。
+ * - 只有 [data-window-material] 根元素获得底色；正文/浮层不继承、不重复绘制。
+ * - 所有颜色经 globals.css 语义令牌派生，零裸 hex。
+ * - 降级：prefers-reduced-transparency / prefers-contrast 关闭渐变改平底。
+ */
+
+[data-window-material] {
+  background-color: var(--bg-app);
+  background-image: var(--shell-bg);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+/* 高对比：去掉低对比釉色改纯平底；结构边框提一档；lift 轮廓加粗；焦点环 3px。 */
+@media (prefers-contrast: more) {
+  [data-window-material] {
+    background-image: none;
+    background-color: var(--bg-app);
+    --border-subtle: var(--border-default);
+    --border-default: var(--border-strong);
+    --shadow-lift: var(--shadow-lg), 0 0 0 1px var(--border-strong);
+  }
+
+  [data-window-material] :focus-visible {
+    outline-width: 3px;
+    outline-offset: 2px;
+  }
+}
+
+/* 减少透明：不画任何半透明光斑，直接平底。 */
+@media (prefers-reduced-transparency: reduce) {
+  [data-window-material] {
+    background-image: none;
+    background-color: var(--bg-app);
+  }
+}

@@ -18,6 +18,10 @@ import {
 import foxImg from '../../assets/acf-fox.png';
 import ModeSwitch from '../../components/shell/ModeSwitch';
 import { useEmployeeAttentionBadge } from '../../components/shell/employee-attention';
+import {
+  NeedsYouPanel, decideNeedsYouViaBridge, readNeedsYouSeen, useAggregatedNeedsYouItems, writeNeedsYouSeen,
+  type NeedsYouItem,
+} from '../../components/needsYou';
 import ExecutorMetrics from './ExecutorMetrics';
 import { useShellChrome } from '../../components/shell/ShellChromeContext';
 import type { LocalSessionView, SessionStatusFilter } from '../api';
@@ -49,6 +53,109 @@ type RailNoticeKey = Parameters<RailRuntime['rt']>[0];
 
 export { forkLabelOf, nextSessionIndex, resolveRovingSessionId, emptyRailReasonOf } from './session-rail-parts';
 export type { EmptyRailReason } from './session-rail-parts';
+
+// ── R16：常驻正交筛选芯片 + 乐观占位行（本切片新增；不改依赖表，纯本地投影）────────
+export type SessionRailKind = 'session' | 'employee' | 'localTask';
+export type SessionRailStatusChip = 'unread' | 'running';
+
+/** 已创建但会话尚未到达的乐观占位项（超时即清理，不留幽灵行）。 */
+export interface SessionRailPending {
+  id: string;
+  title?: string;
+  kind?: SessionRailKind;
+  /** epoch ms；缺省按 0（立即超时）。 */
+  createdAt?: number;
+}
+
+export const PENDING_SESSION_TIMEOUT_MS = 20_000;
+
+const R16_KIND_LABELS: Record<'zh' | 'en', Record<SessionRailKind, string>> = {
+  zh: { session: '会话', employee: '员工', localTask: '本地任务' },
+  en: { session: 'Sessions', employee: 'Employees', localTask: 'Local tasks' },
+};
+const R16_CHIP_LABELS: Record<'zh' | 'en', Record<SessionRailStatusChip, string>> = {
+  zh: { unread: '未读', running: '运行' },
+  en: { unread: 'Unread', running: 'Running' },
+};
+const R16_CHIPS_ARIA: Record<'zh' | 'en', string> = {
+  zh: '筛选会话（类型与状态正交多选）',
+  en: 'Filter sessions (type and status facets combine)',
+};
+const R16_PENDING_LABEL: Record<'zh' | 'en', string> = {
+  zh: '初始化中',
+  en: 'Initializing…',
+};
+const R16_PENDING_TITLE: Record<'zh' | 'en', string> = {
+  zh: '新会话',
+  en: 'New session',
+};
+
+function r16Locale(): 'zh' | 'en' {
+  return typeof navigator !== 'undefined' && /^en/i.test(navigator.language || '') ? 'en' : 'zh';
+}
+
+/** 会话类型：缺省分类器全部归入「会话」，集成方可注入员工 / 本地任务分类。 */
+export function sessionRailKindOf(
+  session: LocalSessionView,
+  kindOf?: (session: LocalSessionView) => SessionRailKind,
+): SessionRailKind {
+  if (typeof kindOf === 'function') {
+    const kind = kindOf(session);
+    if (kind === 'session' || kind === 'employee' || kind === 'localTask') return kind;
+  }
+  return 'session';
+}
+
+/** 状态芯片口径：未读 = isUnread；运行 = running 或 queued。 */
+export function matchesSessionStatusChip(
+  session: LocalSessionView,
+  chip: SessionRailStatusChip,
+  cleared: Record<string, string>,
+): boolean {
+  if (chip === 'unread') return isUnread(session as RailSession, cleared);
+  return session.status === 'running' || session.status === 'queued';
+}
+
+/** 类型芯片（同面 OR）与状态芯片（同面 OR）正交：两个面之间 AND。 */
+export function matchesSessionChips(
+  session: LocalSessionView,
+  cleared: Record<string, string>,
+  typeFilter: ReadonlySet<SessionRailKind>,
+  statusChips: ReadonlySet<SessionRailStatusChip>,
+  kindOf?: (session: LocalSessionView) => SessionRailKind,
+): boolean {
+  if (typeFilter.size > 0 && !typeFilter.has(sessionRailKindOf(session, kindOf))) return false;
+  if (statusChips.size > 0) {
+    let matched = false;
+    for (const chip of statusChips) {
+      if (matchesSessionStatusChip(session, chip, cleared)) { matched = true; break; }
+    }
+    if (!matched) return false;
+  }
+  return true;
+}
+
+/** 真会话到达（同 id）或超时的占位项都被剔除；返回仍应展示的占位行。 */
+export function livePendingSessions(
+  pending: readonly SessionRailPending[],
+  sessions: readonly LocalSessionView[],
+  now: number,
+  timeoutMs: number = PENDING_SESSION_TIMEOUT_MS,
+): SessionRailPending[] {
+  if (!Array.isArray(pending) || pending.length === 0) return [];
+  const arrived = new Set(sessions.map((item) => item.id));
+  const seen = new Set<string>();
+  const out: SessionRailPending[] = [];
+  for (const item of pending) {
+    if (!item || typeof item.id !== 'string' || item.id === '') continue;
+    if (arrived.has(item.id) || seen.has(item.id)) continue;
+    const createdAt = typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : 0;
+    if (now - createdAt >= timeoutMs) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
 
 /** 工作区本地偏好（名称 / 隐藏 / 分组顺序）；纯本地持久化，无 IPC。 */
 function useWorkspacePreferences(): {
@@ -102,6 +209,14 @@ export interface SessionRailProps {
   onAddWorkspace?: () => void;
   /** 已添加但可能还没有会话的工作区目录（来自 recentWorkspaces）。 */
   workspaceRoots?: readonly string[]; onNewSessionInWorkspace?: (root: string) => void;
+  /** R16：会话类型分类器（缺省全部按「会话」）。 */
+  sessionKindOf?: (session: LocalSessionView) => SessionRailKind;
+  /** R16：已创建但会话尚未到达的乐观占位行（可选；超时自动清理）。 */
+  pendingSessions?: readonly SessionRailPending[];
+  /** R16：占位行超时毫秒（缺省 20s）。 */
+  pendingTimeoutMs?: number;
+  /** R16：待我处理事项（由宿主从当前会话审批投影，缺省不渲染面板）。 */
+  needsYouItems?: readonly NeedsYouItem[];
 }
 
 type RailControllerInput = SessionRailProps;
@@ -124,6 +239,7 @@ function writeStored(key: string, value: unknown): void {
 interface RailState {
   renamingId: string | null; renameDraft: string; organization: StoredOrganization;
   view: RailViewMode; listMode: RailListMode; sort: RailSortMode; unreadOnly: boolean;
+  typeFilter: Set<SessionRailKind>; statusChips: Set<SessionRailStatusChip>;
   activeGroupId: string | null; expanded: Record<string, boolean>; cleared: Record<string, string>;
   overrides: Record<string, RailSessionFields>; archiveSelected: Set<string>; notice: string | null;
   /** 失败 notice 的可重试动作；点击后重发原 RPC（成功/新失败会覆盖）。 */
@@ -138,6 +254,9 @@ interface RailState {
   setNoticeRetry: React.Dispatch<React.SetStateAction<{ run: () => void } | null>>;
   setDiagnostics: React.Dispatch<React.SetStateAction<{ busy: boolean; message: string | null; supported: boolean }>>;
   setListMode: (value: RailListMode) => void;
+  toggleTypeFilter: (kind: SessionRailKind) => void;
+  toggleStatusChip: (chip: SessionRailStatusChip) => void;
+  clearChips: () => void;
 }
 
 /** 统一 notice 口径：写文案时同步挂上/清掉重试动作，避免文案与按钮错位。 */
@@ -157,6 +276,8 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
   });
   const [sort, setSort] = useState<RailSortMode>('updated');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<Set<SessionRailKind>>(() => new Set());
+  const [statusChips, setStatusChips] = useState<Set<SessionRailStatusChip>>(() => new Set());
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [cleared, setCleared] = useState<Record<string, string>>({});
@@ -178,7 +299,7 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
   useEffect(() => { setDiagnostics((prev) => ({ ...prev, supported: canDiagnostics })); }, [canDiagnostics]);
 
   return {
-    renamingId, renameDraft, organization, view, listMode, sort, unreadOnly,
+    renamingId, renameDraft, organization, view, listMode, sort, unreadOnly, typeFilter, statusChips,
     activeGroupId, expanded, cleared, overrides, archiveSelected, notice, noticeRetry, diagnostics,
     setRenamingId, setRenameDraft, setOrganization, setView, setSort, setUnreadOnly,
     setActiveGroupId, setExpanded, setCleared, setOverrides, setArchiveSelected,
@@ -187,11 +308,30 @@ function useRailState(input: RailControllerInput, canDiagnostics: boolean): Rail
       setListMode(value);
       writeStored('acf-wb-rail-grouping', value);
     },
+    toggleTypeFilter: (kind) => {
+      setTypeFilter((prev) => {
+        const next = new Set(prev);
+        if (next.has(kind)) next.delete(kind); else next.add(kind);
+        return next;
+      });
+    },
+    toggleStatusChip: (chip) => {
+      setStatusChips((prev) => {
+        const next = new Set(prev);
+        if (next.has(chip)) next.delete(chip); else next.add(chip);
+        return next;
+      });
+    },
+    clearChips: () => {
+      setTypeFilter(new Set());
+      setStatusChips(new Set());
+    },
   };
 }
 
 interface RailDerived {
   railSessions: RailSession[]; base: RailSession[]; statusCounts: Record<SessionStatusFilter, number>;
+  kindCounts: Record<SessionRailKind, number>; chipCounts: { unread: number; running: number };
   unreadCount: number; visible: RailSession[]; ordered: RailSession[]; pinned: RailSession[];
   rest: RailSession[]; queuedPositions: Map<string, number>;
   rovingId: string | null;
@@ -225,10 +365,24 @@ function useRailDerived(input: RailControllerInput, state: RailState, hiddenWork
     return counts;
   }, [base]);
   const unreadCount = useMemo(() => base.filter((item) => isUnread(item, state.cleared)).length, [base, state.cleared]);
+  const kindCounts = useMemo(() => {
+    const counts: Record<SessionRailKind, number> = { session: 0, employee: 0, localTask: 0 };
+    for (const item of base) counts[sessionRailKindOf(item, input.sessionKindOf)] += 1;
+    return counts;
+  }, [base, input.sessionKindOf]);
+  const chipCounts = useMemo(() => ({
+    unread: unreadCount,
+    running: base.filter((item) => matchesSessionStatusChip(item, 'running', state.cleared)).length,
+  }), [base, unreadCount, state.cleared]);
   const visible = useMemo(() => {
-    const filtered = input.statusFilter === 'all' ? base : base.filter((item) => item.status === input.statusFilter);
-    return state.unreadOnly ? filtered.filter((item) => isUnread(item, state.cleared)) : filtered;
-  }, [base, input.statusFilter, state.unreadOnly, state.cleared]);
+    const typed = state.typeFilter.size === 0
+      ? base
+      : base.filter((item) => state.typeFilter.has(sessionRailKindOf(item, input.sessionKindOf)));
+    const filtered = input.statusFilter === 'all' ? typed : typed.filter((item) => item.status === input.statusFilter);
+    const unreadFiltered = state.unreadOnly ? filtered.filter((item) => isUnread(item, state.cleared)) : filtered;
+    if (state.statusChips.size === 0) return unreadFiltered;
+    return unreadFiltered.filter((item) => matchesSessionChips(item, state.cleared, new Set(), state.statusChips, input.sessionKindOf));
+  }, [base, input.statusFilter, input.sessionKindOf, state.typeFilter, state.unreadOnly, state.statusChips, state.cleared]);
   const ordered = useMemo(
     () => sortSessions(visible, state.sort, state.organization.order),
     [visible, state.sort, state.organization.order],
@@ -263,7 +417,7 @@ function useRailDerived(input: RailControllerInput, state: RailState, hiddenWork
   }, [input.query, railSessions, state.organization, state.setOrganization]);
 
   return {
-    railSessions, base, statusCounts, unreadCount, visible, ordered, pinned, rest,
+    railSessions, base, statusCounts, kindCounts, chipCounts, unreadCount, visible, ordered, pinned, rest,
     queuedPositions, rovingId, emptyRailReason, linkSelection,
   };
 }
@@ -722,6 +876,75 @@ function WorkspaceDeleteDialog({
   );
 }
 
+/** R16：列表顶部常驻的「类型 × 状态」正交多选芯片。 */
+function RailChips({
+  typeFilter, statusChips, kindCounts, chipCounts, onToggleKind, onToggleStatus, locale,
+}: {
+  typeFilter: ReadonlySet<SessionRailKind>;
+  statusChips: ReadonlySet<SessionRailStatusChip>;
+  kindCounts: Record<SessionRailKind, number>;
+  chipCounts: { unread: number; running: number };
+  onToggleKind: (kind: SessionRailKind) => void;
+  onToggleStatus: (chip: SessionRailStatusChip) => void;
+  locale: 'zh' | 'en';
+}): React.JSX.Element {
+  const kinds: SessionRailKind[] = ['session', 'employee', 'localTask'];
+  const chips: SessionRailStatusChip[] = ['unread', 'running'];
+  return (
+    <div
+      className="flex flex-wrap items-center gap-1 px-2.5 pb-1.5"
+      role="group"
+      aria-label={R16_CHIPS_ARIA[locale]}
+      data-testid="wb-rail-chips"
+    >
+      {kinds.map((kind) => {
+        const active = typeFilter.has(kind);
+        return (
+          <button
+            key={kind}
+            type="button"
+            className={cn(
+              'inline-flex min-h-[24px] items-center gap-1 rounded-full border px-2 text-ui-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+              active ? 'border-accent/60 bg-accent-soft font-medium text-accent' : 'border-border-subtle text-fg-muted hover:text-fg-primary',
+            )}
+            data-testid={`wb-rail-kind-${kind}`}
+            aria-pressed={active}
+            onClick={() => onToggleKind(kind)}
+          >
+            <span>{R16_KIND_LABELS[locale][kind]}</span>
+            <span className="tabular-nums text-ui-xs text-fg-subtle" aria-hidden="true">{kindCounts[kind]}</span>
+          </button>
+        );
+      })}
+      <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-border-subtle" />
+      {chips.map((chip) => {
+        const active = statusChips.has(chip);
+        return (
+          <button
+            key={chip}
+            type="button"
+            className={cn(
+              'inline-flex min-h-[24px] items-center gap-1 rounded-full border px-2 text-ui-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+              active ? 'border-accent/60 bg-accent-soft font-medium text-accent' : 'border-border-subtle text-fg-muted hover:text-fg-primary',
+            )}
+            data-testid={`wb-rail-chip-${chip}`}
+            aria-pressed={active}
+            onClick={() => onToggleStatus(chip)}
+          >
+            {chip === 'unread' ? (
+              <span aria-hidden="true" className={cn('size-1.5 rounded-full', active ? 'bg-accent' : 'bg-fg-subtle')} />
+            ) : (
+              <span aria-hidden="true" className={cn('size-1.5 rounded-full', active ? 'bg-accent' : 'bg-fg-subtle')} />
+            )}
+            <span>{R16_CHIP_LABELS[locale][chip]}</span>
+            <span className="tabular-nums text-ui-xs text-fg-subtle" aria-hidden="true">{chipCounts[chip]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function SessionRail(props: SessionRailProps): React.JSX.Element {
   const chrome = useShellChrome();
   // C1：数字员工待办角标（共享 store 读 IPC 推送；null = 未知 → 隐藏）。
@@ -738,8 +961,21 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     onToggleShowDeleted, onExportAll, busy, loading, listError, providerError, onRetry,
     panelId, drawerOpen = false, onClose, panelInert = false, panelAriaHidden = false,
     showNewSession, statusFilter, collapsed = false, onToggleCollapse, onAddWorkspace,
-    workspaceRoots = [], onNewSessionInWorkspace,
+    workspaceRoots = [], onNewSessionInWorkspace, pendingSessions = [], pendingTimeoutMs = PENDING_SESSION_TIMEOUT_MS,
+    needsYouItems = [],
   } = props;
+  // R16：待我处理从「仅当前会话」扩为全会话聚合（当前会话 + 其它等待审批的本地会话 + 中台待审批）。
+  const aggregatedNeedsYouItems = useAggregatedNeedsYouItems({
+    items: needsYouItems,
+    sessions,
+    activeSessionId: selectedId,
+  });
+  // 显式已读水位按「会话::item」持久化；打开/渲染面板本身绝不写水位。
+  const [needsYouSeen, setNeedsYouSeen] = useState<string[]>(() => readNeedsYouSeen());
+  const handleNeedsYouSeenChange = (next: string[]): void => {
+    setNeedsYouSeen(next);
+    writeNeedsYouSeen(next);
+  };
   const { rt } = runtime;
   const rowHandlers = useStableRowHandlers({
     onSelect: c.core.handleSelect, onBeginRename: c.core.beginRename, onRenameDraftChange: c.setRenameDraft,
@@ -806,15 +1042,24 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
       ? (en ? 'Group by project / Group by time (Current: Time)' : '按项目分组 / 按时间分组（当前：按时间）')
       : (en ? 'Group by project / Group by time / Timeline (Current: Timeline)' : '按项目分组 / 按时间分组 / 时间线（当前：时间线）');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  // R16：占位行超时清理用节拍；无占位项时不挂 timer。
+  const [, setPendingTick] = useState(0);
+  useEffect(() => {
+    if (pendingSessions.length === 0) return undefined;
+    const timer = setInterval(() => setPendingTick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [pendingSessions.length]);
   const [pendingDeleteWorkspace, setPendingDeleteWorkspace] = useState<string | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
-  const localScope = c.state.unreadOnly || c.state.view !== 'all';
+  const chipsActive = c.state.typeFilter.size > 0 || c.state.statusChips.size > 0;
+  const localScope = c.state.unreadOnly || c.state.view !== 'all' || chipsActive;
   // 主区只知道 query + status。只有这两项仍匹配、左栏局部条件却排空时才给局部恢复。
   const localMiss = localScope && !railLoadErrorKey && c.visible.length === 0
     && (statusFilter === 'all' ? sessions.length > 0 : sessions.some((item) => item.status === statusFilter));
   function resetScope(): void {
     c.setUnreadOnly(false);
     c.setView('all');
+    c.state.clearChips();
   }
 
   function renameWorkspace(root: string, name: string): void {
@@ -863,6 +1108,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
   }
 
   if (loading) return <RailLoadingSkeleton panelProps={panelProps} asideClasses={asideClasses} />;
+  const livePending = livePendingSessions(pendingSessions, sessions, Date.now(), pendingTimeoutMs);
 
   return (
     <aside {...panelProps} className={asideClasses} style={{ width: 'var(--wb-rail-width, 256px)' }} data-testid="wb-rail">
@@ -920,6 +1166,42 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onUnreadToggle={() => c.setUnreadOnly(!c.state.unreadOnly)}
       />
 
+      <RailChips
+        typeFilter={c.state.typeFilter}
+        statusChips={c.state.statusChips}
+        kindCounts={c.kindCounts}
+        chipCounts={c.chipCounts}
+        onToggleKind={c.state.toggleTypeFilter}
+        onToggleStatus={c.state.toggleStatusChip}
+        locale={r16Locale()}
+      />
+      {aggregatedNeedsYouItems.length > 0 ? (
+        <div className="wb-rail-needs-you" data-testid="wb-rail-needs-you">
+          <NeedsYouPanel
+            items={aggregatedNeedsYouItems}
+            seenIds={needsYouSeen}
+            onSeenChange={handleNeedsYouSeenChange}
+            onDecide={decideNeedsYouViaBridge}
+            onOpenSession={(id) => c.core.handleSelect(id)}
+          />
+        </div>
+      ) : null}
+      {livePending.length > 0 ? (
+        <ul className="wb-rail-pending-list" data-testid="wb-rail-pending" aria-live="polite">
+          {livePending.map((pending) => (
+            <li
+              key={pending.id}
+              className="wb-rail-pending-row"
+              data-testid={`wb-pending-session-${pending.id}`}
+              data-pending-state="initializing"
+            >
+              <span className="wb-rail-pending-row__dot" aria-hidden="true" />
+              <span className="wb-rail-pending-row__title">{pending.title || R16_PENDING_TITLE[r16Locale()]}</span>
+              <span className="wb-rail-pending-row__label">{R16_PENDING_LABEL[r16Locale()]}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <RailNotice notice={c.state.notice} retryLabel={rt('rail.retry')} onRetry={c.state.noticeRetry ? retryNotice : undefined} />
       <RailLoadError
         text={railLoadErrorKey ? lt(railLoadErrorKey) : null}
@@ -932,7 +1214,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         pinned={c.pinned}
         rovingId={c.rovingId}
         rest={c.rest}
-        filtering={Boolean(query.trim()) || statusFilter !== 'all' || c.state.unreadOnly}
+        filtering={Boolean(query.trim()) || statusFilter !== 'all' || c.state.unreadOnly || chipsActive}
         workspaceRoots={workspaceRoots}
         workspaceNames={workspaceNames}
         hiddenWorkspaces={hiddenWorkspaces}
@@ -976,7 +1258,7 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onDeleteArchiveSelected={c.groups.handleDeleteArchiveSelected}
         emptyNode={!localScope && c.visible.length === 0 && c.emptyRailReason !== 'error' ? (
           <RailEmptyState
-            reason={c.emptyRailReason}
+            reason={chipsActive ? 'filtered' : c.emptyRailReason}
             drawerSearchRef={drawerOpen ? searchInputRef : undefined}
             query={query}
             statusFilter={statusFilter}

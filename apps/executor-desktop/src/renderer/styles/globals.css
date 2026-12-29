@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./glaze-shell.css";
 
 /*
  * AutoCodeFlow Desktop — 克制、精确、有质感的原生桌面工具设计基座
@@ -67,14 +68,22 @@
   --fg-secondary: #3f4451;
   --fg-muted: #525866;
   --fg-subtle: #646b7a;
+  /* 侧栏次级文字：亮面 #f1f3f7 上 4.81:1、暗面 #0f1116 上 6.34:1。 */
+  --sidebar-muted-fg: var(--fg-subtle);
 
-  /* 主操作：黑曜石；indigo 只承载焦点环 / 选中态 / 运行中 */
+  /* 主操作：黑曜石；单一 live 蓝只承载焦点环 / 选中态 / 运行中 */
   --accent: #18181b;
   --accent-hover: #27272a;
   --accent-soft: rgba(24, 24, 27, 0.06);
   --accent-fg: #ffffff;
 
-  --focus-ring: #4f46e5;
+  /* Wave 59 · R16 净室借鉴：唯一活态蓝（亮面取原焦点环字面值，不新增色值）。 */
+  --live: #4f46e5;
+  /* 焦点环统一指向 live：2px live 蓝 + 2px offset。 */
+  --focus-ring: var(--live);
+  /* 导航选中态：前景色 + 字重，而非常驻蓝底。 */
+  --nav-selected-ink: var(--fg-primary);
+  --nav-idle-ink: var(--fg-secondary);
 
   /* 状态前景：浅色底上 ≥ AA（4.5:1），同时满足各自 soft 底色 */
   --success: #065f46;
@@ -96,6 +105,14 @@
   --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-md: 0 10px 30px -6px rgba(15, 23, 42, 0.09), 0 2px 6px rgba(15, 23, 42, 0.04);
   --shadow-lg: 0 20px 50px -12px rgba(15, 23, 42, 0.15), 0 4px 12px rgba(15, 23, 42, 0.05);
+  /* 单档浮层 lift：浮层只用这一档；0.5px 轮廓画进投影，不再叠 border。 */
+  --shadow-lift: var(--shadow-lg), 0 0 0 0.5px var(--border-default);
+  /* 窗口根单次绘制的四光斑釉色底（≤7% live 蓝），不渗进正文/浮层。 */
+  --shell-bg:
+    radial-gradient(1200px 620px at 10% -12%, color-mix(in srgb, var(--live) 7%, transparent), transparent 62%),
+    radial-gradient(920px 500px at 92% -8%, color-mix(in srgb, var(--live) 4%, transparent), transparent 58%),
+    radial-gradient(760px 440px at 52% 108%, color-mix(in srgb, var(--fg-primary) 3%, transparent), transparent 62%),
+    radial-gradient(640px 380px at 0% 104%, color-mix(in srgb, var(--live) 2.5%, transparent), transparent 64%);
 
   /* 日志终端面（亮暗各自独立令牌） */
   --log-bg: #15181e;
@@ -166,7 +183,10 @@
 }
 
 [data-theme="dark"] {
-  --focus-ring: #818cf8;
+  /* 暗面 live 蓝：沿用原暗面焦点环字面值（不新增色值）。 */
+  --live: #818cf8;
+  --focus-ring: var(--live);
+  /* 暗面四光斑沿用同名 --shell-bg，暗色下只换 --live，不另画一套。 */
 
   /* 暗色相邻面明度差清晰：应用底 #0b0c0f → 侧栏 #0f1116 → 独立面板 #15171d → 卡片 #1c1f27；输入框下沉 #12141a */
   --bg-app: #0b0c0f;
@@ -259,6 +279,10 @@
   --color-accent-fg: var(--accent-fg);
 
   --color-focus-ring: var(--focus-ring);
+  --color-live: var(--live);
+  --color-sidebar-muted-fg: var(--sidebar-muted-fg);
+  --color-nav-selected-ink: var(--nav-selected-ink);
+  --color-nav-idle-ink: var(--nav-idle-ink);
 
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
@@ -300,6 +324,7 @@
   --shadow-sm: var(--shadow-sm);
   --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
+  --shadow-lift: var(--shadow-lift);
 
   --duration-fast: var(--motion-fast);
   --duration-base: var(--motion-base);
@@ -392,6 +417,22 @@
 /* 度量数字：计数 / token / 时长 / 端口 / 金额等默认等宽数字，切换时宽度不抖动 */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* 导航选中态：前景色 + 字重，而非常驻蓝底（R16 净室借鉴）。 */
+.acf-nav-selected-ink {
+  color: var(--nav-selected-ink);
+  font-weight: 600;
+}
+.acf-nav-idle-ink {
+  color: var(--nav-idle-ink);
+  font-weight: 400;
+}
+
+/* 浮层单档 lift：浮层根只需这一类，轮廓已画进投影，不再叠 border。 */
+.acf-surface-lift {
+  background-color: var(--surface-popover);
+  box-shadow: var(--shadow-lift);
 }
 
 /* 标准动态 UI 字阶（基于 --ui-font-size 派生，供所有工作台组件统一使用） */

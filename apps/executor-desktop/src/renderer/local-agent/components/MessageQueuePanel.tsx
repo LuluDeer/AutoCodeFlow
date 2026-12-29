@@ -12,6 +12,10 @@ export interface MessageQueuePanelProps extends Omit<ConversationMessageQueue, '
   active?: boolean;
   /** 控制器 busy（其它操作在途）时禁用发送。 */
   busy?: boolean;
+  /** R16：未连接时锁定发送入口（不渲染假发送按钮）；缺省 true 保持旧行为。 */
+  connected?: boolean;
+  /** R16：已送达服务端、等待会话回执确认的队列项（仅显示态，仍保留在队列）。 */
+  awaitingConfirmIds?: readonly string[];
   /** 返回 false 或抛错视为保存失败：保留编辑态，用户可重试或 Esc 取消。 */
   onEdit: (itemId: string, text: string) => void | boolean;
   /** 删除最后一项或清空后把键盘焦点交回对话。 */
@@ -20,6 +24,10 @@ export interface MessageQueuePanelProps extends Omit<ConversationMessageQueue, '
 
 const actionButtonClass = 'inline-flex min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center rounded-md px-2 text-ui-sm font-medium text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
 const destructiveClass = `${actionButtonClass} enabled:hover:bg-danger-soft enabled:hover:text-danger`;
+
+function r16QueueText(zh: string, en: string): string {
+  return typeof navigator !== 'undefined' && /^en/i.test(navigator.language || '') ? en : zh;
+}
 
 interface QueueItemRowProps {
   item: QueuedMessage;
@@ -30,6 +38,10 @@ interface QueueItemRowProps {
   isSending: boolean;
   reorderLocked: boolean;
   confirmClear: boolean;
+  /** R16：未连接锁定发送。 */
+  connected: boolean;
+  /** R16：已送达待确认（仅显示态）。 */
+  awaitingConfirm: boolean;
   onEditTextChange: (value: string) => void;
   onStartEdit: (item: QueuedMessage) => void;
   onSaveEdit: (item: QueuedMessage) => void;
@@ -49,6 +61,8 @@ function renderQueueItemRow({
   isSending,
   reorderLocked,
   confirmClear,
+  connected,
+  awaitingConfirm,
   onEditTextChange,
   onStartEdit,
   onSaveEdit,
@@ -59,7 +73,7 @@ function renderQueueItemRow({
   setEditButtonRef,
 }: QueueItemRowProps): React.JSX.Element {
   const isHead = index === 0;
-  const sendDisabled = reorderLocked || confirmClear || !isHead;
+  const sendDisabled = reorderLocked || confirmClear || !isHead || !connected || awaitingConfirm;
   const sendLabel = isHead
     ? messageQueueT('messageQueue.sendAria', item.text)
     : messageQueueT('messageQueue.sendBlockedOrder');
@@ -154,6 +168,15 @@ function renderQueueItemRow({
               {messageQueueT('messageQueue.sending')}
             </span>
           ) : null}
+          {awaitingConfirm ? (
+            <span
+              className="shrink-0 text-ui-xs text-success"
+              role="status"
+              data-testid="wb-queue-delivered"
+            >
+              {r16QueueText('已送达 · 待确认', 'Delivered · awaiting confirmation')}
+            </span>
+          ) : null}
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
             {total > 1 ? (
               <>
@@ -181,17 +204,27 @@ function renderQueueItemRow({
                 </button>
               </>
             ) : null}
-            <button
-              type="button"
-              className={`${actionButtonClass} enabled:bg-accent-soft enabled:text-accent`}
-              data-testid="wb-queue-send"
-              aria-label={sendLabel}
-              title={isHead ? undefined : messageQueueT('messageQueue.sendBlockedOrder')}
-              disabled={sendDisabled}
-              onClick={() => onSend(item.id)}
-            >
-              {messageQueueT('messageQueue.sendNow')}
-            </button>
+            {connected ? (
+              <button
+                type="button"
+                className={`${actionButtonClass} enabled:bg-accent-soft enabled:text-accent`}
+                data-testid="wb-queue-send"
+                aria-label={sendLabel}
+                title={isHead ? undefined : messageQueueT('messageQueue.sendBlockedOrder')}
+                disabled={sendDisabled}
+                onClick={() => onSend(item.id)}
+              >
+                {messageQueueT('messageQueue.sendNow')}
+              </button>
+            ) : (
+              <span
+                className="inline-flex min-h-[24px] shrink-0 items-center rounded-md border border-border-subtle px-2 text-ui-xs text-fg-muted"
+                data-testid="wb-queue-locked"
+                title={r16QueueText('未连接中台/本地执行桥，发送已锁定', 'Not connected: sending is locked')}
+              >
+                {r16QueueText('未连接 · 已锁定', 'Offline · locked')}
+              </span>
+            )}
             <button
               ref={(node) => setEditButtonRef(item.id, node)}
               type="button"
@@ -228,6 +261,8 @@ export function MessageQueuePanel({
   error = null,
   notice = null,
   paused = false,
+  connected = true,
+  awaitingConfirmIds,
   onEdit,
   onRemove,
   onClear,
@@ -243,6 +278,8 @@ export function MessageQueuePanel({
   const clearRef = useRef<HTMLButtonElement>(null);
   const editButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const list = Array.isArray(items) ? items : [];
+  const offline = connected === false;
+  const awaitingSet = new Set(Array.isArray(awaitingConfirmIds) ? awaitingConfirmIds : []);
 
   if (list.length === 0) return null;
 
@@ -322,6 +359,16 @@ export function MessageQueuePanel({
           data-testid={paused ? 'wb-queue-paused-hint' : undefined}>
           <span data-testid="wb-queue-mode-hint">{modeHint}</span>
         </span>
+        {offline ? (
+          <span
+            className="shrink-0 text-ui-xs text-warning"
+            role="status"
+            data-testid="wb-queue-offline"
+            title={r16QueueText('未连接中台/本地执行桥，发送入口已锁定', 'Not connected: sending is locked')}
+          >
+            {r16QueueText('未连接 · 发送已锁定', 'Offline · sending locked')}
+          </span>
+        ) : null}
         <button
           type="button"
           className={`${actionButtonClass} aria-pressed:bg-accent-soft aria-pressed:text-accent`}
@@ -364,21 +411,34 @@ export function MessageQueuePanel({
 
         {error ? (
           <div
-            className="mb-1.5 flex flex-wrap items-center gap-2 rounded-md border border-danger/30 bg-danger-soft/40 px-2 py-1 text-ui-xs text-danger"
+            className="mb-1.5 flex items-center gap-2 rounded-md border border-danger/30 bg-danger-soft/40 px-2 py-1 text-ui-xs text-danger"
             role="alert"
             data-testid="wb-queue-error"
           >
-            <span className="min-w-0 flex-1 break-words">{messageQueueT('messageQueue.error', error)}</span>
-            <button
-              type="button"
-              className={actionButtonClass}
-              data-testid="wb-queue-retry"
-              aria-label={messageQueueT('messageQueue.retry')}
+            <span
+              className="min-w-0 flex-1 truncate"
+              title={messageQueueT('messageQueue.error', error)}
+              data-testid="wb-queue-error-reason"
+            >{messageQueueT('messageQueue.error', error)}</span>
+            {offline ? (
+              <span
+                className="inline-flex min-h-[24px] shrink-0 items-center text-ui-xs text-fg-muted"
+                data-testid="wb-queue-retry-locked"
+              >
+                {r16QueueText('未连接，暂不能重试', 'Offline, cannot retry')}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className={`${actionButtonClass} min-h-[24px] min-w-[24px]`}
+                data-testid="wb-queue-retry"
+                aria-label={messageQueueT('messageQueue.retry')}
                 disabled={reorderLocked || confirmClear}
                 onClick={() => onSend(list[0].id)}
-            >
-              {messageQueueT('messageQueue.retry')}
-            </button>
+              >
+                {messageQueueT('messageQueue.retry')}
+              </button>
+            )}
           </div>
         ) : null}
 
@@ -392,6 +452,8 @@ export function MessageQueuePanel({
             isSending: sendingId === item.id,
             reorderLocked,
             confirmClear,
+            connected: !offline,
+            awaitingConfirm: awaitingSet.has(item.id),
             onEditTextChange: setEditText,
             onStartEdit: startEdit,
             onSaveEdit: saveEdit,

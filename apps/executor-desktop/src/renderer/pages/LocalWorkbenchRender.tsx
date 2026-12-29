@@ -17,6 +17,7 @@ import { projectBackgroundWorks } from '../local-agent/conversation/background-w
 import { projectSubagentSessions } from '../local-agent/conversation/subagents';
 import { relativeSessionTime } from '../local-agent/workbench-empty';
 import { conversationTurns, employeeStateText } from '../local-agent/components/ConversationStep';
+import { needsYouStatusOf, type NeedsYouItem } from '../components/needsYou';
 import { t } from '../local-agent/components/shared';
 import { getComposerDraftStore, useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
 import { lt } from '../local-agent/texts';
@@ -189,10 +190,27 @@ export function renderRailSection({
   c, shell, sidebarWidth, sidebarCollapsed, statusFilter, onStatusFilterChange,
   onSidebarWidthResize, onSidebarWidthReset, startNewSession, closeDrawer,
 }: RailSectionArgs): React.JSX.Element {
+  const activeSession = c.activeSession;
+  const needsYouItems: NeedsYouItem[] = activeSession
+    ? (c.approvals ?? []).map((approval) => ({
+        id: approval.key,
+        sessionId: activeSession.id,
+        sessionTitle: activeSession.title ?? null,
+        employeeId: null,
+        employeeName: null,
+        toolName: approval.tool ?? approval.title,
+        reason: approval.reason ?? null,
+        preview: approval.detail ?? null,
+        createdAt: approval.createdAt ?? null,
+        status: needsYouStatusOf(approval.status),
+        scope: approval.scope === 'session' ? 'session' : 'once',
+      }))
+    : [];
   return (
     <>
       <SessionRail
         sessions={c.visibleSessions}
+        needsYouItems={needsYouItems}
         selectedId={c.selectedId}
         query={c.query}
         onQueryChange={c.setQuery}
