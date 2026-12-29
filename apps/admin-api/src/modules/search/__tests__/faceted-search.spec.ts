@@ -425,6 +425,7 @@ describe("FacetedSearchService", () => {
       total: 0,
       countsByKind: {},
       degradedKinds: [],
+      degradations: [],
     });
     expect(mocks.tasks.createQueryBuilder).not.toHaveBeenCalled();
     expect(mocks.sessions.createQueryBuilder).not.toHaveBeenCalled();
@@ -610,9 +611,42 @@ describe("FacetedSearchService", () => {
     });
 
     expect(res.degradedKinds).toEqual(["kb"]);
+    expect(res.degradations).toEqual([
+      {
+        kind: "kb",
+        reason: "timeout",
+        severity: "warning",
+        repair: "retry",
+      },
+    ]);
     expect(res.items.map((i) => i.id)).toEqual(["task-ok"]);
     expect(res.countsByKind).toEqual({ kb: 0, task: 1 });
     expect(res.total).toBe(1);
+  });
+
+  it("全源成功时 degradations 为空数组（与 degradedKinds 一致）", async () => {
+    const mocks = makeService({
+      tasks: [
+        {
+          id: "task-ok",
+          name: "磁盘巡检任务",
+          description: "每日巡检",
+          runbook: null,
+          status: TaskStatus.ACTIVE,
+          runtime: TaskRuntime.PYTHON,
+          triggerType: TaskTriggerType.CRON,
+          executorTags: ["ops"],
+          executorAffinityTags: null,
+          projectId: null,
+          updatedAt: new Date("2026-05-22T00:00:00Z"),
+        },
+      ],
+    });
+
+    const res = await mocks.service.search(ALICE, { q: "巡检" });
+
+    expect(res.degradedKinds).toEqual([]);
+    expect(res.degradations).toEqual([]);
   });
 
   it("无合法用户 ID 的非 ADMIN 主体严格 fail-closed", async () => {

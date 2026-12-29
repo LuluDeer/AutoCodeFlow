@@ -60,6 +60,10 @@ import {
   type FacetedKind,
   type ParsedFacetedSearchQuery,
 } from "./search-facets.util";
+import {
+  buildFacetedDegradation,
+  type FacetedDegradation,
+} from "./search-degradation.util";
 
 const VALID_TASK_STATUSES: readonly string[] = [
   TaskStatus.ACTIVE,
@@ -173,6 +177,7 @@ export class FacetedSearchService {
       total: 0,
       countsByKind: {},
       degradedKinds: [],
+      degradations: [],
     });
 
     // 无自由文本、无内联分面、无显式 kinds ⇒ 不做无界全表扫。
@@ -209,18 +214,24 @@ export class FacetedSearchService {
       effectiveKinds.map(async (kind) => {
         try {
           const items = await this.searchKind(kind, ctx);
-          return { kind, items, degraded: false };
+          return { kind, items, degraded: false, degradation: null };
         } catch (err) {
           this.logger.warn(
             `Faceted search source "${kind}" degraded: ${errorSummary(err)}`,
           );
-          return { kind, items: [] as FacetedSearchItemDto[], degraded: true };
+          return {
+            kind,
+            items: [] as FacetedSearchItemDto[],
+            degraded: true,
+            degradation: buildFacetedDegradation(kind, err),
+          };
         }
       }),
     );
 
     const countsByKind: Partial<Record<FacetedKind, number>> = {};
     const degradedKinds: string[] = [];
+    const degradations: FacetedDegradation[] = [];
     const allCandidates: FacetedSearchItemDto[] = [];
     let total = 0;
 
@@ -229,6 +240,7 @@ export class FacetedSearchService {
       total += outcome.items.length;
       if (outcome.degraded) {
         degradedKinds.push(outcome.kind);
+        if (outcome.degradation) degradations.push(outcome.degradation);
       } else {
         allCandidates.push(...outcome.items);
       }
@@ -243,6 +255,7 @@ export class FacetedSearchService {
       total,
       countsByKind,
       degradedKinds,
+      degradations,
     };
   }
 

@@ -15,6 +15,14 @@ import {
   FACETED_MAX_LIMIT,
   type FacetedKind,
 } from "../search-facets.util";
+import {
+  FACETED_DEGRADATION_REASONS,
+  FACETED_DEGRADATION_REPAIRS,
+  FACETED_DEGRADATION_SEVERITIES,
+  type FacetedDegradationReason,
+  type FacetedDegradationRepair,
+  type FacetedDegradationSeverity,
+} from "../search-degradation.util";
 
 /**
  * `GET /search/faceted` 查询参数 DTO。
@@ -155,6 +163,31 @@ export class FacetedSearchItemDto {
   metadata?: Record<string, unknown>;
 }
 
+/** 单个检索源的降级事实（原因 / 严重度 / 可执行修复动作）。 */
+export class FacetedSearchDegradationDto {
+  @ApiProperty({ description: "降级的资源类型", example: "kb" })
+  kind: string;
+
+  @ApiProperty({
+    enum: FACETED_DEGRADATION_REASONS,
+    description:
+      "稳定原因短码（timeout=查询超时；source_query_failed=源查询失败）",
+  })
+  reason: FacetedDegradationReason;
+
+  @ApiProperty({
+    enum: FACETED_DEGRADATION_SEVERITIES,
+    description: "严重度（warning=瞬时、可重试；degraded=结果不完整）",
+  })
+  severity: FacetedDegradationSeverity;
+
+  @ApiProperty({
+    enum: FACETED_DEGRADATION_REPAIRS,
+    description: "可执行的恢复动作（retry=重跑同一搜索）",
+  })
+  repair: FacetedDegradationRepair;
+}
+
 /** `GET /search/faceted` 响应信封。 */
 export class FacetedSearchResponseDto {
   @ApiProperty({ description: "原始搜索串（trim 后回显）" })
@@ -183,6 +216,13 @@ export class FacetedSearchResponseDto {
     description: "查询失败被安全降级的资源类型列表（其它类型照常返回）",
   })
   degradedKinds: string[];
+
+  @ApiPropertyOptional({
+    type: [FacetedSearchDegradationDto],
+    description:
+      "结构化降级事实（kind/reason/severity/repair）；全源正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds",
+  })
+  degradations?: FacetedSearchDegradationDto[];
 }
 
 /** 单个分面语法提示项。 */

@@ -1033,6 +1033,8 @@ export default function CommandPalette({
         onFocusInput={focusSearchInput}
         countsByKind={faceted.countsByKind}
         degradedKinds={faceted.degradedKinds}
+        degradations={faceted.degradations}
+        onRetryDegraded={retrySearch}
         isFacetedActive={isFacetedQuery}
       />
       <div className={`acf-palette-body${isWide ? ' acf-palette-body--split' : ''}`}>

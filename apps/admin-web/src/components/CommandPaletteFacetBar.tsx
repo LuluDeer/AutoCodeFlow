@@ -81,6 +81,33 @@ export interface FacetedSearchResponse {
   total: number;
   countsByKind: Partial<Record<FacetedKind, number>>;
   degradedKinds: string[];
+  /** R80-U1：结构化降级事实（原因/严重度/可执行修复动作）；旧后端可能缺省。 */
+  degradations?: FacetedSearchDegradation[];
+}
+
+export interface FacetedSearchDegradation {
+  kind: string;
+  reason: string;
+  severity: string;
+  repair: string;
+}
+
+/** 归一响应里的 degradations（数组 + 每项必需字段为字符串），否则 []。 */
+export function normalizeFacetedDegradations(raw: unknown): FacetedSearchDegradation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FacetedSearchDegradation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.kind !== 'string' || !rec.kind) continue;
+    out.push({
+      kind: rec.kind,
+      reason: typeof rec.reason === 'string' ? rec.reason : '',
+      severity: typeof rec.severity === 'string' ? rec.severity : '',
+      repair: typeof rec.repair === 'string' ? rec.repair : '',
+    });
+  }
+  return out;
 }
 
 export interface FacetedSearchQueryParams {
@@ -469,6 +496,7 @@ export interface FacetedSearchState {
   total: number;
   countsByKind: Partial<Record<FacetedKind, number>>;
   degradedKinds: string[];
+  degradations: FacetedSearchDegradation[];
   parsedFacets: FacetedParsedQuery | null;
 }
 
@@ -478,6 +506,7 @@ const IDLE_FACETED_STATE: FacetedSearchState = {
   total: 0,
   countsByKind: {},
   degradedKinds: [],
+  degradations: [],
   parsedFacets: null,
 };
 
@@ -510,6 +539,7 @@ export function useFacetedPaletteSearch(
       ...prev,
       status: 'loading',
       degradedKinds: [],
+      degradations: [],
     }));
 
     facetedSearchApi
@@ -522,6 +552,7 @@ export function useFacetedPaletteSearch(
           total: typeof res?.total === 'number' ? res.total : (res?.items?.length ?? 0),
           countsByKind: res?.countsByKind ?? {},
           degradedKinds: Array.isArray(res?.degradedKinds) ? res.degradedKinds : [],
+          degradations: normalizeFacetedDegradations(res?.degradations),
           parsedFacets: res?.parsedFacets ?? null,
         });
       })
@@ -551,6 +582,8 @@ export interface CommandPaletteFacetBarProps {
   onFocusInput?: () => void;
   countsByKind?: Partial<Record<FacetedKind, number>>;
   degradedKinds?: string[];
+  degradations?: FacetedSearchDegradation[];
+  onRetryDegraded?: () => void;
   isFacetedActive?: boolean;
 }
 
@@ -560,9 +593,11 @@ export default function CommandPaletteFacetBar({
   onFocusInput,
   countsByKind,
   degradedKinds,
+  degradations,
+  onRetryDegraded,
   isFacetedActive = false,
 }: CommandPaletteFacetBarProps) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isEn = isEnglishLocale(i18n.language);
   const [helpOpen, setHelpOpen] = useState(false);
   const [serverFacets, setServerFacets] = useState<FacetDescriptor[] | null>(
@@ -626,6 +661,22 @@ export default function CommandPaletteFacetBar({
       )
       .join(', ');
   }, [degradedKinds, i18n.language]);
+
+  const degradationReasons = useMemo(() => {
+    if (!degradations || degradations.length === 0) return [];
+    return degradations.map((d) => {
+      const kindLabel = FACETED_KIND_SET.has(d.kind)
+        ? getFacetKindLabel(d.kind as FacetedKind, i18n.language)
+        : d.kind;
+      const reasonLabel =
+        d.reason === 'timeout'
+          ? t('palette.facetDegraded.reasonTimeout')
+          : d.reason === 'source_query_failed'
+            ? t('palette.facetDegraded.reasonQueryFailed')
+            : t('palette.facetDegraded.reasonUnknown');
+      return { key: `${d.kind}:${d.reason}`, text: `${kindLabel} · ${reasonLabel}` };
+    });
+  }, [degradations, i18n.language, t]);
 
   return (
     <div
@@ -729,7 +780,7 @@ export default function CommandPaletteFacetBar({
         </div>
       )}
 
-      {isFacetedActive && degradedLabels && (
+      {isFacetedActive && (degradedLabels || degradationReasons.length > 0) && (
         <div
           className="acf-palette-facet-degraded"
           role="status"
@@ -741,6 +792,25 @@ export default function CommandPaletteFacetBar({
               ? `Partial results — degraded sources: ${degradedLabels}`
               : `部分检索源降级：${degradedLabels}`}
           </span>
+          {degradationReasons.length > 0 && (
+            <span
+              className="acf-palette-facet-degraded-reason"
+              data-testid="palette-facet-degradation-reasons"
+            >
+              {degradationReasons.map((d) => d.text).join(', ')}
+            </span>
+          )}
+          {degradationReasons.length > 0 && onRetryDegraded && (
+            <button
+              type="button"
+              className="acf-palette-facet-degraded-retry"
+              data-testid="palette-facet-degraded-retry"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onRetryDegraded}
+            >
+              {t('palette.retry')}
+            </button>
+          )}
         </div>
       )}
     </div>
