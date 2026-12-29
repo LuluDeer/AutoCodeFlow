@@ -2,6 +2,7 @@
 
 export default {
   'empDetail.back': 'Back to list',
+  'empDetail.dayEntry': "Employee's day",
   'empDetail.refresh': 'Refresh',
   'empDetail.title': 'Employee details',
   'empDetail.allSections': 'All employee sections',

@@ -85,3 +85,31 @@
     min-width: var(--acf-touch-target);
   }
 }
+
+/* ── W-5（R79-A）：员工的一天入口 ────────────────────────────────────────
+ * 详情页头部此前只有路由 + 深链、无任何入口。入口是原生 <a>（可键盘聚焦），
+ * 视觉对齐同排按钮：最小 32px 命中高度（≥WCAG 2.5.8 的 24px），焦点环走
+ * --acf-color-focus-ring。 */
+.emp-day-entry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 32px;
+  padding-inline: 4px;
+  color: var(--acf-color-link);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--acf-radius-sm);
+}
+
+.emp-day-entry-link:hover {
+  color: var(--acf-color-link-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.emp-day-entry-link:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+}

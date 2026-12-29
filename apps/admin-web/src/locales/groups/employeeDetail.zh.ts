@@ -3,6 +3,7 @@
 
 export default {
   'empDetail.back': '返回列表',
+  'empDetail.dayEntry': '员工的一天',
   'empDetail.refresh': '刷新',
   'empDetail.title': '员工详情',
   'empDetail.allSections': '全部员工详情栏目',

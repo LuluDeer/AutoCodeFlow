@@ -9,12 +9,13 @@ import { Alert, Button, Dropdown, Empty, Tabs } from 'antd';
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
+  CalendarOutlined,
   MessageOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
 import { Modal as confirmModal } from '../utils/modal';
@@ -537,6 +538,18 @@ export default function EmployeeDetailPage() {
               onClick={refreshAfterMutation}
               loading={loading}
             />
+            {id && (
+              // W-5（R79-A）：员工的一天此前只有路由与深链、无任何入口。
+              // 用原生 <Link>（可键盘聚焦的真链接），样式在 employee-detail.css。
+              <Link
+                className="emp-day-entry-link"
+                to={`/employee-desk/${encodeURIComponent(employee?.id ?? id)}/day`}
+                data-testid="employee-day-entry"
+              >
+                <CalendarOutlined aria-hidden />
+                <span>{t('empDetail.dayEntry')}</span>
+              </Link>
+            )}
             {id && (
               <Button
                 type="primary"
