@@ -40,6 +40,7 @@ export default {
   'audit.action.config_create': '新建配置项',
   'audit.action.config_delete': '删除配置项',
   'audit.action.config_update': '更新配置项',
+  'audit.action.deployment_approval_timeout': '部署审批超时关闭',
   'audit.action.deployment_approve': '部署审批通过',
   'audit.action.deployment_cancel': '取消部署',
   'audit.action.deployment_delete': '删除部署记录',

@@ -48,7 +48,6 @@ export default {
   'scim.secret.copy': 'Copy Token',
   'scim.secret.copied': 'Token copied to clipboard',
   'scim.secret.close': 'I have saved it',
-  'scim.feedback.loadFailed': 'Failed to load SCIM settings',
   'scim.feedback.createSuccess': 'Token generated',
   'scim.feedback.rotateSuccess': 'Token rotated; save the new token',
   'scim.feedback.revokeSuccess': 'Token revoked',

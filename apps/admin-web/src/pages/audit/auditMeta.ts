@@ -133,6 +133,7 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'application.delete': 'audit.action.application_delete',
   'application.deploy': 'audit.action.application_deploy',
   'deployment.approve': 'audit.action.deployment_approve',
+  'deployment.approval_timeout': 'audit.action.deployment_approval_timeout',
   'deployment.cancel': 'audit.action.deployment_cancel',
   'deployment.reject': 'audit.action.deployment_reject',
   'deployment.rollback': 'audit.action.deployment_rollback',

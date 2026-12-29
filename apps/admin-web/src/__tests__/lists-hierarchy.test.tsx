@@ -6,6 +6,7 @@ import { loadInbox, type InboxSectionKey, type InboxSectionState } from '../api/
 import { tasksApi } from '../api/tasks';
 import ExecutionsPage from '../pages/ExecutionsPage';
 import InboxPage from '../pages/InboxPage';
+import { useAuthStore } from '../store/auth';
 
 vi.mock('../api/tasks', () => ({ tasksApi: { allExecutions: vi.fn() } }));
 vi.mock('../api/inbox', { spy: true });
@@ -65,6 +66,8 @@ it('深链自动展开，收起仍有条件摘要和清除入口', async () => {
 });
 
 it('待办在有结果时也展示小节范围，退出范围时保留搜索词', async () => {
+  // 「最近失败」为管理员专属小节；本用例验证的是管理员视角的搜索词保留。
+  useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } });
   const ready = (key: InboxSectionKey, title?: string): InboxSectionState => ({
     key, status: 'ready', error: null, total: title ? 1 : 0,
     items: title ? [{ id: key, section: key, title, waitingSince: null }] : [],

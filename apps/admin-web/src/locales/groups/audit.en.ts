@@ -40,6 +40,7 @@ export default {
   'audit.action.config_create': 'Config item created',
   'audit.action.config_delete': 'Config item deleted',
   'audit.action.config_update': 'Config item updated',
+  'audit.action.deployment_approval_timeout': 'Deployment approval timed out',
   'audit.action.deployment_approve': 'Approve deployment',
   'audit.action.deployment_cancel': 'Cancel deployment',
   'audit.action.deployment_delete': 'Delete deployment record',

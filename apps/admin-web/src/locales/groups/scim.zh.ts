@@ -43,7 +43,6 @@ export default {
   'scim.secret.copy': '复制令牌',
   'scim.secret.copied': '令牌已复制到剪贴板',
   'scim.secret.close': '我已保存',
-  'scim.feedback.loadFailed': '加载 SCIM 配置失败',
   'scim.feedback.createSuccess': '令牌已生成',
   'scim.feedback.rotateSuccess': '令牌已轮换，请保存新令牌',
   'scim.feedback.revokeSuccess': '令牌已吊销',
