@@ -7,14 +7,16 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import i18n from '../i18n';
 import zh from '../locales/zh';
 import diagfailZh from '../locales/diagfail.zh';
 import diagfailEn from '../locales/diagfail.en';
 import { tasksApi } from '../api/tasks';
 import { artifactsApi } from '../api/artifacts';
+import { queryKeys } from '../api/queries';
 import ExecutionDetailPage from '../pages/ExecutionDetailPage';
+import { message } from '../utils/toast';
 
 vi.mock('../api/tasks', () => ({
   tasksApi: {
@@ -94,6 +96,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.clearAllMocks();
   writeText.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -128,6 +131,52 @@ function renderPage() {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/tasks/t1/executions/e1']}>
+        <Routes>
+          <Route path="/tasks/:taskId/executions/:execId" element={<ExecutionDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function deferredWrite() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+  writeText.mockReturnValueOnce(promise);
+  return { resolve, reject };
+}
+
+async function expectNoFallback(run: () => Promise<void>) {
+  const original = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  const execCommand = vi.fn(() => false);
+  const create = vi.spyOn(document, 'createElement');
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+  try {
+    await run();
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(create.mock.calls.some(([tag]) => tag === 'textarea')).toBe(false);
+  } finally {
+    create.mockRestore();
+    if (original) Object.defineProperty(document, 'execCommand', original);
+    else Reflect.deleteProperty(document, 'execCommand');
+  }
+}
+
+function renderWarmRoutes() {
+  const b = { ...BASE_EXECUTION, id: 'e2', failureReason: 'runtime_missing' };
+  vi.mocked(tasksApi.execution).mockImplementation(async (_taskId, executionId) => (
+    executionId === b.id ? b : BASE_EXECUTION
+  ) as never);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  for (const execution of [BASE_EXECUTION, b]) {
+    qc.setQueryData(queryKeys.executions.detail(execution.taskId, execution.id), execution);
+  }
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/tasks/t1/executions/e1']}>
+        <Link to="/tasks/t1/executions/e1">fixture execution A</Link>
+        <Link to="/tasks/t1/executions/e2">fixture execution B</Link>
         <Routes>
           <Route path="/tasks/:taskId/executions/:execId" element={<ExecutionDetailPage />} />
         </Routes>
@@ -196,6 +245,66 @@ describe('FAILDIAG-01 页首失败诊断', () => {
     } finally {
       (document as unknown as { execCommand: unknown }).execCommand = original;
     }
+  });
+
+  it('同卡快速复制两次各真实尝试写入：后一次成功，早一次迟拒不降级也不覆盖反馈', async () => {
+    const first = deferredWrite();
+    const second = deferredWrite();
+    renderPage();
+    const card = await screen.findByTestId('failure-diagnosis-card');
+    const button = within(card).getByTestId('diagfail-copy');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText.mock.calls[1][0]).toBe(writeText.mock.calls[0][0]);
+    await act(async () => second.resolve());
+    expect(within(card).getByTestId('diagfail-copy-feedback').textContent).toBe(diagfailZh['diagfail.copied']);
+
+    await expectNoFallback(() => act(async () => first.reject(new Error('older write denied'))));
+
+    expect(within(card).getByTestId('diagfail-copy-feedback').textContent).toBe(diagfailZh['diagfail.copied']);
+    expect(message.success).toHaveBeenCalledExactlyOnceWith(diagfailZh['diagfail.copied']);
+    expect(message.error).not.toHaveBeenCalled();
+  });
+
+  it('预热路由 A→B→A 后旧复制成功不污染当前访问，本次仍可重新复制', async () => {
+    const old = deferredWrite();
+    renderWarmRoutes();
+    const card = await screen.findByTestId('failure-diagnosis-card');
+    fireEvent.click(within(card).getByTestId('diagfail-copy'));
+    expect(writeText).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('link', { name: 'fixture execution B' }));
+    await vi.waitFor(() => expect(screen.getByTestId('diagfail-error-code').textContent).toBe('runtime_missing'));
+    fireEvent.click(screen.getByRole('link', { name: 'fixture execution A' }));
+    await vi.waitFor(() => expect(screen.getByTestId('diagfail-error-code').textContent).toBe('script_error'));
+    expect(screen.getByTestId('failure-diagnosis-card')).toBe(card);
+
+    await act(async () => old.resolve());
+
+    expect(within(card).queryByTestId('diagfail-copy-feedback')).toBeNull();
+    expect(message.success).not.toHaveBeenCalled();
+    expect(message.error).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(within(card).getByTestId('diagfail-copy')); });
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(within(card).getByTestId('diagfail-copy-feedback').textContent).toBe(diagfailZh['diagfail.copied']);
+  });
+
+  it('预热路由 A→B 后旧复制迟拒不创建备用输入、不写入也不提示失败', async () => {
+    const old = deferredWrite();
+    renderWarmRoutes();
+    const card = await screen.findByTestId('failure-diagnosis-card');
+    fireEvent.click(within(card).getByTestId('diagfail-copy'));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('link', { name: 'fixture execution B' }));
+    await vi.waitFor(() => expect(screen.getByTestId('diagfail-error-code').textContent).toBe('runtime_missing'));
+    expect(screen.getByTestId('failure-diagnosis-card')).toBe(card);
+
+    await expectNoFallback(() => act(async () => old.reject(new Error('earlier execution write denied'))));
+
+    expect(within(card).queryByTestId('diagfail-copy-feedback')).toBeNull();
+    expect(message.success).not.toHaveBeenCalled();
+    expect(message.error).not.toHaveBeenCalled();
   });
 
   it('未知 token 保留完整错误码，原因文案不被吞', async () => {

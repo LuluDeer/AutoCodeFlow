@@ -14,9 +14,9 @@
  * 6. 加载失败重试、英文双语切换、暗色主题与 prefers-reduced-motion（零 transition: all）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, theme } from 'antd';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { setLanguage } from '../i18n';
 import { client } from '../api/client';
 import {
@@ -90,6 +90,9 @@ const EXEC_ID = '22222222-2222-4222-8222-222222222222';
 const BASELINE_ID = '33333333-3333-4333-8333-333333333333';
 const EMP_ID_1 = '44444444-4444-4444-8444-444444444444';
 const EMP_ID_2 = '55555555-5555-4555-8555-555555555555';
+const OTHER_EXEC_ID = '66666666-6666-4666-8666-666666666666';
+const executionPath = (execId: string) => `/tasks/${TASK_ID}/executions/${execId}`;
+const triagePath = (execId: string) => `${executionPath(execId)}/triage`;
 
 function makeTriageResponse(
   overrides?: Partial<ExecutionTriageResponse>,
@@ -208,40 +211,92 @@ function makeEmployeeDeskList(items?: EmployeeDeskList['data']): EmployeeDeskLis
 
 function LocationProbe() {
   const loc = useLocation();
-  return <div data-testid="current-location">{`${loc.pathname}${loc.search}`}</div>;
+  return <div data-testid="current-location">{`${loc.pathname}${loc.search}${loc.hash}`}</div>;
 }
 
-function renderPanel(options?: {
+function HistoryBackProbe() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>测试历史后退</button>;
+}
+
+interface PanelFixtureOptions {
   onOpenDiff?: (lastSuccessExecutionId?: string | null) => void;
   onRetrigger?: () => void;
   dark?: boolean;
-}) {
+  initialLocation?: string;
+  previousLocation?: string;
+  executionLink?: string;
+}
+
+function RoutedPanel({ onOpenDiff, onRetrigger }: PanelFixtureOptions) {
+  const { taskId = '', execId = '' } = useParams<{ taskId: string; execId: string }>();
+  return (
+    <ExecutionFailureTriagePanel
+      taskId={taskId}
+      execId={execId}
+      executionStatus="failed"
+      onOpenDiff={onOpenDiff}
+      onRetrigger={onRetrigger}
+    />
+  );
+}
+
+function renderPanel(options: PanelFixtureOptions = {}) {
+  const initialLocation = options.initialLocation ?? executionPath(EXEC_ID);
+  const entries = options.previousLocation ? [options.previousLocation, initialLocation] : [initialLocation];
   return render(
     <ConfigProvider
       theme={{
-        algorithm: options?.dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        algorithm: options.dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
       }}
     >
-      <MemoryRouter initialEntries={[`/tasks/${TASK_ID}/executions/${EXEC_ID}`]}>
+      <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
         <LocationProbe />
+        {options.previousLocation && <HistoryBackProbe />}
+        {options.executionLink && <Link to={options.executionLink}>查看另一条执行</Link>}
         <Routes>
           <Route
             path="/tasks/:taskId/executions/:execId"
-            element={
-              <ExecutionFailureTriagePanel
-                taskId={TASK_ID}
-                execId={EXEC_ID}
-                executionStatus="failed"
-                onOpenDiff={options?.onOpenDiff}
-                onRetrigger={options?.onRetrigger}
-              />
-            }
+            element={<RoutedPanel onOpenDiff={options.onOpenDiff} onRetrigger={options.onRetrigger} />}
           />
           <Route path="*" element={<div data-testid="navigated-route">Navigated</div>} />
         </Routes>
       </MemoryRouter>
     </ConfigProvider>,
   );
+}
+
+function deferTriage() {
+  let resolve!: (report: ExecutionTriageResponse) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<ExecutionTriageResponse>((yes, no) => { resolve = yes; reject = no; });
+  return {
+    promise,
+    async succeed(report: ExecutionTriageResponse) {
+      await act(async () => { resolve(report); await promise; });
+    },
+    async fail(reason: string) {
+      await act(async () => { reject(new Error(reason)); await promise.catch(() => undefined); });
+    },
+  };
+}
+
+function expectScopedTriageReads(execIds: string[], location: string) {
+  expect(mockGet.mock.calls.map(([url]) => url)).toEqual(execIds.map(triagePath));
+  for (const [, config] of mockGet.mock.calls) expect(config).toEqual(expect.objectContaining({ skipGlobalToast: true }));
+  expect(screen.getByTestId('current-location').textContent).toBe(location);
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockFetchEmployeeDesk).not.toHaveBeenCalled();
+  expect(message.error).not.toHaveBeenCalled();
+}
+
+function expectInlineRetry(reason: string) {
+  const error = screen.queryByTestId('triage-error-state');
+  expect(error, '归因请求失败后应提供原位错误和重试').not.toBeNull();
+  const alert = within(error!).getByRole('alert');
+  expect(alert.textContent).toContain('加载执行归因报告失败');
+  expect(alert.textContent).toContain(reason);
+  return within(alert).getByRole('button', { name: /重试/ });
 }
 
 describe('executionTriageApi contract', () => {
@@ -526,6 +581,74 @@ describe('ExecutionFailureTriagePanel UI', () => {
     });
   });
 
+  it('后退到另一条执行后，迟到的员工排障成功不抢导航，只接受当前执行的成功', async () => {
+    const locationA = `${executionPath(EXEC_ID)}?tab=report`;
+    const locationB = `${executionPath(OTHER_EXEC_ID)}?tab=logs`;
+    const location = () => screen.getByTestId('current-location').textContent;
+    const workbenchA = `/workbench?session=late-session-a&employeeId=${EMP_ID_1}`;
+    const workbenchB = `/workbench?session=current-session-b&employeeId=${EMP_ID_2}`;
+    const resultA: LaunchTriageEmployeeResponse = {
+      sessionId: 'late-session-a', employeeId: EMP_ID_1, workbenchUrl: workbenchA,
+      launchPrompt: '脱敏样本 A', degraded: false,
+    };
+    const resultB: LaunchTriageEmployeeResponse = {
+      sessionId: 'current-session-b', employeeId: EMP_ID_2, workbenchUrl: workbenchB,
+      launchPrompt: '脱敏样本 B', degraded: false,
+    };
+    const reportB = makeTriageResponse();
+    const signatureB = '执行 B 的独立故障指纹';
+    mockGet.mockResolvedValueOnce(makeTriageResponse()).mockResolvedValueOnce({
+      ...reportB,
+      executionId: OTHER_EXEC_ID,
+      fingerprint: { ...reportB.fingerprint, signatureLine: signatureB },
+    });
+    let finishA!: (value: LaunchTriageEmployeeResponse) => void;
+    const pendingA = new Promise<LaunchTriageEmployeeResponse>(resolve => { finishA = resolve; });
+    mockPost.mockReturnValueOnce(pendingA);
+
+    async function openAndChooseEmployee(label: string) {
+      fireEvent.click(screen.getByTestId('triage-launch-employee-btn'));
+      fireEvent.mouseDown(await screen.findByLabelText('选择已授权数字员工'));
+      fireEvent.click(await screen.findByText(label));
+    }
+
+    renderPanel({ initialLocation: locationA, previousLocation: locationB });
+    await screen.findByTestId('triage-category-tag');
+    expect(location()).toBe(locationA);
+    await openAndChooseEmployee('值班排障专家 · SRE On-Call');
+    fireEvent.change(screen.getByTestId('triage-extra-note-input'), { target: { value: '  仅执行 A 的备注  ' } });
+    fireEvent.click(screen.getByTestId('triage-launch-submit-btn'));
+    expect(mockFetchEmployeeDesk).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 100 });
+    expect(mockPost).toHaveBeenCalledExactlyOnceWith(
+      `${triagePath(EXEC_ID)}/launch-employee`,
+      { employeeId: EMP_ID_1, extraNote: '仅执行 A 的备注' },
+      { skipGlobalToast: true },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '测试历史后退' }));
+    expect(location()).toBe(locationB);
+    expect((await screen.findByTestId('triage-signature-line')).textContent).toContain(signatureB);
+    expect(mockGet.mock.calls.map(([url]) => url)).toEqual([triagePath(EXEC_ID), triagePath(OTHER_EXEC_ID)]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => { finishA(resultA); await pendingA; });
+
+    expect({ location: location(), successes: mockMessageSuccess.mock.calls }).toEqual({ location: locationB, successes: [] });
+    expect(screen.getByTestId('triage-signature-line').textContent).toContain(signatureB);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+
+    await openAndChooseEmployee('数据管道助手 · ETL Debugger');
+    expect((screen.getByTestId('triage-extra-note-input') as HTMLTextAreaElement).value).toBe('');
+    mockPost.mockResolvedValueOnce(resultB);
+    fireEvent.click(screen.getByTestId('triage-launch-submit-btn'));
+    await waitFor(() => expect(location()).toBe(workbenchB));
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenNthCalledWith(
+      2, `${triagePath(OTHER_EXEC_ID)}/launch-employee`, { employeeId: EMP_ID_2 }, { skipGlobalToast: true },
+    );
+    expect(mockMessageSuccess).toHaveBeenCalledExactlyOnceWith('排障会话已创建，正在跳转数字员工工作台');
+  });
+
   it('handles degraded launch mode: previews launchPrompt, supports copy and workbench navigation', async () => {
     mockGet.mockResolvedValueOnce(makeTriageResponse());
     const degradedUrl = `/workbench?employeeId=${EMP_ID_1}&source=triage&taskId=${TASK_ID}&execId=${EXEC_ID}`;
@@ -612,6 +735,126 @@ describe('ExecutionFailureTriagePanel UI', () => {
     fireEvent.click(retryBtn);
 
     expect((await screen.findByTestId('triage-category-tag')).textContent).toBe('OOM (137)');
+  });
+
+  describe('warm refresh and execution changes', () => {
+    const unexpectedTransport = vi.fn((): never => { throw new Error('Unexpected transport in triage test'); });
+
+    beforeEach(() => {
+      mockGet.mockReset();
+      unexpectedTransport.mockClear();
+      vi.spyOn(globalThis, 'fetch').mockImplementation(unexpectedTransport);
+      vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(unexpectedTransport);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      expect(unexpectedTransport).not.toHaveBeenCalled();
+    });
+
+    it('retains usable same-execution data through refresh failure and repeated local retry', async () => {
+      const location = `${executionPath(EXEC_ID)}?tab=report&source=ops#diagnosis`;
+      const onRetrigger = vi.fn();
+      const previous = makeTriageResponse();
+      const fresh = makeTriageResponse({
+        fingerprint: { failureCategory: 'timeout', exitCode: 124, signatureLine: 'Fresh triage signature', errorLogTail: [] },
+        suggestedActions: [],
+      });
+      const refresh = deferTriage();
+      const firstRetry = deferTriage();
+      const secondRetry = deferTriage();
+      mockGet.mockResolvedValueOnce(previous).mockReturnValueOnce(refresh.promise)
+        .mockReturnValueOnce(firstRetry.promise).mockReturnValueOnce(secondRetry.promise);
+      renderPanel({ initialLocation: location, onRetrigger });
+      await screen.findByTestId('triage-category-tag');
+      const refreshButton = screen.getByTestId('triage-refresh-btn');
+      const isRefreshing = () => refreshButton.classList.contains('ant-btn-loading');
+      const expectOnlyReads = (count: number) => {
+        expectScopedTriageReads(Array(count).fill(EXEC_ID), location);
+        expect(onRetrigger).not.toHaveBeenCalled();
+      };
+      const expectPrevious = () => {
+        expect(screen.getByTestId('triage-category-tag').textContent).toBe('OOM (137)');
+        expect(screen.getByTestId('triage-signature-line').textContent).toContain(previous.fingerprint.signatureLine);
+        expect(screen.getByTestId('triage-action-row-retry_execution').textContent).toContain('验证修复后重试执行');
+      };
+      const expectPending = async (count: number) => {
+        await waitFor(() => expect(isRefreshing()).toBe(true));
+        expect(screen.queryByTestId('triage-loading-skeleton')).toBeNull();
+        expect(screen.queryByTestId('triage-error-state')).toBeNull();
+        expectPrevious();
+        expectOnlyReads(count);
+      };
+
+      await waitFor(() => expect(isRefreshing()).toBe(false));
+      expectOnlyReads(1);
+      fireEvent.click(refreshButton);
+      await expectPending(2);
+      await refresh.fail('Refresh unavailable');
+      await waitFor(() => expect(isRefreshing()).toBe(false));
+      expectPrevious();
+      expectOnlyReads(2);
+      const retry = expectInlineRetry('Refresh unavailable');
+      fireEvent.click(screen.getByTestId('triage-copy-signature-btn'));
+      await waitFor(() => expect(mockCopyText).toHaveBeenCalledExactlyOnceWith(previous.fingerprint.signatureLine));
+
+      fireEvent.click(retry);
+      await expectPending(3);
+      await firstRetry.fail('Retry also unavailable');
+      await waitFor(() => expect(isRefreshing()).toBe(false));
+      expectPrevious();
+      expectOnlyReads(3);
+      expect(screen.queryByText('Refresh unavailable')).toBeNull();
+
+      fireEvent.click(expectInlineRetry('Retry also unavailable'));
+      await expectPending(4);
+      await secondRetry.succeed(fresh);
+      await waitFor(() => expect(isRefreshing()).toBe(false));
+      expect(screen.queryByTestId('triage-error-state')).toBeNull();
+      expect(screen.getByTestId('triage-category-tag').textContent).toBe('Timeout (124)');
+      expect(screen.getByTestId('triage-signature-line').textContent).toContain('Fresh triage signature');
+      expect(screen.queryByTestId('triage-action-row-retry_execution')).toBeNull();
+      expectOnlyReads(4);
+    });
+
+    it('does not show retained or late A content after the real route changes to execution B', async () => {
+      const lateA = deferTriage();
+      const initialB = deferTriage();
+      const locationB = `${executionPath(OTHER_EXEC_ID)}?tab=retry&source=neighbor#diagnosis`;
+      const reportB = makeTriageResponse({
+        executionId: OTHER_EXEC_ID,
+        fingerprint: { failureCategory: 'timeout', exitCode: 124, signatureLine: 'Execution B signature', errorLogTail: [] },
+        suggestedActions: [],
+      });
+      mockGet.mockResolvedValueOnce(makeTriageResponse()).mockReturnValueOnce(lateA.promise)
+        .mockReturnValueOnce(initialB.promise);
+      renderPanel({ executionLink: locationB });
+      expect((await screen.findByTestId('triage-category-tag')).textContent).toBe('OOM (137)');
+      const refreshButton = screen.getByTestId('triage-refresh-btn');
+      await waitFor(() => expect(refreshButton.classList.contains('ant-btn-loading')).toBe(false));
+      fireEvent.click(refreshButton);
+      expectScopedTriageReads([EXEC_ID, EXEC_ID], executionPath(EXEC_ID));
+      fireEvent.click(screen.getByRole('link', { name: '查看另一条执行' }));
+      expectScopedTriageReads([EXEC_ID, EXEC_ID, OTHER_EXEC_ID], locationB);
+
+      const expectNoA = () => {
+        expect(screen.queryByTestId('triage-category-tag'), '切到 B 后不能保留 A 的故障分类').toBeNull();
+        expect(screen.queryByTestId('triage-signature-line')).toBeNull();
+        expect(screen.queryByTestId('triage-action-row-retry_execution')).toBeNull();
+        expect(screen.queryByTestId('triage-error-state')).toBeNull();
+        expect(screen.getByTestId('triage-loading-skeleton')).toBeTruthy();
+      };
+      expectNoA();
+      await lateA.fail('Late execution A failure');
+      expectNoA();
+      expectScopedTriageReads([EXEC_ID, EXEC_ID, OTHER_EXEC_ID], locationB);
+
+      await initialB.succeed(reportB);
+      expect((await screen.findByTestId('triage-category-tag')).textContent).toBe('Timeout (124)');
+      expect(screen.getByTestId('triage-signature-line').textContent).toContain('Execution B signature');
+      expect(screen.queryByTestId('triage-error-state')).toBeNull();
+      expectScopedTriageReads([EXEC_ID, EXEC_ID, OTHER_EXEC_ID], locationB);
+    });
   });
 
   it('supports English copy, dark theme, prefers-reduced-motion without transition: all, and zero AntD deprecation errors', async () => {

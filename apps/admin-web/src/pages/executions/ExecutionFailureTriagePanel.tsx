@@ -16,7 +16,9 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
@@ -561,7 +563,12 @@ function shortUuid(id: string): string {
 
 // ─── 主组件 ──────────────────────────────────────────────────────────────────
 
-export function ExecutionFailureTriagePanel({
+export function ExecutionFailureTriagePanel(props: ExecutionFailureTriagePanelProps) {
+  // Keep the last report only while refreshing the same execution.
+  return <ExecutionFailureTriagePanelContent key={JSON.stringify([props.taskId, props.execId])} {...props} />;
+}
+
+function ExecutionFailureTriagePanelContent({
   taskId,
   execId,
   executionStatus,
@@ -596,6 +603,13 @@ export function ExecutionFailureTriagePanel({
   const [launching, setLaunching] = useState<boolean>(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [degradedResult, setDegradedResult] = useState<LaunchTriageEmployeeResponse | null>(null);
+  const launchVisitRef = useRef<object | null>(null);
+
+  useLayoutEffect(() => {
+    // The keyed panel owns feedback for one visit, not the lifetime of the POST.
+    launchVisitRef.current = {};
+    return () => { launchVisitRef.current = null; };
+  }, []);
 
   const surfaceTransition = reducedMotion
     ? 'none'
@@ -740,7 +754,8 @@ export function ExecutionFailureTriagePanel({
   );
 
   const handleLaunchSubmit = useCallback(async () => {
-    if (!selectedEmployeeId) return;
+    const visit = launchVisitRef.current;
+    if (!selectedEmployeeId || !visit) return;
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -750,6 +765,7 @@ export function ExecutionFailureTriagePanel({
         ...(trimmedNote ? { extraNote: trimmedNote } : {}),
       };
       const result = await executionTriageApi.launchEmployee(taskId, execId, payload);
+      if (launchVisitRef.current !== visit) return;
       if (result.degraded) {
         setDegradedResult(result);
         return;
@@ -759,9 +775,9 @@ export function ExecutionFailureTriagePanel({
       setExtraNote('');
       navigate(result.workbenchUrl);
     } catch (err: unknown) {
-      setLaunchError(getErrMsg(err, copy.launchFailedFallback));
+      if (launchVisitRef.current === visit) setLaunchError(getErrMsg(err, copy.launchFailedFallback));
     } finally {
-      setLaunching(false);
+      if (launchVisitRef.current === visit) setLaunching(false);
     }
   }, [
     copy.launchFailedFallback,
@@ -914,17 +930,19 @@ export function ExecutionFailureTriagePanel({
           </Text>
         </div>
 
-        {loading && !triage ? (
-          <div data-testid="triage-loading-skeleton">
-            <Skeleton active paragraph={{ rows: 5 }} />
-          </div>
-        ) : error && !triage ? (
+        {!loading && error ? (
           <div data-testid="triage-error-state">
             <StateError
               error={error}
               title={copy.loadErrorTitle}
               onRetry={() => void loadTriage()}
             />
+          </div>
+        ) : null}
+
+        {loading && !triage ? (
+          <div data-testid="triage-loading-skeleton">
+            <Skeleton active paragraph={{ rows: 5 }} />
           </div>
         ) : triage ? (
           <Space orientation="vertical" size={14} style={{ width: '100%' }}>

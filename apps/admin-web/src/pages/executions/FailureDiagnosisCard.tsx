@@ -26,7 +26,7 @@ import {
   RedoOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '../../utils/toast';
 import { copyText } from '../../utils/clipboard';
@@ -81,8 +81,18 @@ export default function FailureDiagnosisCard({
 }: FailureDiagnosisCardProps) {
   const { t } = useTranslation();
   const [copyFeedback, setCopyFeedback] = useState<'ok' | 'error' | null>(null);
+  const copyVersion = useRef(0);
+
+  useLayoutEffect(() => {
+    setCopyFeedback(null);
+    // Invalidate the prior committed visit even when the same IDs are revisited.
+    return () => { copyVersion.current += 1; };
+  }, [taskId, execId]);
 
   async function copyDiagnosis(): Promise<void> {
+    const version = ++copyVersion.current;
+    const isCurrent = () => version === copyVersion.current;
+    setCopyFeedback(null);
     const text = buildFailureDiagnosisText({
       errorCode,
       categoryLabel,
@@ -95,7 +105,8 @@ export default function FailureDiagnosisCard({
     }, t);
     // CLIP-BF：统一封装覆盖「clipboard 缺失」与「writeText reject」两条降级路径，
     // 返回是否真正写入；不再本地复制一份只处理其中一种的兜底逻辑。
-    const ok = await copyText(text);
+    const ok = await copyText(text, { canFallback: isCurrent });
+    if (!isCurrent()) return;
     if (ok) {
       setCopyFeedback('ok');
       message.success(t('diagfail.copied'));

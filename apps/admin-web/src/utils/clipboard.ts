@@ -9,7 +9,7 @@
  *  - 返回 boolean 表示是否真正复制成功，调用方据此决定 success/error 反馈。
  */
 
-export async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string, options?: { canFallback?: () => boolean }): Promise<boolean> {
   // 现代异步剪贴板 API（需安全上下文 / 用户手势）
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
@@ -21,6 +21,7 @@ export async function copyText(text: string): Promise<boolean> {
   }
   // 降级：临时 textarea + execCommand（同步）
   try {
+    if (options?.canFallback && !options.canFallback()) return false;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
