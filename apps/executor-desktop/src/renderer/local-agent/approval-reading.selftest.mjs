@@ -58,7 +58,11 @@ checkApprovalShortcuts({
 const decisions = [];
 const cwd = `/projects/${'long-path/'.repeat(25)}target`;
 const command = 'npm run check &&\n  npm run build';
-const item = { key: 'k', status: 'pending', title: '验证构建', reason: '检查结果', tool: 'run_command', detail: `命令：${command}\n工作目录：${cwd}` };
+const item = {
+  key: 'k', status: 'pending', title: '验证构建', reason: '检查结果', tool: 'run_command',
+  detail: `命令：${command}\n工作目录：${cwd}`,
+  optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
+};
 let tree, focus;
 slots = [];
 function render(actingKey = null, request = item) {

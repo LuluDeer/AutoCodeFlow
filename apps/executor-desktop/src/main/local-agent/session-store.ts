@@ -9,6 +9,7 @@
  * userData 路径惰性解析：selftest 在纯 Node 里传临时目录，生产走 Electron app.getPath('userData')。
  */
 import * as fs from 'node:fs';
+import { normalizeApprovalFactFields } from './approval-facts';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -284,6 +285,7 @@ function normalizeApproval(raw: unknown, timestamp: string): LocalApproval | nul
   if (r.scope === 'once' || r.scope === 'session' || r.scope === 'workspace') normalized.scope = r.scope;
   if (typeof r.reason === 'string' && r.reason) normalized.reason = r.reason.slice(0, 2_000);
   if (typeof r.tool === 'string' && r.tool) normalized.tool = r.tool.slice(0, 120);
+  Object.assign(normalized, normalizeApprovalFactFields(r));
   return normalized;
 }
 

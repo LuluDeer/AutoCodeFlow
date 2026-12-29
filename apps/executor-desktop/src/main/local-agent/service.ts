@@ -1052,6 +1052,8 @@ export class LocalWorkbenchService {
       tool = approval.tool ?? '';
       approval.status = decision;
       approval.scope = scope;
+      approval.decidedBy = 'local';
+      approval.decidedAt = new Date().toISOString();
       s.status = decision === 'granted' ? 'running' : 'failed';
       if (decision === 'denied') {
         if (reason) approval.reason = reason;

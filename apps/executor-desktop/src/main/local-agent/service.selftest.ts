@@ -405,9 +405,19 @@ async function verifyUnreadWriteChain(base: string, llm: LlmClient): Promise<voi
   const waitingSession = (await approvalStore.get(approvalSession.id))!;
   assert.ok(typeof waitingSession.unreadAt === 'string' && waitingSession.unreadAt.length > 0, '真实审批流进入 waiting_approval 写 unreadAt');
   const pendingApproval = waitingSession.approvals.find((a) => a.status === 'pending')!;
+  assert.ok(
+    Array.isArray(pendingApproval.optionIds) && pendingApproval.optionIds.length > 0,
+    'R16：本地审批单带宿主选项白名单',
+  );
   await approvalSvc.markSessionRead(approvalSession.id, waitingSession.unreadAt);
   const denied = await approvalSvc.decideApproval({ id: approvalSession.id, key: pendingApproval.key, decision: 'deny' });
   assert.equal(denied.status, 'failed');
+  const deniedRecord = denied.approvals.find((a) => a.key === pendingApproval.key)!;
+  assert.equal(deniedRecord.decidedBy, 'local', 'R16：决定人来自本地裁决');
+  assert.ok(
+    typeof deniedRecord.decidedAt === 'string' && deniedRecord.decidedAt.length > 0,
+    'R16：裁决时刻写入',
+  );
   assert.ok(typeof denied.unreadAt === 'string' && denied.unreadAt.length > 0, 'compareAndSave 终态 failed 写 unreadAt');
   assert.equal(denied.unreadAt, denied.updatedAt, 'compareAndSave marker 取 after.updatedAt');
   await approvalSvc.waitForRun(approvalSession.id);

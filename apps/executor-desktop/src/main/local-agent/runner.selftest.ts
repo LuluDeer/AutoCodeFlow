@@ -33,7 +33,7 @@ import {
 import { preflightChangeCases, preflightToolCases } from './tool-preflight.selftest';
 import { isRetryableRelayError, type LlmClient } from '../agent/runtime';
 import { providerApiFormatBlockReason } from './r29-provider-request';
-import type { LocalSession } from './types';
+import type { LocalApproval, LocalSession } from './types';
 import {
   AUTOAPP_SKILL_GUIDANCE,
   MAX_USER_SKILLS_CHARS,
@@ -763,6 +763,13 @@ async function main(): Promise<void> {
       await waitUntil(async () => (await store.get(s.id))?.status === 'waiting_approval', '等待审批');
       const pending = await store.get(s.id);
       assert.equal(pending?.approvals[0]?.status, 'pending');
+      assert.deepEqual(
+        pending?.approvals[0]?.optionIds,
+        ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
+        'R16：宿主声明审批选项 id 白名单',
+      );
+      assert.match(pending?.approvals[0]?.argsDigest ?? '', /^[0-9a-f]{16}$/, 'R16：参数摘要为 16 位十六进制');
+      assert.match(pending?.approvals[0]?.policyFingerprint ?? '', /^[0-9a-f]{16}$/, 'R16：策略指纹存在');
       assert.equal(gate.hasPending(s.id), true);
       assert.equal(gate.decide(s.id, pending!.approvals[0].key, 'granted'), true);
       const final = await running;
@@ -939,6 +946,8 @@ async function main(): Promise<void> {
       assert.equal(final.approvals.length, 1);
       assert.equal(final.approvals[0].status, 'granted');
       assert.equal(final.approvals[0].title, '审批规则自动放行');
+      assert.equal(final.approvals[0].decidedBy, 'rule', 'R16：规则裁决记决定人');
+      assert.ok(Array.isArray(final.approvals[0].optionIds), 'R16：规则裁决同样带选项白名单');
     }
 
     // 11. P0 权限模式回归：guarded 模式下预检 edit 必须经审批，拒绝不写盘、放行才写盘；plan 模式硬禁 edit
@@ -964,6 +973,7 @@ async function main(): Promise<void> {
         },
       };
       const seenKeys: string[] = [];
+      let preflightEditApproval: LocalApproval | undefined;
       const final = await runLocalSession(s.id, {
         store,
         llm,
@@ -974,6 +984,7 @@ async function main(): Promise<void> {
             for (const a of snap.approvals) {
               if (a.status === 'pending' && !seenKeys.includes(a.key)) {
                 seenKeys.push(a.key);
+                if (a.key === 'preflight-edit-1') preflightEditApproval = a;
                 // 拒绝 preflight edit，放行 trialRun
                 gate.decide(s.id, a.key, a.key.startsWith('preflight-edit-') ? 'denied' : 'granted');
               }
@@ -983,6 +994,8 @@ async function main(): Promise<void> {
       });
       assert.equal(final.status, 'succeeded', final.error ?? '');
       assert.ok(seenKeys.includes('preflight-edit-1'), 'guarded 模式预检 edit 必须触发审批门');
+      assert.deepEqual(preflightEditApproval?.affectedPaths, ['app.txt'], 'R16：预检修改审批带受影响路径');
+      assert.match(preflightEditApproval?.argsDigest ?? '', /^[0-9a-f]{16}$/, 'R16：预检修改审批带参数摘要');
       assert.equal(fs.readFileSync(path.join(ws, 'app.txt'), 'utf8'), 'SAFE_ORIGINAL', '用户拒绝 preflight edit 后文件绝不能被修改');
       assert.equal(final.steps.filter((x) => x.toolPart?.change).length, 0);
     }

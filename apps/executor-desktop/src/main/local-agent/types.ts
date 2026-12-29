@@ -170,6 +170,18 @@ export interface LocalApproval {
   reason?: string;
   /** 规则匹配用的工具标识（如 local.trialRun）。 */
   tool?: string;
+  /** R16：宿主声明的可选审批选项 id（读侧只按此渲染；缺失时显示降级态、不猜按钮）。 */
+  optionIds?: string[];
+  /** R16：审批策略指纹（宿主按当时生效策略计算，摘要展示用）。 */
+  policyFingerprint?: string;
+  /** R16：请求参数摘要（规范化后 SHA-256 前 16 位）。 */
+  argsDigest?: string;
+  /** R16：裁决人（local=本机操作者，rule=审批规则自动裁决）。 */
+  decidedBy?: string;
+  /** R16：裁决时刻（ISO）。 */
+  decidedAt?: string;
+  /** R16：宿主给出的受影响路径（相对路径、去重、有界）。 */
+  affectedPaths?: string[];
 }
 
 export type ProviderApiFormat = 'openai-completions' | 'openai-responses' | 'anthropic-messages';

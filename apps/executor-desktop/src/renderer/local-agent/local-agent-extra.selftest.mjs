@@ -36,3 +36,7 @@ await import('../pages/settings/settings-hierarchy.selftest.mjs');
 await import('./approval-reading.selftest.mjs');
 await import('./composer-density.selftest.mjs');
 await import('./flow-reading.selftest.mjs');
+// Wave 60：待我处理全会话聚合 + 会话栏 R16 交互（此前未接线，补齐入口闭包）。
+await import('../components/needsYou/__tests__/needs-you.selftest.mjs');
+await import('./components/__tests__/r16-interactions.selftest.mjs');
+await import('./approval-facts.selftest.mjs');

@@ -21,6 +21,12 @@ import type {
 } from './types';
 import { LocalSessionStore } from './session-store';
 import {
+  LOCAL_APPROVAL_OPTION_IDS,
+  deriveApprovalArgsDigest,
+  deriveApprovalPolicyFingerprint,
+  normalizeAffectedPaths,
+} from './approval-facts';
+import {
   buildConclusion,
   captureWrittenFiles,
   type ConclusionContent,
@@ -195,6 +201,7 @@ export class LocalApprovalGate {
       createdAt: new Date().toISOString(),
       status: 'pending',
       ...(tool ? { tool } : {}),
+      optionIds: [...LOCAL_APPROVAL_OPTION_IDS],
     });
     return promise;
   }
@@ -528,6 +535,7 @@ async function applyMatchedApprovalRule(
   timestamp: string,
   persist: (type: LocalRunnerEventType, mutate: (s: LocalSession) => void) => Promise<LocalSession>,
   failOnDeny = true,
+  facts?: { policyFingerprint?: string; affectedPaths?: string[] },
 ): Promise<LocalApprovalDecision> {
   await persist('approval', (s) => {
     s.status = matched.decision === 'grant' ? 'running' : (failOnDeny ? 'failed' : 'running');
@@ -535,6 +543,9 @@ async function applyMatchedApprovalRule(
     const existing = s.approvals.find((a) => a.key === key);
     if (existing) {
       existing.status = recordStatus;
+      existing.decidedBy = 'rule';
+      existing.decidedAt = timestamp;
+      if (facts?.policyFingerprint) existing.policyFingerprint = facts.policyFingerprint;
     } else {
       s.approvals.push({
         key,
@@ -542,6 +553,12 @@ async function applyMatchedApprovalRule(
         detail, createdAt: timestamp,
         status: recordStatus, tool,
         scope: matched.scope === 'workspace' ? 'workspace' : 'session',
+        optionIds: [...LOCAL_APPROVAL_OPTION_IDS],
+        argsDigest: deriveApprovalArgsDigest(detail),
+        decidedBy: 'rule',
+        decidedAt: timestamp,
+        ...(facts?.policyFingerprint ? { policyFingerprint: facts.policyFingerprint } : {}),
+        ...(facts?.affectedPaths ? { affectedPaths: facts.affectedPaths } : {}),
       });
     }
     if (matched.decision === 'deny' && failOnDeny) s.error = '用户拒绝执行试跑';
@@ -956,9 +973,11 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     detail: string,
     tool: string,
     failOnDeny = true,
-    options?: { bypassSavedRules?: boolean },
+    options?: { bypassSavedRules?: boolean; affectedPaths?: string[] },
   ): Promise<LocalApprovalDecision> => {
     const gate = deps.gate ?? new LocalApprovalGate();
+    const affectedPaths = normalizeAffectedPaths(options?.affectedPaths);
+    const approvalFactsPolicyFingerprint = deriveApprovalPolicyFingerprint({ tool, permissionMode });
     if (options?.bypassSavedRules !== true) {
       const current = await deps.store.get(sessionId);
       const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
@@ -966,7 +985,10 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       const matched = sessionRules.find((r) => r.tool === tool)
         ?? workspaceRules.find((r) => r.tool === tool);
       if (matched) {
-        return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist, failOnDeny);
+        return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist, failOnDeny, {
+          policyFingerprint: approvalFactsPolicyFingerprint,
+          affectedPaths,
+        });
       }
     }
     let approval: LocalApproval | null = null;
@@ -981,8 +1003,23 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         existing.detail = detail;
         existing.tool = approval.tool;
         existing.scope = 'once';
+        existing.optionIds = [...(approval.optionIds ?? LOCAL_APPROVAL_OPTION_IDS)];
+        existing.argsDigest = deriveApprovalArgsDigest(detail);
+        existing.policyFingerprint = approvalFactsPolicyFingerprint;
+        if (affectedPaths) existing.affectedPaths = affectedPaths;
+        else delete existing.affectedPaths;
+        delete existing.decidedBy;
+        delete existing.decidedAt;
+        delete existing.reason;
       } else {
-        s.approvals.push({ ...approval, detail, status: 'pending' });
+        s.approvals.push({
+          ...approval,
+          detail,
+          status: 'pending',
+          argsDigest: deriveApprovalArgsDigest(detail),
+          policyFingerprint: approvalFactsPolicyFingerprint,
+          ...(affectedPaths ? { affectedPaths } : {}),
+        });
       }
     });
     let abortListener: (() => void) | null = null;
@@ -1065,12 +1102,12 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
               });
               if (permissionMode === 'guarded' && deps.approvalRequired !== false) {
                 const decision = await requestApproval(
-                  `preflight-edit-scope-${preflightEditSeq}`,
-                  `超出已批准计划范围（${scopeCheck.error.code}），预检请求修改工作区文件：${target}`,
-                  LOCAL_TOOL_PREFLIGHT,
-                  false,
-                  { bypassSavedRules: true },
-                );
+                `preflight-edit-scope-${preflightEditSeq}`,
+                `超出已批准计划范围（${scopeCheck.error.code}），预检请求修改工作区文件：${target}`,
+                LOCAL_TOOL_PREFLIGHT,
+                false,
+                { bypassSavedRules: true, affectedPaths: rawPath ? [rawPath] : undefined },
+              );
                 if (decision === 'granted') {
                   await consumePlanGrantSideEffect();
                   return true;
@@ -1085,7 +1122,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
                 `工作区 Hook 要求审批（${sanitizeToolText(hookRequiresApprovalReason, 240)}），预检请求修改工作区文件：${target}`,
                 LOCAL_TOOL_PREFLIGHT,
                 false,
-                { bypassSavedRules: true },
+                { bypassSavedRules: true, affectedPaths: rawPath ? [rawPath] : undefined },
               );
               if (decision === 'granted') {
                 await consumePlanGrantSideEffect();
@@ -1099,6 +1136,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
                 `预检请求直接修改工作区文件：${target}`,
                 LOCAL_TOOL_PREFLIGHT,
                 false,
+                { affectedPaths: rawPath ? [rawPath] : undefined },
               );
               if (decision === 'granted') {
                 await consumePlanGrantSideEffect();
@@ -1188,7 +1226,9 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         });
       };
       const currentPermissionMode = resolveSessionPermissionMode(session?.permissionMode);
-      const candidatePaths = extractCandidateFilePaths(input.candidate);
+      const parsedCandidatePaths = extractCandidateFilePaths(input.candidate);
+      // candidate 在 plan 摘要路径下已不是 JSON；退回本轮写盘事件捕获的候选文件清单。
+      const candidatePaths = parsedCandidatePaths.length > 0 ? parsedCandidatePaths : [...writtenFiles].slice(0, 20);
       const trialTargetPaths = [...new Set([...candidatePaths, ...writtenFiles])];
       let hookTrialDeniedReason: string | undefined;
       let hookTrialApprovalReason: string | undefined;
@@ -1236,7 +1276,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
             `${scopeReason}\n第 ${input.iteration} 轮候选：${input.candidate.slice(0, 400)}`,
             LOCAL_TOOL_TRIAL,
             true,
-            { bypassSavedRules: true },
+            { bypassSavedRules: true, affectedPaths: candidatePaths },
           );
           if (decision === 'denied') {
             await persist('step', (s) => {
@@ -1259,7 +1299,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           `工作区 Hook 要求审批（${sanitizeToolText(hookTrialApprovalReason, 240)}）\n第 ${input.iteration} 轮候选：${input.candidate.slice(0, 400)}`,
           LOCAL_TOOL_TRIAL,
           true,
-          { bypassSavedRules: true },
+          { bypassSavedRules: true, affectedPaths: candidatePaths },
         );
         if (decision === 'denied') {
           await persist('step', (s) => {
@@ -1281,6 +1321,8 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           key,
           `第 ${input.iteration} 轮候选：${input.candidate.slice(0, 500)}`,
           LOCAL_TOOL_TRIAL,
+          true,
+          { affectedPaths: candidatePaths },
         );
         if (decision === 'denied') {
           // reason 由 service.decideApproval 写回 detail/output；这里只收敛状态，不覆盖理由。

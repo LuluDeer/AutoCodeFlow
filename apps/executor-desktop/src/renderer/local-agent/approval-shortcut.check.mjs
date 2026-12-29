@@ -18,6 +18,7 @@ export function checkApprovalShortcuts({ renderApproval, walk }) {
     tool: 'local.trialRun',
     status: 'pending',
     createdAt: '2026-11-30T00:00:00.000Z',
+    optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
   };
 
   function textOf(node) {
