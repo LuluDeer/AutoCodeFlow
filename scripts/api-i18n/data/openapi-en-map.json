@@ -5764,5 +5764,14 @@
   "把 agent 候选包（executor_packages）转成可部署应用": "Promote an agent candidate package (executor_packages) into a deployable application",
   "读取候选包行，把包文件**复制**（不移动、不删除源包）到应用的内容寻址目录 uploads/packages/<appId>/<sha256>/<name>.zip，按应用名 upsert 并回填 manifest 的 entrypoint/runtime。同名应用复用同一行；缺省应用名由包名派生、缺省版本 1.0.0。": "Loads the candidate package row and copies (never moves or deletes the source) the package file into the content-addressed directory uploads/packages/<appId>/<sha256>/<name>.zip, upserts the application by name and backfills entrypoint/runtime from the manifest. Same-name applications reuse the same row; default name derives from the package name and default version is 1.0.0.",
   "当前用户是否已有该设备的待审批绑定申请": "Whether the current user already has a pending binding request for this device",
-  "无主执行器候选列表（上限 50），并标注本人是否已有待审批绑定申请": "Candidate list of unowned executors (limit 50) annotated with whether the current user already has a pending binding request"
+  "无主执行器候选列表（上限 50），并标注本人是否已有待审批绑定申请": "Candidate list of unowned executors (limit 50) annotated with whether the current user already has a pending binding request",
+  "拒批原因分类（仅 decision=deny 可用）；与 reason 一同落审计，并回显结构化拒批引导": "Deny reason category (only for decision=deny); recorded in audit together with reason and returned as structured deny guidance",
+  "行内改参（仅单条 agent_approval 的 approve 可用）：批准时以这组生效参数替代原始参数。服务端会按普通对象/大小/键数/原型键上限校验（fail-closed 400），并对改参后的参数重跑工具参数校验、不可覆写命令黑名单、scope、策略指纹与工具策略闸门；批准后执行体仅在该审批单 granted 时使用这组参数，审批单键仍按原始参数派生。": "Inline argument override (only for approving a single agent_approval): replaces the original arguments with these effective arguments on approval. The server validates plain-object shape, size, key count and prototype-key limits (fail-closed 400), then re-runs tool parameter validation, non-overridable command denylist, scope, policy fingerprint and tool policy gate on the modified arguments. After approval, the executor uses these arguments only while the approval is granted; the approval key is still derived from the original arguments.",
+  "改参批准是否已生效（批准时落库 modifiedArgs，执行体将按生效参数重跑全部闸门后执行）": "Whether the inline argument override was applied (modifiedArgs persisted on approval; the executor re-runs all gates with the effective arguments)",
+  "改参后生效参数的规范化 SHA-256 摘要（64 位 hex，与 argsDigest 同口径）": "Canonical SHA-256 digest of the effective arguments after modification (64-char hex, same convention as argsDigest)",
+  "拒批原因分类（仅 deny 且传入时回显）": "Deny reason category (echoed only when decision is deny and provided)",
+  "按拒批原因分类给出的结构化引导（label + suggestion）": "Structured guidance derived from the deny reason category (label + suggestion)",
+  "输入：字符串或 Responses 消息条目数组（仅文本）": "Input: a string or an array of Responses message items (text only)",
+  "系统指令（折叠为首条 system 消息）": "System instructions (folded into the first system message)",
+  "是否以 Responses SSE 事件流返回": "Whether to return a Responses SSE event stream"
 }

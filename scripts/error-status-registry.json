@@ -2107,12 +2107,28 @@
           "status": 400
         },
         {
+          "code": "APPROVAL_CENTER_DENY_CATEGORY_NOT_ALLOWED",
+          "status": 400
+        },
+        {
           "code": "APPROVAL_CENTER_INVALID_DECISION",
           "status": 400
         },
         {
           "code": "APPROVAL_CENTER_INVALID_SOURCE",
           "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_MODIFIED_ARGS_INVALID",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_MODIFIED_ARGS_NOT_ALLOWED",
+          "status": 400
+        },
+        {
+          "code": "APPROVAL_CENTER_MODIFIED_ARGS_REJECTED",
+          "status": 409
         },
         {
           "code": "APPROVAL_CENTER_RULE_NOT_FOUND",

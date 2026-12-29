@@ -22968,6 +22968,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** OpenAI /v1/responses compatible gateway endpoint (non-stream / SSE) */
+        post: operations["ResponsesController_createResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhook-outbox/circuits/{endpointKey}/reset": {
         parameters: {
             query?: never;
@@ -28528,8 +28545,17 @@ export interface components {
             decision: "approve" | "deny";
             /** @description 待处置条目（去重后 ≤50） */
             items: components["schemas"]["BatchDecisionItemDto"][];
+            /** @description 行内改参（仅单条 agent_approval 的 approve 可用）：批准时以这组生效参数替代原始参数。服务端会按普通对象/大小/键数/原型键上限校验（fail-closed 400），并对改参后的参数重跑工具参数校验、不可覆写命令黑名单、scope、策略指纹与工具策略闸门；批准后执行体仅在该审批单 granted 时使用这组参数，审批单键仍按原始参数派生。 */
+            modifiedArgs?: {
+                [key: string]: unknown;
+            };
             /** @description 拒绝 / 批准备注（透传底层 service） */
             reason?: string;
+            /**
+             * @description 拒批原因分类（仅 decision=deny 可用）；与 reason 一同落审计，并回显结构化拒批引导
+             * @enum {string}
+             */
+            reasonCategory?: "scope_mismatch" | "policy_violation" | "risk_unacceptable" | "insufficient_context" | "duplicate_or_unnecessary" | "other";
         };
         BatchDecisionItemDto: {
             /** @description 决策键：agent_approval = approvalKey；employee_grant_request = 申请 id */
@@ -28548,18 +28574,31 @@ export interface components {
              * @enum {string}
              */
             basis?: "admin" | "owner" | "delegation";
+            /** @description 按拒批原因分类给出的结构化引导（label + suggestion） */
+            denyGuidance?: {
+                [key: string]: unknown;
+            };
             /** @description 失败错误码（源自底层 service / 中心校验） */
             errorCode?: string;
             /** @description 决策键 */
             id: string;
             /** @description 失败原因（可读文案） */
             message?: string;
+            /** @description 改参批准是否已生效（批准时落库 modifiedArgs，执行体将按生效参数重跑全部闸门后执行） */
+            modifiedArgsApplied?: boolean;
+            /** @description 改参后生效参数的规范化 SHA-256 摘要（64 位 hex，与 argsDigest 同口径） */
+            modifiedArgsDigest?: string;
             /** @description 该条目是否处置成功 */
             ok: boolean;
             /** @description 若为委托代办，原委托人标识 */
             onBehalfOf?: string | null;
             /** @description 是否仍在等待下一位审批人 */
             pendingSecond?: boolean;
+            /**
+             * @description 拒批原因分类（仅 deny 且传入时回显）
+             * @enum {string}
+             */
+            reasonCategory?: "scope_mismatch" | "policy_violation" | "risk_unacceptable" | "insufficient_context" | "duplicate_or_unnecessary" | "other";
             /**
              * @description 待办来源
              * @enum {string}
@@ -55253,6 +55292,71 @@ export interface components {
             summary: string;
             /** @description 摘要正文是否被有界截断 */
             truncated: boolean;
+        };
+        ResponsesErrorDto: {
+            code: string;
+            message: string;
+            type: string;
+        };
+        ResponsesInputTokensDetailsDto: {
+            cached_tokens: number;
+        };
+        ResponsesOutputItemDto: {
+            content: components["schemas"]["ResponsesOutputTextPartDto"][];
+            id: string;
+            /** @enum {string} */
+            role: "assistant";
+            /** @enum {string} */
+            status: "completed";
+            /** @enum {string} */
+            type: "message";
+        };
+        ResponsesOutputTextPartDto: {
+            annotations: Record<string, never>[];
+            text: string;
+            /** @enum {string} */
+            type: "output_text";
+        };
+        ResponsesOutputTokensDetailsDto: {
+            reasoning_tokens: number;
+        };
+        ResponsesRequestDto: {
+            /** @description 输入：字符串或 Responses 消息条目数组（仅文本） */
+            input: string | Record<string, never>[];
+            /** @description 系统指令（折叠为首条 system 消息） */
+            instructions?: string;
+            /** @description 最大输出 token 数 */
+            max_output_tokens?: number;
+            /** @description 模型名或稳定别名 */
+            model: string;
+            /** @description 是否以 Responses SSE 事件流返回 */
+            stream?: boolean;
+            /** @description 采样温度 */
+            temperature?: number;
+            /** @description 核采样 top_p */
+            top_p?: number;
+            /** @description 终端用户标识（用作会话粘性键之一） */
+            user?: string;
+        };
+        ResponsesResponseDto: {
+            created_at: number;
+            error: components["schemas"]["ResponsesErrorDto"] | null;
+            id: string;
+            model: string;
+            /** @enum {string} */
+            object: "response";
+            output: components["schemas"]["ResponsesOutputItemDto"][];
+            output_text: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed" | "failed";
+            usage: components["schemas"]["ResponsesUsageDto"] | null;
+        };
+        ResponsesUsageDto: {
+            input_tokens: number;
+            input_tokens_details: components["schemas"]["ResponsesInputTokensDetailsDto"];
+            output_tokens: number;
+            output_tokens_details: components["schemas"]["ResponsesOutputTokensDetailsDto"];
+            total_tokens: number;
         };
         RestoreModelPresetVersionDto: {
             /** @description 版本恢复提交说明（默认自动生成 Restored from vN） */
@@ -110929,6 +111033,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsListResponseDto"];
+                };
+            };
+        };
+    };
+    ResponsesController_createResponse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResponsesRequestDto"];
+            };
+        };
+        responses: {
+            /** @description OpenAI Responses JSON response or text/event-stream SSE event sequence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponsesResponseDto"];
                 };
             };
         };

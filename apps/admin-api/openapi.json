@@ -13787,11 +13787,30 @@
             "type": "array",
             "x-i18n-en": "Items to handle (<=50 after deduplication)"
           },
+          "modifiedArgs": {
+            "additionalProperties": true,
+            "description": "行内改参（仅单条 agent_approval 的 approve 可用）：批准时以这组生效参数替代原始参数。服务端会按普通对象/大小/键数/原型键上限校验（fail-closed 400），并对改参后的参数重跑工具参数校验、不可覆写命令黑名单、scope、策略指纹与工具策略闸门；批准后执行体仅在该审批单 granted 时使用这组参数，审批单键仍按原始参数派生。",
+            "type": "object",
+            "x-i18n-en": "Inline argument override (only for approving a single agent_approval): replaces the original arguments with these effective arguments on approval. The server validates plain-object shape, size, key count and prototype-key limits (fail-closed 400), then re-runs tool parameter validation, non-overridable command denylist, scope, policy fingerprint and tool policy gate on the modified arguments. After approval, the executor uses these arguments only while the approval is granted; the approval key is still derived from the original arguments."
+          },
           "reason": {
             "description": "拒绝 / 批准备注（透传底层 service）",
             "maxLength": 500,
             "type": "string",
             "x-i18n-en": "Deny / approve note (passed through to underlying service)"
+          },
+          "reasonCategory": {
+            "description": "拒批原因分类（仅 decision=deny 可用）；与 reason 一同落审计，并回显结构化拒批引导",
+            "enum": [
+              "scope_mismatch",
+              "policy_violation",
+              "risk_unacceptable",
+              "insufficient_context",
+              "duplicate_or_unnecessary",
+              "other"
+            ],
+            "type": "string",
+            "x-i18n-en": "Deny reason category (only for decision=deny); recorded in audit together with reason and returned as structured deny guidance"
           }
         },
         "required": [
@@ -13842,6 +13861,12 @@
             "type": "string",
             "x-i18n-en": "Authorization basis used for this decision"
           },
+          "denyGuidance": {
+            "additionalProperties": true,
+            "description": "按拒批原因分类给出的结构化引导（label + suggestion）",
+            "type": "object",
+            "x-i18n-en": "Structured guidance derived from the deny reason category (label + suggestion)"
+          },
           "errorCode": {
             "description": "失败错误码（源自底层 service / 中心校验）",
             "type": "string",
@@ -13856,6 +13881,16 @@
             "description": "失败原因（可读文案）",
             "type": "string",
             "x-i18n-en": "Failure reason (human-readable text)"
+          },
+          "modifiedArgsApplied": {
+            "description": "改参批准是否已生效（批准时落库 modifiedArgs，执行体将按生效参数重跑全部闸门后执行）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the inline argument override was applied (modifiedArgs persisted on approval; the executor re-runs all gates with the effective arguments)"
+          },
+          "modifiedArgsDigest": {
+            "description": "改参后生效参数的规范化 SHA-256 摘要（64 位 hex，与 argsDigest 同口径）",
+            "type": "string",
+            "x-i18n-en": "Canonical SHA-256 digest of the effective arguments after modification (64-char hex, same convention as argsDigest)"
           },
           "ok": {
             "description": "该条目是否处置成功",
@@ -13872,6 +13907,19 @@
             "description": "是否仍在等待下一位审批人",
             "type": "boolean",
             "x-i18n-en": "Whether the next approver is still required"
+          },
+          "reasonCategory": {
+            "description": "拒批原因分类（仅 deny 且传入时回显）",
+            "enum": [
+              "scope_mismatch",
+              "policy_violation",
+              "risk_unacceptable",
+              "insufficient_context",
+              "duplicate_or_unnecessary",
+              "other"
+            ],
+            "type": "string",
+            "x-i18n-en": "Deny reason category (echoed only when decision is deny and provided)"
           },
           "source": {
             "description": "待办来源",
@@ -84953,6 +85001,272 @@
           "summary",
           "truncated",
           "redacted"
+        ],
+        "type": "object"
+      },
+      "ResponsesErrorDto": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ResponsesInputTokensDetailsDto": {
+        "properties": {
+          "cached_tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cached_tokens"
+        ],
+        "type": "object"
+      },
+      "ResponsesOutputItemDto": {
+        "properties": {
+          "content": {
+            "items": {
+              "$ref": "#/components/schemas/ResponsesOutputTextPartDto"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "assistant"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "completed"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "message"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "status",
+          "role",
+          "content"
+        ],
+        "type": "object"
+      },
+      "ResponsesOutputTextPartDto": {
+        "properties": {
+          "annotations": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "output_text"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text",
+          "annotations"
+        ],
+        "type": "object"
+      },
+      "ResponsesOutputTokensDetailsDto": {
+        "properties": {
+          "reasoning_tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "reasoning_tokens"
+        ],
+        "type": "object"
+      },
+      "ResponsesRequestDto": {
+        "properties": {
+          "input": {
+            "description": "输入：字符串或 Responses 消息条目数组（仅文本）",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            ],
+            "x-i18n-en": "Input: a string or an array of Responses message items (text only)"
+          },
+          "instructions": {
+            "description": "系统指令（折叠为首条 system 消息）",
+            "maxLength": 32768,
+            "type": "string",
+            "x-i18n-en": "System instructions (folded into the first system message)"
+          },
+          "max_output_tokens": {
+            "description": "最大输出 token 数",
+            "maximum": 32768,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Maximum output token count"
+          },
+          "model": {
+            "description": "模型名或稳定别名",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Model name or stable alias"
+          },
+          "stream": {
+            "description": "是否以 Responses SSE 事件流返回",
+            "type": "boolean",
+            "x-i18n-en": "Whether to return a Responses SSE event stream"
+          },
+          "temperature": {
+            "description": "采样温度",
+            "maximum": 2,
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Sampling temperature"
+          },
+          "top_p": {
+            "description": "核采样 top_p",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Nucleus sampling top_p"
+          },
+          "user": {
+            "description": "终端用户标识（用作会话粘性键之一）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "End-user identifier (used as one of the sticky session keys)"
+          }
+        },
+        "required": [
+          "model",
+          "input"
+        ],
+        "type": "object"
+      },
+      "ResponsesResponseDto": {
+        "properties": {
+          "created_at": {
+            "type": "number"
+          },
+          "error": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ResponsesErrorDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "object": {
+            "enum": [
+              "response"
+            ],
+            "type": "string"
+          },
+          "output": {
+            "items": {
+              "$ref": "#/components/schemas/ResponsesOutputItemDto"
+            },
+            "type": "array"
+          },
+          "output_text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "in_progress",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "usage": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ResponsesUsageDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "created_at",
+          "status",
+          "model",
+          "output",
+          "output_text",
+          "usage",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ResponsesUsageDto": {
+        "properties": {
+          "input_tokens": {
+            "type": "number"
+          },
+          "input_tokens_details": {
+            "$ref": "#/components/schemas/ResponsesInputTokensDetailsDto"
+          },
+          "output_tokens": {
+            "type": "number"
+          },
+          "output_tokens_details": {
+            "$ref": "#/components/schemas/ResponsesOutputTokensDetailsDto"
+          },
+          "total_tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "input_tokens_details",
+          "output_tokens",
+          "output_tokens_details",
+          "total_tokens"
         ],
         "type": "object"
       },
@@ -190144,6 +190458,43 @@
         "x-i18n-en": {
           "summary": "List models and stable aliases allowed by the gateway (filtered by the key model whitelist)"
         }
+      }
+    },
+    "/v1/responses": {
+      "post": {
+        "operationId": "ResponsesController_createResponse",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponsesRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponsesResponseDto"
+                }
+              }
+            },
+            "description": "OpenAI Responses JSON response or text/event-stream SSE event sequence"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "OpenAI /v1/responses compatible gateway endpoint (non-stream / SSE)",
+        "tags": [
+          "LLM 网关"
+        ]
       }
     },
     "/webhook-outbox/circuits/{endpointKey}/reset": {
