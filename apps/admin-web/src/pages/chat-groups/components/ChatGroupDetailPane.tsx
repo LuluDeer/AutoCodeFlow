@@ -2,6 +2,7 @@ import { Button, Skeleton, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import type { ChatGroupDetail, ChatGroupMessage } from '../chatGroupTypes';
+import type { ChatGroupGap, ChatGroupPollState } from '../chatGroupResilience';
 import { ChatGroupComposer, type ChatGroupComposerProps } from './ChatGroupComposer';
 import { ChatGroupMessageStream } from './ChatGroupMessageStream';
 
@@ -12,11 +13,17 @@ export interface ChatGroupDetailPaneProps {
   detailError: boolean;
   messages: readonly ChatGroupMessage[];
   messagesError: boolean;
+  /** 已检测到但尚未补齐的 seq 缺口；null = 连续。 */
+  messagesGap: ChatGroupGap | null;
+  /** 轮询分级状态（连续失败次数 / 下次间隔 / 是否降级）。 */
+  pollState: ChatGroupPollState;
   delegateDone: boolean;
   archiving: boolean;
   currentUserKey: string | null;
   composer: ChatGroupComposerProps;
   onRetryDetail: () => void;
+  onRetryGap: () => void;
+  onRetryPoll: () => void;
   onArchive: () => void;
   onOpenMembers: () => void;
   onReply: (message: ChatGroupMessage) => void;
@@ -31,11 +38,15 @@ export function ChatGroupDetailPane({
   detailError,
   messages,
   messagesError,
+  messagesGap,
+  pollState,
   delegateDone,
   archiving,
   currentUserKey,
   composer,
   onRetryDetail,
+  onRetryGap,
+  onRetryPoll,
   onArchive,
   onOpenMembers,
   onReply,
@@ -118,6 +129,38 @@ export function ChatGroupDetailPane({
       {messagesError ? (
         <div className="acf-cg-error-text" role="alert" style={{ padding: '0 16px' }} data-testid="chat-group-messages-error">
           {t('chatGroups.messages.loadError')}
+        </div>
+      ) : null}
+      {messagesGap ? (
+        <div
+          className="acf-cg-error-text"
+          role="alert"
+          style={{ padding: '0 16px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+          data-testid="chat-group-messages-gap"
+        >
+          <span>
+            {t('chatGroups.messages.gapNotice', { from: messagesGap.fromSeq, to: messagesGap.toSeq })}
+          </span>
+          <Button size="small" onClick={onRetryGap} data-testid="chat-group-messages-gap-retry">
+            {t('chatGroups.list.retry')}
+          </Button>
+        </div>
+      ) : null}
+      {pollState.degraded ? (
+        <div
+          className="acf-cg-composer-preview"
+          role="status"
+          style={{ padding: '0 16px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+          data-testid="chat-group-poll-degraded"
+        >
+          <span>
+            {t('chatGroups.messages.pollDegraded', {
+              seconds: Math.max(1, Math.round(pollState.delayMs / 1000)),
+            })}
+          </span>
+          <Button size="small" onClick={onRetryPoll} data-testid="chat-group-poll-retry">
+            {t('chatGroups.messages.pollRetry')}
+          </Button>
         </div>
       ) : null}
       {delegateDone ? (

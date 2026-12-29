@@ -70,6 +70,19 @@ export class ChatGroupMessage {
   @Column({ name: "reply_to_message_id", type: "uuid", nullable: true })
   replyToMessageId: string | null;
 
+  /**
+   * 客户端幂等键（Wave 64 / R79 S1）：同一 (group, sender, key) 只落一行。
+   * 只在部分唯一索引 `uq_chat_group_messages_group_sender_client_id` 下生效；
+   * 历史/系统消息为 NULL。
+   */
+  @Column({
+    name: "client_message_id",
+    type: "varchar",
+    length: 64,
+    nullable: true,
+  })
+  clientMessageId: string | null;
+
   @Column({ name: "important", type: "boolean", default: false })
   important: boolean;
 

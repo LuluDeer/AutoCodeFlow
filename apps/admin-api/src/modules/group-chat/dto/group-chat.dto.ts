@@ -232,6 +232,17 @@ export class PostChatGroupMessageDto {
   content: string;
 
   @ApiPropertyOptional({
+    format: "uuid",
+    maxLength: 64,
+    description:
+      "客户端幂等键：超时重试/双击复用同一值，服务端只落一行、只唤醒一次",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  @MaxLength(64)
+  clientMessageId?: string;
+
+  @ApiPropertyOptional({
     type: [String],
     maxItems: MAX_CHAT_GROUP_MESSAGE_KEYS,
     description: "显式 @ 的成员 memberKey 列表",
@@ -564,6 +575,12 @@ export class PostChatGroupMessageResponseDto {
 
   @ApiProperty({ type: [String] })
   wakeMemberKeys: string[];
+
+  @ApiProperty({
+    description:
+      "幂等重放标记：同一 clientMessageId 的第二次及以后请求为 true（不产生新行/新唤醒）",
+  })
+  duplicated: boolean;
 }
 
 export class DelegateChatGroupMessageResponseDto {

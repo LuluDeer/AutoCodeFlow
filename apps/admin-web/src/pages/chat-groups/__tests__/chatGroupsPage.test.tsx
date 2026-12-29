@@ -224,7 +224,9 @@ describe('ChatGroupsPage', () => {
     fireEvent.click(screen.getByTestId('chat-group-composer-send'));
 
     expect(await screen.findByTestId('chat-group-composer-error')).toBeTruthy();
-    expect(mocks.postChatGroupMessage).toHaveBeenCalledWith('g-1', { content: '请 SRE 看一下' });
+    const firstPayload = mocks.postChatGroupMessage.mock.calls[0][1];
+    expect(firstPayload).toMatchObject({ content: '请 SRE 看一下' });
+    expect(typeof firstPayload.clientMessageId).toBe('string');
     // 失败后草稿保留
     expect((input as HTMLTextAreaElement).value).toBe('请 SRE 看一下');
 
@@ -239,6 +241,9 @@ describe('ChatGroupsPage', () => {
 
     expect(await screen.findByTestId('chat-group-message-3')).toBeTruthy();
     expect(screen.getByTestId('chat-group-message-4')).toBeTruthy();
+    // 失败重试必须复用同一幂等键（服务端据此去重，不会二次唤醒）。
+    const retryPayload = mocks.postChatGroupMessage.mock.calls[1][1];
+    expect(retryPayload.clientMessageId).toBe(firstPayload.clientMessageId);
     await waitFor(() => {
       expect((input as HTMLTextAreaElement).value).toBe('');
     });

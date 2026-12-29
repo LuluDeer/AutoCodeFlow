@@ -1,5 +1,5 @@
 import { Button } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -19,6 +19,13 @@ import { useChatGroupFeed, useChatGroupPreview } from './useChatGroupFeed';
 import './chat-groups.css';
 
 const POLL_MS = 5000;
+
+/** 客户端幂等键：优先 crypto.randomUUID，缺运行时降级为时间戳+随机串。 */
+function newClientMessageId(): string {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID();
+  return `cg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /** 群聊页：常驻群列表 + 群消息流 + 成员抽屉 + 新建群 + 消息转委派。 */
 export default function ChatGroupsPage() {
@@ -43,6 +50,8 @@ export default function ChatGroupsPage() {
   const [replyTo, setReplyTo] = useState<ChatGroupMessage | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // 失败重试复用同一幂等键；仅当正文变化（新消息）时换新键。
+  const pendingSendRef = useRef<{ key: string; content: string } | null>(null);
 
   const [delegateTarget, setDelegateTarget] = useState<ChatGroupMessage | null>(null);
   const [delegateDone, setDelegateDone] = useState(false);
@@ -70,7 +79,11 @@ export default function ChatGroupsPage() {
     messages,
     setMessages,
     messagesError,
+    messagesGap,
+    pollState,
     refreshDetail,
+    refreshMessages,
+    retryGap,
   } = useChatGroupFeed(selectedId, refreshGroups);
   const { preview, previewError } = useChatGroupPreview(
     selectedId,
@@ -92,6 +105,7 @@ export default function ChatGroupsPage() {
     setImportant(false);
     setSendError(null);
     setDelegateDone(false);
+    pendingSendRef.current = null;
   }, [selectedId]);
 
   useEffect(() => {
@@ -117,9 +131,15 @@ export default function ChatGroupsPage() {
     if (!content) return;
     setSending(true);
     setSendError(null);
+    const pendingSend =
+      pendingSendRef.current && pendingSendRef.current.content === content
+        ? pendingSendRef.current
+        : { key: newClientMessageId(), content };
+    pendingSendRef.current = pendingSend;
     try {
       const res = await postChatGroupMessage(selectedId, {
         content,
+        clientMessageId: pendingSend.key,
         ...(mentionKeys.length > 0 ? { mentionedMemberKeys: mentionKeys } : {}),
         ...(whisperKeys.length > 0 ? { whisperToMemberKeys: whisperKeys } : {}),
         ...(replyTo ? { replyToMessageId: replyTo.id } : {}),
@@ -134,6 +154,7 @@ export default function ChatGroupsPage() {
       setWhisperKeys([]);
       setImportant(false);
       setReplyTo(null);
+      pendingSendRef.current = null;
       void refreshGroups();
     } catch {
       setSendError(t('chatGroups.composer.sendError'));
@@ -195,11 +216,17 @@ export default function ChatGroupsPage() {
           detailError={detailError}
           messages={messages}
           messagesError={messagesError}
+          messagesGap={messagesGap}
+          pollState={pollState}
           delegateDone={delegateDone}
           archiving={archiving}
           currentUserKey={currentUserKey}
           onRetryDetail={() => {
             if (selectedId) void refreshDetail(selectedId);
+          }}
+          onRetryGap={() => void retryGap()}
+          onRetryPoll={() => {
+            if (selectedId) void refreshMessages(selectedId);
           }}
           onArchive={() => void handleArchive()}
           onOpenMembers={() => setMemberDrawerOpen(true)}

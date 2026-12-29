@@ -73,6 +73,33 @@ const MAX_AI_TRANSCRIPT_LINES = 12;
 const AI_REPLY_TIMEOUT_MS = 8_000;
 const MAX_REPLY_CONTENT_LENGTH = 2000;
 const GROUP_RULES_TEXT = ROUNDTABLE_SHARED_GROUP_RULES;
+const MAX_CLIENT_MESSAGE_ID_LENGTH = 64;
+const MESSAGE_IDEMPOTENCY_MAX_ENTRIES = 512;
+const CLIENT_MESSAGE_ID_UNIQUE_INDEX =
+  "uq_chat_group_messages_group_sender_client_id";
+
+/** 幂等键归一：去空白、截断、小写（UUID 大小写不敏感）。缺省/空串 → null（保持旧行为）。 */
+function normalizeClientMessageId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim().toLowerCase();
+  if (value === "") return null;
+  return value.slice(0, MAX_CLIENT_MESSAGE_ID_LENGTH);
+}
+
+/** 只把「客户端幂等键」唯一索引冲突当作可回读的重放，避免与群内 seq 冲突混淆。 */
+function isClientMessageIdUniqueViolation(err: unknown): boolean {
+  if (!isUniqueViolation(err)) return false;
+  const candidate = err as {
+    constraint?: unknown;
+    driverError?: { constraint?: unknown };
+    message?: unknown;
+  };
+  const named = [candidate?.constraint, candidate?.driverError?.constraint];
+  return named.some(
+    (name) =>
+      typeof name === "string" && name.includes(CLIENT_MESSAGE_ID_UNIQUE_INDEX),
+  );
+}
 
 interface ResolvedActor {
   userId: number;
@@ -94,6 +121,15 @@ interface GroupMessageSignals {
 export class GroupChatService {
   private readonly logger = new Logger(GroupChatService.name);
   private readonly groupWriteLocks = new Map<string, Promise<void>>();
+
+  /**
+   * 进程内幂等收敛（Wave 64 / R79 S1）：key = actor::group::clientMessageId。
+   * 并发同键请求共享同一次落库/唤醒；成功后保留原响应供重放，失败即删除允许重试。
+   */
+  private readonly messageIdempotency = new Map<
+    string,
+    Promise<PostChatGroupMessageResponseDto>
+  >();
 
   constructor(
     @InjectRepository(ChatGroup)
@@ -492,6 +528,45 @@ export class GroupChatService {
     groupId: string,
     dto: PostChatGroupMessageDto,
   ): Promise<PostChatGroupMessageResponseDto> {
+    const clientMessageId = normalizeClientMessageId(dto.clientMessageId);
+    if (!clientMessageId) {
+      return this.postMessageOnce(user, groupId, dto, null);
+    }
+    const actor = this.resolveActor(user);
+    const scopeKey = `${actor.userKey}::${groupId}::${clientMessageId}`;
+    const inFlight = this.messageIdempotency.get(scopeKey);
+    if (inFlight) {
+      const settled = await inFlight;
+      return { ...settled, duplicated: true };
+    }
+    const pending = this.postMessageOnce(user, groupId, dto, clientMessageId);
+    this.rememberIdempotentResult(scopeKey, pending);
+    try {
+      return await pending;
+    } catch (err) {
+      this.messageIdempotency.delete(scopeKey);
+      throw err;
+    }
+  }
+
+  /** 保留最近的幂等结果（有界，避免进程内 Map 无上限增长）。 */
+  private rememberIdempotentResult(
+    scopeKey: string,
+    pending: Promise<PostChatGroupMessageResponseDto>,
+  ): void {
+    if (this.messageIdempotency.size >= MESSAGE_IDEMPOTENCY_MAX_ENTRIES) {
+      const oldest = this.messageIdempotency.keys().next();
+      if (!oldest.done) this.messageIdempotency.delete(oldest.value);
+    }
+    this.messageIdempotency.set(scopeKey, pending);
+  }
+
+  private async postMessageOnce(
+    user: RequestUser,
+    groupId: string,
+    dto: PostChatGroupMessageDto,
+    clientMessageId: string | null,
+  ): Promise<PostChatGroupMessageResponseDto> {
     const actor = this.resolveActor(user);
     const group = await this.requireVisibleGroup(actor, groupId);
     if (group.status === "archived") {
@@ -515,6 +590,23 @@ export class GroupChatService {
       throw new AppError("STATUS_BAD_REQUEST", {
         detail: "Message content must not be empty",
       });
+    }
+    if (clientMessageId) {
+      const replayed = await this.messages.findOne({
+        where: {
+          groupId: group.id,
+          senderKey: actor.userKey,
+          clientMessageId,
+        },
+      });
+      if (replayed) {
+        return {
+          message: this.toMessageDto(replayed),
+          replies: [] as ChatGroupMessageDto[],
+          wakeMemberKeys: [] as string[],
+          duplicated: true,
+        };
+      }
     }
     const signals = await this.normalizeSignals(group.id, groupMembers, {
       mentionedMemberKeys: dto.mentionedMemberKeys ?? [],
@@ -552,24 +644,51 @@ export class GroupChatService {
       );
       const mode = dto.mode === "notice" ? "notice" : "request";
       const now = new Date();
-      const created = await this.appendMessage(group.id, (seq) =>
-        this.messages.create({
-          groupId: group.id,
-          seq,
-          senderType: "human",
-          senderKey: actor.userKey,
-          senderLabel,
-          content,
-          mode,
-          mentionedMemberKeys: signals.mentionedMemberKeys,
-          mentionAll: signals.mentionAll,
-          whisperToMemberKeys: signals.whisperToMemberKeys,
-          toMemberKeys: signals.toMemberKeys,
-          replyToMessageId: signals.replyToMessageId,
-          important: signals.important,
-          createdAt: now,
-        }),
-      );
+      let created: ChatGroupMessage;
+      try {
+        created = await this.appendMessage(
+          group.id,
+          (seq) =>
+            this.messages.create({
+              groupId: group.id,
+              seq,
+              senderType: "human",
+              senderKey: actor.userKey,
+              senderLabel,
+              content,
+              mode,
+              mentionedMemberKeys: signals.mentionedMemberKeys,
+              mentionAll: signals.mentionAll,
+              whisperToMemberKeys: signals.whisperToMemberKeys,
+              toMemberKeys: signals.toMemberKeys,
+              replyToMessageId: signals.replyToMessageId,
+              clientMessageId,
+              important: signals.important,
+              createdAt: now,
+            }),
+          { failFastOnUnique: isClientMessageIdUniqueViolation },
+        );
+      } catch (err) {
+        // 跨进程并发：唯一索引冲突时回读原消息，不报 500、不二次唤醒。
+        if (clientMessageId && isClientMessageIdUniqueViolation(err)) {
+          const replayed = await this.messages.findOne({
+            where: {
+              groupId: group.id,
+              senderKey: actor.userKey,
+              clientMessageId,
+            },
+          });
+          if (replayed) {
+            return {
+              message: this.toMessageDto(replayed),
+              replies: [] as ChatGroupMessageDto[],
+              wakeMemberKeys: [] as string[],
+              duplicated: true,
+            };
+          }
+        }
+        throw err;
+      }
       const replies: ChatGroupMessage[] = [];
       const memberByKey = new Map(groupMembers.map((m) => [m.memberKey, m]));
       const employeeWakeKeys =
@@ -613,6 +732,7 @@ export class GroupChatService {
         message: this.toMessageDto(created),
         replies: replies.map((r) => this.toMessageDto(r)),
         wakeMemberKeys: mode === "notice" ? [] : resolution.wakeKeys,
+        duplicated: false,
       };
     });
   }
@@ -1073,12 +1193,15 @@ export class GroupChatService {
   private async appendMessage(
     groupId: string,
     build: (seq: number) => ChatGroupMessage,
+    options?: { failFastOnUnique?: (err: unknown) => boolean },
   ): Promise<ChatGroupMessage> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const nextSeq = (await this.currentMaxSeq(groupId)) + 1;
       try {
         return await this.messages.save(build(nextSeq));
       } catch (err: unknown) {
+        // 幂等键冲突不是 seq 冲突：立即上抛，由调用方回读原行；重试会插出重复消息。
+        if (options?.failFastOnUnique?.(err)) throw err;
         if (!isUniqueViolation(err) || attempt === 2) throw err;
       }
     }

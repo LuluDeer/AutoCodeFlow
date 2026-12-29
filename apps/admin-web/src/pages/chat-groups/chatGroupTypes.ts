@@ -118,6 +118,8 @@ export interface UpdateChatGroupMemberPayload {
 
 export interface PostChatGroupMessagePayload {
   content: string;
+  /** 客户端幂等键：超时重试/双击复用同一值（服务端按 group+sender+key 去重）。 */
+  clientMessageId?: string;
   mentionedMemberKeys?: string[];
   mentionAll?: boolean;
   whisperToMemberKeys?: string[];
@@ -130,6 +132,8 @@ export interface PostChatGroupMessageResponse {
   message: ChatGroupMessage;
   replies: ChatGroupMessage[];
   wakeMemberKeys: string[];
+  /** 幂等重放：同一 clientMessageId 的第二次及以后请求为 true。 */
+  duplicated?: boolean;
 }
 
 export interface PreviewChatGroupRecipientsPayload {
