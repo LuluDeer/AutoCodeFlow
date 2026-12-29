@@ -871,15 +871,34 @@ export class AgentApprovalsService {
      * R295：派生开关。`deriveSessionGrant === false` 时**只批本次**，不派生
      * 会话级同参免审行；缺省 true（与改造前「granted 即派生」逐字等价）。
      * 仅在 `decision === "granted"` 时生效；deny 永不派生。
+     *
+     * W59-A2：`modifiedArgs` 为审批人批准时**行内改参**后的生效参数。非空时
+     * 与 `status='granted'` 落进**同一条**条件 UPDATE——改参与批准不可分：
+     * 否则并发下「A 改参、B 按原参批准」会让执行体读到 B 没有批过的参数。
+     * 非空时不派生会话级同参免审行（派生行按原 argsDigest 命中，而改参后的
+     * 调用摘要不同；若仍派生，之后原参重放会拿旧免审行绕过本次改参）。
+     * 不传 / undefined = 存量行为逐字不变。
      */
-    options?: { deriveSessionGrant?: boolean },
+    options?: {
+      deriveSessionGrant?: boolean;
+      modifiedArgs?: Record<string, unknown> | null;
+    },
   ): Promise<AgentApproval | null> {
     // 时间戳**先算好再写库**：条件 UPDATE 与随后的 `approval_decided` 事件
     // 必须携带同一个时刻，否则「事件说 10:00批的、行说 10:01」每次取证都要解释。
     const decidedAt = new Date();
+    const hasModifiedArgs =
+      decision === "granted" &&
+      options?.modifiedArgs !== undefined &&
+      options?.modifiedArgs !== null;
     const updated = await this.approvals.update(
       { approvalKey, status: "pending" },
-      { status: decision, decidedBy, decidedAt },
+      {
+        status: decision,
+        decidedBy,
+        decidedAt,
+        ...(hasModifiedArgs ? { modifiedArgs: options?.modifiedArgs } : {}),
+      },
     );
     if (!updated.affected) {
       const row = await this.findByKey(approvalKey);
@@ -914,7 +933,11 @@ export class AgentApprovalsService {
     // 为什么要"派生"而不是"把这行改成 scope=session"：源单必须照旧被 consume
     // 一次（一次点头 = 一次执行），会话级授权是**另一个**授权事实（本会话内
     // 同参免审），它有自己的行、自己的有效期、自己的一生。
-    if (decision === "granted" && options?.deriveSessionGrant !== false) {
+    if (
+      decision === "granted" &&
+      !hasModifiedArgs &&
+      options?.deriveSessionGrant !== false
+    ) {
       await this.deriveSessionGrant(row);
     }
     return row;

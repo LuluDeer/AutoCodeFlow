@@ -47,4 +47,28 @@ export const APPROVAL_CENTER_CODES = {
     zh: "SLA 催办规则 {{ruleId}} 不存在或已删除",
     en: "SLA escalation rule {{ruleId}} does not exist or was removed",
   },
+  /** 行内改参 modifiedArgs 结构非法（非普通对象 / 超大小 / 超键数 / 原型污染键 / 非法值）。 */
+  APPROVAL_CENTER_MODIFIED_ARGS_INVALID: {
+    status: 400,
+    zh: "审批改参 modifiedArgs 不合法：{{detail}}",
+    en: "Invalid approval modifiedArgs: {{detail}}",
+  },
+  /** modifiedArgs 仅支持单条 agent_approval 的 approve 决策（批量 / 拒绝 / 其他来源不支持）。 */
+  APPROVAL_CENTER_MODIFIED_ARGS_NOT_ALLOWED: {
+    status: 400,
+    zh: "当前处置不支持行内改参：{{detail}}",
+    en: "Inline argument modification is not allowed for this decision: {{detail}}",
+  },
+  /** 改参后的参数未通过安全校验（边界 / 策略闸 / 策略指纹 / 会签与四眼规则），批准被拒绝。 */
+  APPROVAL_CENTER_MODIFIED_ARGS_REJECTED: {
+    status: 409,
+    zh: "改参后的参数未通过安全校验，批准已拒绝（{{reason}}）：{{detail}}",
+    en: "Modified arguments failed security validation; approval rejected ({{reason}}): {{detail}}",
+  },
+  /** 拒批原因分类 reasonCategory 仅适用于 deny 决策。 */
+  APPROVAL_CENTER_DENY_CATEGORY_NOT_ALLOWED: {
+    status: 400,
+    zh: "拒批原因分类 reasonCategory 仅适用于拒绝（deny）决策",
+    en: "reasonCategory is only valid for deny decisions",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

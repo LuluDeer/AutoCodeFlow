@@ -25,6 +25,7 @@ import type {
   ApprovalCenterSource,
   ApprovalDecision,
 } from "./approval-center.constants";
+import type { ModifiedArgsAuditDetail } from "./approval-modified-args.util";
 
 /** 惰性解析审批外出委托服务（W41 A-2；缺席按无委托 fail-closed）。 */
 export function resolveApprovalDelegationService(
@@ -130,6 +131,12 @@ export function buildDecisionAuditDetail(input: {
   onBehalfOf?: number | string | null;
   channel: string;
   pendingSecond?: boolean;
+  /** W59-A2：拒批规范化后的 reason（已脱敏 / 截断）与原因分类。 */
+  reason?: string | null;
+  reasonTruncated?: boolean;
+  reasonCategory?: string | null;
+  /** W59-A2：改参批准审计（before/after 脱敏摘要 + 审批人）。 */
+  modifiedArgs?: ModifiedArgsAuditDetail | null;
 }): Record<string, unknown> {
   return {
     scope: "item",
@@ -140,6 +147,14 @@ export function buildDecisionAuditDetail(input: {
     onBehalfOf: input.onBehalfOf ?? null,
     channel: input.channel,
     ...(input.pendingSecond ? { pendingSecond: true } : {}),
+    ...(input.reasonCategory ? { reasonCategory: input.reasonCategory } : {}),
+    ...(input.reason !== undefined
+      ? {
+          reason: input.reason,
+          reasonTruncated: input.reasonTruncated === true,
+        }
+      : {}),
+    ...(input.modifiedArgs ? { modifiedArgs: input.modifiedArgs } : {}),
   };
 }
 

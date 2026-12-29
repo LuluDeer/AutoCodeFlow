@@ -5,8 +5,13 @@ import { DomainEventBus } from "../../../common/services/domain-event-bus.servic
 
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../entities/agent-session.entity";
-// W4-5：Plan 批准授权范围守卫（纯函数判定在 agent-plan 模块，本文件只做薄调用收口）。
-import { checkWithinPlanGrant } from "../../agent-plan/plan-grant-guard";
+// W4-5/W59-A2：Plan 授权范围守卫 + 已批准单行内改参的生效参数解析（纯函数收口在 approval-center）。
+import {
+  checkApprovalPolicyBasis,
+  evaluatePlanGrantGate,
+  resolveApprovedCallArgs,
+  resolveSopGetArgs,
+} from "../../approval-center/approval-modified-args.util";
 import {
   AgentSessionService,
   type RecordToolCallInput,
@@ -473,14 +478,7 @@ export class ToolExecutorService implements AgentToolExecutor {
     rawArgsForAudit = args;
 
     // W4-5：Plan 批准授权范围守卫——非 Plan 身份原样放行；Plan 模式按授权快照收口。
-    const planGrantVerdict = checkWithinPlanGrant({
-      sessionId: session.id,
-      contextJson: session.contextJson,
-      toolName,
-      tier: tierOf(toolName),
-      args,
-      sessionKind: session.kind,
-    });
+    const planGrantVerdict = evaluatePlanGrantGate(session, toolName, args);
     if (!planGrantVerdict.allowed) {
       await persist(
         deniedRow(
@@ -503,42 +501,57 @@ export class ToolExecutorService implements AgentToolExecutor {
     // slug 是名字不是 id，scope 白名单里是 SOP id——若闸门对「缺 id」放行，
     // 传 {slug} 就能读任意 SOP。在执行体入口先解析成 id 再走闸，保持闸门
     // 语义单一（有 id 且命中白名单）。slug 不存在时如实按调用失败回给模型。
-    if (
-      toolName === "sop_get" &&
-      args &&
-      !args.sopId &&
-      typeof args.slug === "string"
-    ) {
-      try {
-        const sop = await this.sops.getBySlug(args.slug);
-        args = { ...args, sopId: sop.id };
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await persist({
-          sessionId: session.id,
-          stepId,
-          toolCallId: call.id,
-          toolName,
-          tier: "read",
-          args: this.sanitizeArgs(args),
-          status: "error",
-          errorMessage: sanitize.sanitizeString(msg),
-        });
-        return { content: `【调用失败】${msg}`, truncated: false };
-      }
+    const sopResolved = await resolveSopGetArgs(this.sops, toolName, args);
+    if (sopResolved.error !== undefined) {
+      await persist({
+        sessionId: session.id,
+        stepId,
+        toolCallId: call.id,
+        toolName,
+        tier: "read",
+        args: this.sanitizeArgs(args),
+        status: "error",
+        errorMessage: sanitize.sanitizeString(sopResolved.error),
+      });
+      return {
+        content: `【调用失败】${sopResolved.error}`,
+        truncated: false,
+      };
     }
+    args = sopResolved.args;
 
-    // ── 审批单消费（执行侧闭环，实施轮 #14）─────────────────────────
-    // 闸门的 NEED_APPROVAL 是**纯函数判定**（不读库），审批结论的消费在这里。
-    // 键是确定性的（同会话 + 同工具 + 同参数 ⇒ 同键），因此：
-    //   · granted  → 把键作为「本次调用通行证」带给闸门（其余五道闸照常生效）；
-    //   · denied   → 按拒绝回给模型，不重新申请、不再次挂起；
-    //   · consumed → 这张单已放行过一次，重复调用按拒绝（一张单只放行一次）；
-    //   · pending  → 不重复申请（request 的 23505 分支会命中同一行）。
-    // 没有审批单时 approvedKey=null，闸门按既有策略自行返回 NEED_APPROVAL。
+    // ── 审批单消费（执行侧闭环 #14）：键确定性派生（会话+工具+参数同键）。
+    // granted→通行证；denied→拒绝；consumed→一单只放行一次；pending→不重申请；
+    // 无单时 approvedKey=null，闸门按既有策略自行返回 NEED_APPROVAL。
     const approvalKey = this.approvals.buildKey(session.id, toolName, args);
     const existingApproval = await this.approvals.findByKey(approvalKey);
     existingApprovalId = existingApproval?.id ?? null;
+
+    // W59-A2：审批人批准时行内改参（modifiedArgs）→ 生效参数。仅 granted 态生效。
+    const approvedArgs = await resolveApprovedCallArgs({
+      approval: existingApproval,
+      session,
+      toolName,
+      sops: this.sops,
+    });
+    if (approvedArgs.kind === "deny") {
+      await persist(
+        deniedRow(
+          rowIds,
+          tierOf(toolName),
+          this.sanitizeArgs(existingApproval?.modifiedArgs ?? null),
+          approvedArgs.message,
+        ),
+      );
+      return {
+        content: `【调用被拒绝】${approvedArgs.message}`,
+        truncated: false,
+      };
+    }
+    if (approvedArgs.kind === "apply") {
+      args = approvedArgs.args;
+      rawArgsForAudit = args;
+    }
 
     // ── N3：当前策略指纹（授权所依据的政策快照的确定性摘要）────────────
     // 从**闸门自己用的那份求值**取值（boundary 的 resolve*），不另读配置——
@@ -546,13 +559,9 @@ export class ToolExecutorService implements AgentToolExecutor {
     // null = 读不到（求值抛错）⇒ 一切依赖它的判断都必须 fail-closed。
     const currentPolicyFingerprint = this.currentPolicyFingerprint();
 
-    // ── S1-C2：会话级同参免审（只对 3 个收敛操作，白名单在审批服务里）──
-    // 必须在「consumed ⇒ 拒绝」**之前**查：同会话同参的第二次调用命中的正是
-    // 那条已被 consume 的一次性单，而会话级授权恰恰是为这一刻准备的。
-    // argsDigest 与申请时同一份规范化（computeApprovalArgsDigest），因此
-    // "同参"的判定与 approvalKey 的口径一致。
-    // 只对白名单内工具算摘要/查单：其余工具的这次调用连"会话级授权"这个
-    // 概念都不适用，没必要在热路径上多算一次 sha256。
+    // ── S1-C2：会话级同参免审（白名单在审批服务里）。必须在 consumed 拒绝之前查：
+    // 第二次同参调用命中的正是已被 consume 的一次性单；argsDigest 与申请时同一份
+    // 规范化（computeApprovalArgsDigest）。只对白名单工具查，热路径不算多余 sha256。
     const sessionGrant = isSessionScopeEligible(toolName)
       ? await this.approvals.findActiveSessionGrant({
           sessionId: session.id,
@@ -607,11 +616,9 @@ export class ToolExecutorService implements AgentToolExecutor {
       return { content: `【调用被拒绝】${why}`, truncated: false };
     }
 
-    // ── N3：已批准的一次性单必须**能证明**授权依据没变 ──────────────
-    // 三道 fail-closed（顺序有意义：先报"读不到当前策略"，再报"这行没记录"，
-    // 最后报"记录的不等于当前的"——给运维的是不同的处置动作）。
+    // ── N3：已批准的一次性单必须能证明授权依据没变（无指纹/读不到/不相等三态 fail-closed）。
     if (existingApproval && existingApproval.status === "granted") {
-      const rejection = this.checkApprovalPolicyBasis(
+      const rejection = checkApprovalPolicyBasis(
         existingApproval,
         currentPolicyFingerprint,
       );
@@ -665,19 +672,9 @@ export class ToolExecutorService implements AgentToolExecutor {
     if (capabilityDenied) return capabilityDenied;
 
     // ── 闸门（唯一入口）──
-    //
-    // N3 纪律 ③（主会话复核补记，2026-11-01）：**策略读不到 ⇒ fail-closed**，
-    // 且必须是「显式拒绝 + 零副作用」，不是「异常逃出去」。
-    //
-    // 背景：闸门内部会读同一份策略配置（`resolveApprovalPolicy()` /
-    // `resolveExecutableSourceGate()`）。配置求值抛错时，异常会从
-    // `boundary.check()` 逃出 `execute()` ⇒ 上层拿到的是**未捕获异常**而不是
-    // 一条可判定的拒绝：这既不是 fail-closed（调用方看到的是崩溃而非拒绝），
-    // 也可能让 AgentProcessor 的「不重抛」策略把它吞成一条含糊的失败。
-    //
-    // 判据：闸门抛错 ⇒ **当 DENY 处理**（落 denied 行 + 回可识别文案）。
-    // 「配置抖动」与「策略不可读」都不该被当成「可以放行」，所以方向是保守的：
-    // 宁可让这次调用失败并要求重试，也不放行一份依据不明的副作用。
+    // N3 纪律 ③：**策略读不到 ⇒ fail-closed**，必须是「显式拒绝 + 零副作用」而非
+    // 异常逃出（否则上层拿到未捕获异常，或被 AgentProcessor 的「不重抛」吞掉）。
+    // 判据：闸门抛错 ⇒ 当 DENY 处理（落 denied 行 + 回可识别文案）——宁可不放行。
     let verdict: ReturnType<AgentBoundaryService["check"]>;
     try {
       verdict = this.boundary.check(
@@ -830,7 +827,12 @@ export class ToolExecutorService implements AgentToolExecutor {
       const denyMsg = await this.checkClarificationReplyScope(session, args);
       if (denyMsg) {
         await persist(
-          deniedRow(rowIds, spec.tier, this.sanitizeArgs(args), sanitize.sanitizeString(denyMsg)), // eslint-disable-line prettier/prettier
+          deniedRow(
+            rowIds,
+            spec.tier,
+            this.sanitizeArgs(args),
+            sanitize.sanitizeString(denyMsg),
+          ),
         );
         return { content: `【调用被拒绝】${denyMsg}`, truncated: false };
       }
@@ -1209,49 +1211,6 @@ export class ToolExecutorService implements AgentToolExecutor {
       );
       return null;
     }
-  }
-
-  /**
-   * N3：**已批准的一次性单是否仍可放行**。返回 null = 可以；返回字符串 = 拒绝理由。
-   *
-   * 三道判据（顺序刻意：先"读不到当前策略"，再"这行没记录"，最后"记录的不等于
-   * 当前的"——三种情形运维的处置动作不同，不能合并成一句"策略已变更"）：
-   *
-   *   ① **当前指纹读不到**（`current === null`，配置求值抛错）⇒ 拒绝。
-   *      fail-closed：证不了"授权所依据的策略没变"，就不放行。
-   *   ② **该行没有记录指纹**（`policyFingerprint === null`，本列上线前创建的单）
-   *      ⇒ 拒绝。**这是有代价的一次性取舍**：上线本特性时，那些"已批准但尚未
-   *      执行"的存量单会失效，需要重新审批。理由：指纹机制的全部价值就是
-   *      "能证明依据未变"，对无法证明的行放行等于给这条机制开一个永久后门
-   *      （而存量 granted 单是短暂的：批准→执行本身是秒级动作）。
-   *   ③ **记录的 ≠ 当前的** ⇒ 拒绝。这就是"策略收紧 ⇒ 旧授权不再放行"。
-   */
-  private checkApprovalPolicyBasis(
-    row: { policyFingerprint: string | null },
-    currentPolicyFingerprint: string | null,
-  ): string | null {
-    if (!currentPolicyFingerprint) {
-      return (
-        `无法读取当前审批策略指纹（配置缺失或解析失败）——` +
-        `按 fail-closed 拒绝放行：在不能证明"授权所依据的策略未变"的情况下，` +
-        `本调用不执行。请修复策略配置后重新发起审批。`
-      );
-    }
-    if (!row.policyFingerprint) {
-      return (
-        `该审批单没有记录策略指纹（本机制上线前创建）——` +
-        `按 fail-closed 拒绝放行：无法证明它是在当前策略下被批准的。` +
-        `请重新发起审批（策略未变时重新批准的代价只是一次点头）。`
-      );
-    }
-    if (row.policyFingerprint !== currentPolicyFingerprint) {
-      return (
-        `该审批单的授权依据已失效：批准时的策略指纹与当前生效的策略不一致` +
-        `（策略已变更/收紧）——按 fail-closed 拒绝放行。` +
-        `请按当前策略重新发起审批，不要重复提交同一调用。`
-      );
-    }
-    return null;
   }
 
   /**

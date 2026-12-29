@@ -149,6 +149,23 @@ export class AgentApproval {
   @Column({ type: "text", nullable: true })
   preview: string | null;
 
+  /**
+   * W59-A2：审批人批准时**行内改参**后的生效参数（jsonb，nullable）。
+   *
+   * NULL = 未改参 —— 存量行与未改参新行的唯一取值，读取方按原始入参处理
+   * （未传 modifiedArgs 时行为逐字不变）。
+   *
+   * 非 NULL 语义：审批人批准时显式把本次调用的参数改写为这里的内容；执行体
+   * 在 `granted` 行上以本列替代原始入参执行（仍须重跑全部闸门），而
+   * `approvalKey` / `argsDigest` 保持按**申请时**原始参数派生 —— 审批单身份
+   * 与「一张单只放行一次」的账不变，改参后的摘要记在审计详情里。
+   *
+   * 只在 `agent_approvals.status = 'granted'` 时被读取/消费；`pending` 行上
+   * 出现本列会被审批中心视为异常（fail-closed 拒批）。
+   */
+  @Column({ type: "jsonb", nullable: true })
+  modifiedArgs?: Record<string, unknown> | null;
+
   @Column({ type: "varchar", length: 16, default: "pending" })
   status: AgentApprovalStatus;
 

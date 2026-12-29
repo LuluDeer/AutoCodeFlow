@@ -6,6 +6,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -22,6 +23,11 @@ import {
   type ApprovalDecision,
   type ApprovalCenterSource,
 } from "../approval-center.constants";
+import {
+  APPROVAL_DENY_REASON_CATEGORIES,
+  type ApprovalDenyReasonCategory,
+  type ApprovalDenyReasonGuidance,
+} from "../approval-modified-args.util";
 
 // ── 查询 DTO ──────────────────────────────────────────────────────────────
 
@@ -115,6 +121,28 @@ export class BatchDecisionDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  @ApiPropertyOptional({
+    enum: APPROVAL_DENY_REASON_CATEGORIES,
+    description:
+      "拒批原因分类（仅 decision=deny 可用）；与 reason 一同落审计，并回显结构化拒批引导",
+  })
+  @IsOptional()
+  @IsIn([...APPROVAL_DENY_REASON_CATEGORIES])
+  reasonCategory?: ApprovalDenyReasonCategory;
+
+  @ApiPropertyOptional({
+    type: Object,
+    additionalProperties: true,
+    description:
+      "行内改参（仅单条 agent_approval 的 approve 可用）：批准时以这组生效参数替代原始参数。" +
+      "服务端会按普通对象/大小/键数/原型键上限校验（fail-closed 400），并对改参后的参数重跑" +
+      "工具参数校验、不可覆写命令黑名单、scope、策略指纹与工具策略闸门；" +
+      "批准后执行体仅在该审批单 granted 时使用这组参数，审批单键仍按原始参数派生。",
+  })
+  @IsOptional()
+  @IsObject()
+  modifiedArgs?: Record<string, unknown>;
 }
 
 // ── SLA 规则 DTO ───────────────────────────────────────────────────────────
@@ -327,6 +355,31 @@ export class BatchDecisionItemResultDto {
     description: "若为委托代办，原委托人标识",
   })
   onBehalfOf?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "改参批准是否已生效（批准时落库 modifiedArgs，执行体将按生效参数重跑全部闸门后执行）",
+  })
+  modifiedArgsApplied?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "改参后生效参数的规范化 SHA-256 摘要（64 位 hex，与 argsDigest 同口径）",
+  })
+  modifiedArgsDigest?: string;
+
+  @ApiPropertyOptional({
+    enum: APPROVAL_DENY_REASON_CATEGORIES,
+    description: "拒批原因分类（仅 deny 且传入时回显）",
+  })
+  reasonCategory?: ApprovalDenyReasonCategory;
+
+  @ApiPropertyOptional({
+    type: Object,
+    additionalProperties: true,
+    description: "按拒批原因分类给出的结构化引导（label + suggestion）",
+  })
+  denyGuidance?: ApprovalDenyReasonGuidance;
 }
 
 /** POST /approval-center/batch-decision 响应。 */

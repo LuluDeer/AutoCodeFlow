@@ -1,3 +1,4 @@
+// ALLOW: Wave 59 审批行内改参/拒批引导与 4 类来源统一决策集中本服务（非注释行 1128 > 900、decideOne 函数体 395 > 300），拆分另立重构任务，先登记行内豁免。
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
@@ -14,7 +15,12 @@ import { DOMAIN_EVENTS } from "../../common/events/domain-events";
 import type { ApprovalDecidedEventPayload } from "../../common/events/domain-events";
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
-import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
+import {
+  AgentApprovalsService,
+  computeApprovalArgsDigest,
+} from "../agent/runtime/agent-approvals.service";
+import { AgentBoundaryService } from "../agent/boundary/agent-boundary.service";
+import { ToolPolicyGateCollaborator } from "../agent/boundary/tool-policy-gate.collaborator";
 import {
   AgentApprovalWakeupService,
   appendToolCallStatusChangedEvent,
@@ -36,6 +42,15 @@ import {
   type ApprovalDecisionBasis,
 } from "./approval-decide-authz.util";
 import { listApprovalItemsPage } from "./approval-center-list.util";
+import {
+  APPROVAL_DENY_REASON_GUIDANCE,
+  normalizeApprovalDecisionReason,
+  prepareModifiedArgsApproval,
+  validateApprovalModifiedArgs,
+  type ApprovalDenyReasonCategory,
+  type ApprovalDenyReasonGuidance,
+  type ModifiedArgsAuditDetail,
+} from "./approval-modified-args.util";
 import {
   assertCosignReadableWithAuthz,
   buildDecisionAuditDetail,
@@ -129,6 +144,18 @@ export class ApprovalCenterService {
 
   private resolveAgentSessions(): AgentSessionService | null {
     return this.moduleRef?.get(AgentSessionService, { strict: false }) ?? null;
+  }
+
+  /** W59-A2：行内改参复验用的安全边界（与执行体同一份 AgentBoundaryService）。 */
+  private resolveAgentBoundary(): AgentBoundaryService | null {
+    return this.moduleRef?.get(AgentBoundaryService, { strict: false }) ?? null;
+  }
+
+  /** W59-A2：工具权限规则 / 员工 approvalPolicy 三态闸门（未装配则跳过，执行体仍会重跑）。 */
+  private resolveToolPolicyGate(): ToolPolicyGateCollaborator | null {
+    return (
+      this.moduleRef?.get(ToolPolicyGateCollaborator, { strict: false }) ?? null
+    );
   }
 
   private resolveGrantRequest(): EmployeeGrantRequestService | null {
@@ -363,6 +390,44 @@ export class ApprovalCenterService {
       });
     }
 
+    // W59-A2：行内改参（modifiedArgs）只支持「单条 agent_approval 的批准」。
+    // 结构校验在此做（HTTP 入口层仍是 200 信封，但批量级非法用法直接 4xx）。
+    let modifiedArgs: Record<string, unknown> | undefined;
+    if (dto.modifiedArgs !== undefined) {
+      if (decision !== "approve") {
+        throw new AppError(
+          ErrorCode.APPROVAL_CENTER_MODIFIED_ARGS_NOT_ALLOWED,
+          {
+            detail: "modifiedArgs 仅支持在批准（approve）时使用",
+          },
+        );
+      }
+      if (items.length !== 1 || items[0].source !== "agent_approval") {
+        throw new AppError(
+          ErrorCode.APPROVAL_CENTER_MODIFIED_ARGS_NOT_ALLOWED,
+          {
+            detail: "modifiedArgs 仅支持单条 agent_approval 审批单",
+          },
+        );
+      }
+      const checked = validateApprovalModifiedArgs(dto.modifiedArgs);
+      if (!checked.ok) {
+        throw new AppError(ErrorCode.APPROVAL_CENTER_MODIFIED_ARGS_INVALID, {
+          detail: checked.message,
+        });
+      }
+      modifiedArgs = checked.value;
+    }
+    if (dto.reasonCategory !== undefined && decision !== "deny") {
+      throw new AppError(ErrorCode.APPROVAL_CENTER_DENY_CATEGORY_NOT_ALLOWED);
+    }
+    // 拒批 reason 规范化（脱敏 + 长度上限）；批准保持原样透传（未改参时逐字一致）。
+    const denyReason =
+      decision === "deny" ? normalizeApprovalDecisionReason(dto.reason) : null;
+    const effectiveReason = denyReason
+      ? (denyReason.text ?? undefined)
+      : dto.reason;
+
     const now = new Date();
     const channel = options?.channel ?? "web";
     const delegations =
@@ -371,10 +436,13 @@ export class ApprovalCenterService {
         : await this.resolveEffectiveDelegations(user.id, now);
 
     const results = await runWithConcurrency(items, 5, (item) =>
-      this.decideOne(user, item.source, item.id, decision, dto.reason, {
+      this.decideOne(user, item.source, item.id, decision, effectiveReason, {
         delegations,
         channel,
         now,
+        modifiedArgs,
+        reasonCategory: dto.reasonCategory,
+        reasonTruncated: denyReason?.truncated === true,
       }),
     );
 
@@ -391,6 +459,10 @@ export class ApprovalCenterService {
         total: items.length,
         succeeded,
         failed,
+        ...(dto.reasonCategory ? { reasonCategory: dto.reasonCategory } : {}),
+        ...(modifiedArgs
+          ? { modifiedArgsDigest: computeApprovalArgsDigest(modifiedArgs) }
+          : {}),
         results: results.map((r) => ({
           source: r.source,
           id: r.id,
@@ -417,6 +489,10 @@ export class ApprovalCenterService {
       onBehalfOf?: number | string | null;
       channel: string;
       pendingSecond?: boolean;
+      reason?: string | null;
+      reasonTruncated?: boolean;
+      reasonCategory?: ApprovalDenyReasonCategory;
+      modifiedArgs?: ModifiedArgsAuditDetail;
     },
   ): Promise<void> {
     await writeApprovalAudit(this.audit, this.logger, {
@@ -437,15 +513,32 @@ export class ApprovalCenterService {
       delegations: EffectiveDelegationRecord[];
       channel: string;
       now: Date;
+      modifiedArgs?: Record<string, unknown>;
+      reasonCategory?: ApprovalDenyReasonCategory;
+      reasonTruncated?: boolean;
     },
   ): Promise<
     BatchDecisionItemResultDto & {
       resumeWarning?: string;
       pendingSecond?: boolean;
       approvalProgress?: { approved: number; required: number };
+      modifiedArgsApplied?: boolean;
+      modifiedArgsDigest?: string;
+      reasonCategory?: ApprovalDenyReasonCategory;
+      denyGuidance?: ApprovalDenyReasonGuidance;
     }
   > {
     const base = { source, id };
+    const denyGuidance =
+      decision === "deny" && ctx.reasonCategory
+        ? APPROVAL_DENY_REASON_GUIDANCE[ctx.reasonCategory]
+        : undefined;
+    const denyResult = denyGuidance
+      ? {
+          reasonCategory: denyGuidance.category,
+          denyGuidance,
+        }
+      : {};
     try {
       if (source === "agent_approval") {
         const approvals = this.resolveAgentApprovals();
@@ -510,6 +603,48 @@ export class ApprovalCenterService {
           requiredApprovers >= 2 &&
           String(approval.status ?? "pending") === "pending" &&
           cosignStatus !== "complete";
+        // 纵深防御：待批行上出现「本次请求未提交」的 modifiedArgs ⇒ 非授权改参，
+        // 直接拒批（fail-closed），避免批准后在重放时被当作生效参数执行。
+        if (
+          decision === "approve" &&
+          ctx.modifiedArgs === undefined &&
+          approval.modifiedArgs != null
+        ) {
+          throw new AppError(ErrorCode.APPROVAL_CENTER_MODIFIED_ARGS_REJECTED, {
+            reason: "unexpected_modified_args",
+            detail:
+              "审批单存在未授权的改参（modifiedArgs 非空），按 fail-closed 拒绝批准",
+          });
+        }
+        // W59-A2：行内改参（modifiedArgs）——只在 approve 且显式传入时进入。
+        // 先过「谁有资格改」的规则闸（会签/第二人规则、委托代办一律不允许改参），
+        // 再按生效参数重跑边界闸、工具策略闸与策略指纹（与执行体同一份口径）。
+        let appliedModifiedArgs: Record<string, unknown> | undefined;
+        let modifiedAudit: ModifiedArgsAuditDetail | undefined;
+        if (decision === "approve" && ctx.modifiedArgs !== undefined) {
+          const prepared = await prepareModifiedArgsApproval({
+            approval: {
+              approvalKey: approval.approvalKey ?? id,
+              toolName: approval.toolName,
+              status: approval.status,
+              requiredApprovers,
+              policyFingerprint: approval.policyFingerprint ?? null,
+              preview: approval.preview,
+              argsDigest: approval.argsDigest,
+            },
+            session,
+            basis: authz.basis,
+            modifiedArgs: ctx.modifiedArgs,
+            boundary: this.resolveAgentBoundary(),
+            policyGate: this.resolveToolPolicyGate(),
+            approver: user.username,
+          });
+          if (prepared.kind === "reject") {
+            throw new AppError(prepared.errorCode, prepared.params);
+          }
+          appliedModifiedArgs = prepared.modifiedArgs;
+          modifiedAudit = prepared.audit;
+        }
         if (inCosign && decision === "approve") {
           const cosign = await this.applyCosignDecision(
             user,
@@ -553,6 +688,9 @@ export class ApprovalCenterService {
               basis: authz.basis,
               onBehalfOf,
               channel: ctx.channel,
+              ...(ctx.reasonCategory
+                ? { reasonCategory: ctx.reasonCategory }
+                : {}),
             },
           });
         }
@@ -562,7 +700,12 @@ export class ApprovalCenterService {
           decision === "approve" ? "granted" : "denied",
           user.username,
           undefined,
-          { deriveSessionGrant: false },
+          {
+            deriveSessionGrant: false,
+            ...(appliedModifiedArgs !== undefined
+              ? { modifiedArgs: appliedModifiedArgs }
+              : {}),
+          },
         );
         if (!row) {
           throw new AppError(ErrorCode.AGENT_APPROVAL_NOT_FOUND, {
@@ -576,6 +719,16 @@ export class ApprovalCenterService {
           basis: authz.basis,
           onBehalfOf,
           channel: ctx.channel,
+          ...(decision === "deny"
+            ? {
+                reason: reason ?? null,
+                reasonTruncated: ctx.reasonTruncated === true,
+                ...(ctx.reasonCategory
+                  ? { reasonCategory: ctx.reasonCategory }
+                  : {}),
+              }
+            : {}),
+          ...(modifiedAudit ? { modifiedArgs: modifiedAudit } : {}),
         });
         // R44-W8：审批裁决既成事实 → 领域事件（个人自动化 approval_pending 等订阅方消费）。
         // 只带标识与状态，不带审批理由与参数预览；fail-open。
@@ -654,6 +807,14 @@ export class ApprovalCenterService {
           ok: true,
           basis: authz.basis,
           ...(onBehalfOf ? { onBehalfOf } : {}),
+          ...denyResult,
+          ...(appliedModifiedArgs !== undefined
+            ? {
+                modifiedArgsApplied: true,
+                modifiedArgsDigest:
+                  computeApprovalArgsDigest(appliedModifiedArgs),
+              }
+            : {}),
           ...(resumeWarning ? { resumeWarning } : {}),
         };
       }
@@ -683,12 +844,22 @@ export class ApprovalCenterService {
           basis: outcome.basis,
           onBehalfOf: outcome.onBehalfOf,
           channel: ctx.channel,
+          ...(decision === "deny"
+            ? {
+                reason: reason ?? null,
+                reasonTruncated: ctx.reasonTruncated === true,
+                ...(ctx.reasonCategory
+                  ? { reasonCategory: ctx.reasonCategory }
+                  : {}),
+              }
+            : {}),
         });
         return {
           ...base,
           ok: true,
           basis: outcome.basis,
           ...(outcome.onBehalfOf ? { onBehalfOf: outcome.onBehalfOf } : {}),
+          ...denyResult,
         };
       }
 
@@ -728,8 +899,17 @@ export class ApprovalCenterService {
           decision,
           basis: approverKind,
           channel: ctx.channel,
+          ...(decision === "deny"
+            ? {
+                reason: reason ?? null,
+                reasonTruncated: ctx.reasonTruncated === true,
+                ...(ctx.reasonCategory
+                  ? { reasonCategory: ctx.reasonCategory }
+                  : {}),
+              }
+            : {}),
         });
-        return { ...base, ok: true, basis: approverKind };
+        return { ...base, ok: true, basis: approverKind, ...denyResult };
       }
 
       throw new AppError(ErrorCode.APPROVAL_CENTER_INVALID_SOURCE, { source });
