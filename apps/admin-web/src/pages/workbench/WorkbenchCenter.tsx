@@ -65,6 +65,7 @@ import type {
   EphemeralTurnView,
   WorkbenchPersonaEffectiveChange,
 } from '../../components/workbench/ephemeralAndPrefsTypes';
+import './workbench-back-latest.css';
 
 const WorkbenchPersonaAndKnobsBar = lazy(
   () => import('../../components/workbench/WorkbenchPersonaAndKnobsBar'),

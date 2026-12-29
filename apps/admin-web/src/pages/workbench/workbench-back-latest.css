@@ -1,0 +1,10 @@
+/* R83-Y1：会话头「回到最新」是**可点击按钮**，点击目标需 ≥24×24（WCAG 2.5.8）。
+   .cxwb-meta-chip 的 20px 基准高度是给纯展示 chip 的，这里单独抬高本按钮，
+   不改 styles/workbench-v5.css（全局 chip 尺度由设计系统统一管理）。
+   注意：不要给它设 min-width（会顶掉 flex 的自动最小尺寸，按钮被挤窄后文字溢出）。 */
+.cxwb-center-head-main .cxwb-center-back-latest.cxwb-meta-chip {
+  height: 24px;
+  min-height: 24px;
+  flex: 0 0 auto;
+  align-items: center;
+}
