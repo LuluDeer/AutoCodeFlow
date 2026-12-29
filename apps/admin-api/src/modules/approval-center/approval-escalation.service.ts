@@ -29,6 +29,9 @@ import { ApprovalSlaRule } from "./entities/approval-sla-rule.entity";
 /** 单轮单来源最多拾取多少条（防积压一轮打爆通知面）。 */
 const ESCALATION_SCAN_LIMIT = 100;
 
+/** 部署审批单个执行器最多解析多少名绑定责任人。 */
+const DEPLOYMENT_RECIPIENT_QUERY_LIMIT = 200;
+
 /**
  * 渠道广播降噪阈值：`bucketIndex >= 1`（第二次及以后的重复催办）才叠加渠道广播；
  * 首次催办仅投递站内待办通知（收件箱优先）。收件箱无任何可投递责任人时仍保留
@@ -56,6 +59,8 @@ interface EscalationCandidateRow {
   createdAt: Date;
   /** 仅 `agent_approval`：`agent_sessions.createdBy`（解析会话创建人收件人）。 */
   sessionCreatedBy?: string | null;
+  /** 仅 `app_deployment`：`app_deployments.executorId`（解析设备绑定用户收件人）。 */
+  executorId?: string | null;
 }
 
 /**
@@ -109,10 +114,6 @@ export class ApprovalEscalationService {
           ? [...APPROVAL_CENTER_SOURCES]
           : ([rule.source] as ApprovalCenterSource[]);
       for (const source of sources) {
-        // 部署审批虽已进入统一待办聚合，但催办账本与通知契约的 source 受
-        // approval_escalation_events / user_notification 的 DB CHECK 约束
-        // （仅 3 个委托来源），故 SLA 扫描暂不覆盖该源，避免 23514 写穿。
-        if (source === "app_deployment") continue;
         await this.escalateSource(rule, source, now);
       }
     }
@@ -144,14 +145,14 @@ export class ApprovalEscalationService {
       });
       if (!inserted) continue;
 
-      // runEscalation 已跳过 app_deployment；账本与通知口径只含委托来源。
-      await this.notify(rule, source as ApprovalDelegationSource, {
+      await this.notify(rule, source, {
         targetId: row.targetId,
         title: row.title,
         summary: row.summary,
         waitedMinutes: Math.max(0, Math.floor(ageMs / 60_000)),
         bucketIndex,
         sessionCreatedBy: row.sessionCreatedBy ?? null,
+        executorId: row.executorId ?? null,
       });
     }
   }
@@ -213,8 +214,23 @@ export class ApprovalEscalationService {
           return rows as EscalationCandidateRow[];
         });
       case "app_deployment":
-        // 见 runEscalation：账本 CHECK 约束未含本源，穷举分支返回空桶。
-        return [];
+        return this.scanWithDegrade(source, async () => {
+          const rows = await this.dataSource.query(
+            `SELECT ad.id::varchar AS "targetId",
+                    concat_ws(' · ', coalesce(app.name, ad."applicationId"::varchar),
+                      nullif(ad."executorAddress", '')) AS title,
+                    left(coalesce(ad."approvalMeta"->>'reason', ''), 200) AS summary,
+                    ad."createdAt" AS "createdAt",
+                    ad."executorId" AS "executorId"
+             FROM app_deployments ad
+             LEFT JOIN applications app ON app.id = ad."applicationId"
+             WHERE ad."approvalStatus" = 'pending_approval' AND ad."createdAt" <= $1
+             ORDER BY ad."createdAt" ASC
+             LIMIT $2`,
+            [cutoff, ESCALATION_SCAN_LIMIT],
+          );
+          return rows as EscalationCandidateRow[];
+        });
       default: {
         const unsupported: never = source;
         throw new AppError(ErrorCode.APPROVAL_CENTER_INVALID_SOURCE, {
@@ -281,7 +297,7 @@ export class ApprovalEscalationService {
    */
   private async notify(
     rule: ApprovalSlaRule,
-    source: ApprovalDelegationSource,
+    source: ApprovalCenterSource,
     payload: {
       targetId: string;
       title: string;
@@ -289,6 +305,7 @@ export class ApprovalEscalationService {
       waitedMinutes: number;
       bucketIndex: number;
       sessionCreatedBy?: string | null;
+      executorId?: string | null;
     },
   ): Promise<void> {
     const sourceLabel = SOURCE_LABELS[source];
@@ -338,7 +355,7 @@ export class ApprovalEscalationService {
    */
   private async deliverInboxNotifications(
     rule: ApprovalSlaRule,
-    source: ApprovalDelegationSource,
+    source: ApprovalCenterSource,
     payload: {
       targetId: string;
       title: string;
@@ -346,6 +363,7 @@ export class ApprovalEscalationService {
       waitedMinutes: number;
       bucketIndex: number;
       sessionCreatedBy?: string | null;
+      executorId?: string | null;
     },
     title: string,
     body: string,
@@ -366,19 +384,31 @@ export class ApprovalEscalationService {
             this.logger,
           )
         : null;
-    const responsible = [
-      ...new Set([...adminIds, ...(creatorId !== null ? [creatorId] : [])]),
-    ];
-    const delegateeIds =
-      responsible.length > 0
-        ? await resolveActiveDelegateeUserIds({
-            source,
-            dataSource: this.dataSource,
-            delegationService: this.resolveApprovalDelegationService(),
-            delegatorUserIds: responsible,
-            logger: this.logger,
-          })
+    // 部署审批责任人 = 活跃 ADMIN ∪ 部署目标执行器的绑定用户（设备归属）。
+    const deploymentOwnerIds =
+      source === "app_deployment"
+        ? await this.resolveDeploymentOwnerUserIds(payload.executorId)
         : [];
+    const responsible = [
+      ...new Set([
+        ...adminIds,
+        ...(creatorId !== null ? [creatorId] : []),
+        ...deploymentOwnerIds,
+      ]),
+    ];
+    let delegateeIds: number[] = [];
+    if (source === "app_deployment") {
+      // 委托代办不覆盖部署审批（设备归属 + 第二人规则），仅催办提醒覆盖。
+      delegateeIds = [];
+    } else if (responsible.length > 0) {
+      delegateeIds = await resolveActiveDelegateeUserIds({
+        source,
+        dataSource: this.dataSource,
+        delegationService: this.resolveApprovalDelegationService(),
+        delegatorUserIds: responsible,
+        logger: this.logger,
+      });
+    }
     const recipients = [...new Set([...responsible, ...delegateeIds])];
     if (recipients.length === 0) return 0;
 
@@ -402,6 +432,45 @@ export class ApprovalEscalationService {
       },
       logger: this.logger,
     });
+  }
+
+  /**
+   * 部署审批责任人：`app_deployments.executorId` 对应执行器的绑定用户。
+   *
+   * `app_deployments."executorId"` 为 varchar、`executor_user_bindings."executorId"` 为 uuid，
+   * 比较显式 `::varchar`（与 approval-center-list.util 的可见性 SQL 同口径）。fail-open。
+   */
+  private async resolveDeploymentOwnerUserIds(
+    executorId: string | null | undefined,
+  ): Promise<number[]> {
+    if (!executorId) return [];
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT b."userId" AS "userId"
+           FROM "executor_user_bindings" b
+           INNER JOIN "users" u ON u.id = b."userId" AND u."isActive" = true
+          WHERE b."executorId"::varchar = $1::varchar
+          ORDER BY b."userId" ASC
+          LIMIT $2`,
+        [executorId, DEPLOYMENT_RECIPIENT_QUERY_LIMIT],
+      );
+      if (!Array.isArray(rows)) return [];
+      const ids = new Set<number>();
+      for (const row of rows as Array<{ userId?: unknown }>) {
+        const parsed =
+          typeof row?.userId === "number"
+            ? row.userId
+            : Number(String(row?.userId ?? ""));
+        if (Number.isInteger(parsed) && parsed > 0) ids.add(parsed);
+      }
+      return [...ids];
+    } catch (err: unknown) {
+      this.logger.warn(
+        `resolve deployment owner recipients failed (fail-open): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return [];
+    }
   }
 
   private resolveUserNotificationService(): UserNotificationService | null {

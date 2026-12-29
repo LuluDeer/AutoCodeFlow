@@ -29442,7 +29442,8 @@
               "all",
               "agent_approval",
               "employee_grant_request",
-              "employee_decision"
+              "employee_decision",
+              "app_deployment"
             ],
             "type": "string",
             "x-i18n-en": "Applicable source"
@@ -109946,7 +109947,8 @@
               "all",
               "agent_approval",
               "employee_grant_request",
-              "employee_decision"
+              "employee_decision",
+              "app_deployment"
             ],
             "type": "string",
             "x-i18n-en": "Applicable source"

@@ -60,6 +60,10 @@ export function RuleModal({
       value: 'employee_decision',
       label: t('approvalCenter.source.employee_decision'),
     },
+    {
+      value: 'app_deployment',
+      label: t('approvalCenter.source.app_deployment'),
+    },
   ];
 
   const submit = async () => {

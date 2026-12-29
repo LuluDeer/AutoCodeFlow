@@ -34881,7 +34881,7 @@ export interface components {
              * @description 适用来源
              * @enum {string}
              */
-            source: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
+            source: "all" | "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
         };
         CreateSopRecipeDto: {
             /**
@@ -64541,7 +64541,7 @@ export interface components {
              * @description 适用来源
              * @enum {string}
              */
-            source?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision";
+            source?: "all" | "agent_approval" | "employee_grant_request" | "employee_decision" | "app_deployment";
         };
         UpdateSopDto: {
             bodyMarkdown?: string;

@@ -1,14 +1,11 @@
-import {
-  APPROVAL_DELEGATION_SOURCES,
-  APPROVAL_SOURCES,
-} from "../approval-delegation/entities/approval-delegation.entity";
+import { APPROVAL_SOURCES } from "../approval-delegation/entities/approval-delegation.entity";
 
 /**
  * R40-W2 / W41 A-4 审批中心共享常量与类型。
  *
- * 来源白名单与 `approval-delegation` 共用同一份唯一事实源（`APPROVAL_SOURCES` /
- * `APPROVAL_DELEGATION_SOURCES`）：统一待读列表、批量处置、SLA 规则、委托与账本
- * 全部按它收口，杜绝三处清单漂移。
+ * 来源白名单与 `approval-delegation` 共用同一份唯一事实源（`APPROVAL_SOURCES`）：
+ * 统一待读列表、批量处置、委托与账本按委托来源收口；SLA 规则来源在此之上追加
+ * 仅催办、不委托的 `app_deployment`，杜绝清单漂移。
  */
 
 /**
@@ -34,8 +31,14 @@ export const APPROVAL_BINARY_DECISION_SOURCES = [
 export type ApprovalBinaryDecisionSource =
   (typeof APPROVAL_BINARY_DECISION_SOURCES)[number];
 
-/** SLA 规则来源取值：`all` 表示覆盖全部已接入来源（与委托来源同源）。 */
-export const APPROVAL_RULE_SOURCES = APPROVAL_DELEGATION_SOURCES;
+/**
+ * SLA 规则来源取值：`all` 表示覆盖全部已接入来源（含 `app_deployment` 催办；
+ * 部署审批仅催办提醒覆盖，不扩委托代办）。
+ */
+export const APPROVAL_RULE_SOURCES = [
+  "all",
+  ...APPROVAL_CENTER_SOURCES,
+] as const;
 
 export type ApprovalRuleSource = (typeof APPROVAL_RULE_SOURCES)[number];
 
