@@ -312,6 +312,7 @@ import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulato
 // 主动深度记忆召回侧车、知识库多文件批量入库与目录树、Plan-to-Crew 协作派发与探索图注脚（零循环依赖）。
 import { McpHubModule } from "./modules/mcp-hub/mcp-hub.module";
 import { EmployeeRoundtableModule } from "./modules/employee-roundtable";
+import { GroupChatModule } from "./modules/group-chat";
 import { SourceInvestigationsModule } from "./modules/source-investigations";
 import { GoalControllerModule } from "./modules/agent/goal-controller/goal-controller.module";
 import { InboundEmailModule } from "./modules/inbound-email";
@@ -1310,6 +1311,7 @@ import { SessionProfilerModule } from "./modules/agent/session-profiler";
     // Wave 57（BE-7/BE-8/BE-9 已分别挂入 AiModule / HealthModule / RuntimeOpsModule）
     McpHubModule,
     EmployeeRoundtableModule,
+    GroupChatModule,
     SourceInvestigationsModule,
     GoalControllerModule,
     InboundEmailModule,
