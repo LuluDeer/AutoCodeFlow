@@ -164,11 +164,13 @@ describe("applyBlockStrategyGate", () => {
   });
 
   it("cover_early：同参 RUNNING → 取消 + 槽位冲销 + kill 下发，放行", async () => {
-    const row = activeRow();
+    const row = activeRow({ executorId: null });
     const repo = makeRepo([row]);
     const hooks = makeHooks();
     mockedTransition.mockResolvedValue({
-      rows: [{ id: row.id, executorAddress: row.executorAddress }],
+      rows: [
+        { id: row.id, executorAddress: row.executorAddress, executorId: null },
+      ],
       affected: 1,
       transitioned: true,
     });
@@ -192,8 +194,7 @@ describe("applyBlockStrategyGate", () => {
       }),
     );
     expect(hooks.releaseSlot).toHaveBeenCalledWith(row.executorAddress);
-    // P2-3：gate 透传被覆盖行的 executorId（本 harness 的行未设该字段 → null，
-    // 上层按 address 回落寻路）。
+    // 存量 RUNNING 行没有 executorId，仍由上层按地址寻路。
     expect(hooks.notifyKill).toHaveBeenCalledWith(
       row.id,
       row.executorAddress,
@@ -205,11 +206,12 @@ describe("applyBlockStrategyGate", () => {
     const row = activeRow({
       status: ExecutionStatus.WAITING,
       executorAddress: null,
+      executorId: null,
     });
     const repo = makeRepo([row]);
     const hooks = makeHooks();
     mockedTransition.mockResolvedValue({
-      rows: [{ id: row.id, executorAddress: null }],
+      rows: [{ id: row.id, executorAddress: null, executorId: null }],
       affected: 1,
       transitioned: true,
     });
@@ -226,14 +228,22 @@ describe("applyBlockStrategyGate", () => {
     expect(hooks.notifyKill).not.toHaveBeenCalled();
   });
 
-  // P2-3（2026-10-26 第三轮审计）：gate 透传被覆盖行的 executorId（行身份）——
-  // pull 同址多行时 kill 必须按行寻路进正确的命令队列。
-  it("P2-3：COVER_EARLY kill 下发透传被覆盖行的 executorId", async () => {
-    const row = activeRow({ executorId: "row-b" });
+  it("cover_early：初读 WAITING，取消前已派发 → 只通知 winner 的执行器", async () => {
+    const row = activeRow({
+      status: ExecutionStatus.WAITING,
+      executorAddress: null,
+      executorId: null,
+    });
     const repo = makeRepo([row]);
     const hooks = makeHooks();
+    const winner = {
+      id: row.id,
+      executorAddress: "http://executor:3001",
+      executorId: "row-b",
+    };
+    // 初读之后 scheduler 唤醒，processor 推进 PENDING → RUNNING 并完成归属写入。
     mockedTransition.mockResolvedValue({
-      rows: [{ id: row.id, executorAddress: row.executorAddress }],
+      rows: [winner],
       affected: 1,
       transitioned: true,
     });
@@ -245,15 +255,167 @@ describe("applyBlockStrategyGate", () => {
         hooks,
       ),
     ).resolves.toBe("proceed");
+    expect(hooks.releaseSlot).toHaveBeenCalledWith(winner.executorAddress);
+    expect(hooks.notifyKill).toHaveBeenCalledTimes(1);
     expect(hooks.notifyKill).toHaveBeenCalledWith(
       row.id,
-      row.executorAddress,
-      "row-b",
+      winner.executorAddress,
+      winner.executorId,
     );
   });
 
+  it.each([
+    { scenario: "仅有新占坑地址", previousAddress: null, executorId: null },
+    {
+      scenario: "完整归属与排队快照相同",
+      previousAddress: "http://executor:3001",
+      executorId: "row-old",
+    },
+    {
+      scenario: "新占坑地址仍带排队快照中的旧 ID",
+      previousAddress: "http://old-executor:3001",
+      executorId: "row-old",
+    },
+  ])(
+    "cover_early：初读 WAITING，$scenario → 保留槽位释放，不 kill",
+    async ({ previousAddress, executorId }) => {
+      const row = activeRow({
+        status: ExecutionStatus.WAITING,
+        executorAddress: previousAddress,
+        executorId,
+      });
+      const repo = makeRepo([row]);
+      const hooks = makeHooks();
+      const address = "http://executor:3001";
+      mockedTransition.mockResolvedValue({
+        rows: [{ id: row.id, executorAddress: address, executorId }],
+        affected: 1,
+        transitioned: true,
+      });
+      await expect(
+        applyBlockStrategyGate(
+          baseTask(BlockStrategy.COVER_EARLY),
+          { orderId: "A" },
+          repo,
+          hooks,
+        ),
+      ).resolves.toBe("proceed");
+      expect(hooks.releaseSlot).toHaveBeenCalledWith(address);
+      expect(hooks.notifyKill).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      scenario: "同址新 ID 优先于初读 ID",
+      address: "http://executor:3001",
+      winnerId: "row-current",
+      expectedId: "row-current",
+    },
+    {
+      scenario: "raw 明确无 ID 时不回退初读 ID",
+      address: "http://executor:3001",
+      winnerId: null,
+      expectedId: null,
+    },
+    {
+      scenario: "新地址缺 ID 时不得配对旧 ID",
+      address: "http://new-executor:3001",
+      winnerId: undefined,
+      expectedId: null,
+    },
+    {
+      scenario: "驱动无 raw 的同地址快照保留初读 ID",
+      address: "http://executor:3001",
+      winnerId: undefined,
+      expectedId: "row-old",
+    },
+  ])(
+    "cover_early：初读 RUNNING，$scenario",
+    async ({ address, winnerId, expectedId }) => {
+      const row = activeRow({ executorId: "row-old" });
+      const repo = makeRepo([row]);
+      const hooks = makeHooks();
+      const winner = {
+        id: row.id,
+        executorAddress: address,
+        ...(winnerId === undefined ? {} : { executorId: winnerId }),
+      };
+      mockedTransition.mockResolvedValue({
+        rows: [winner],
+        affected: 1,
+        transitioned: true,
+      });
+      await expect(
+        applyBlockStrategyGate(
+          baseTask(BlockStrategy.COVER_EARLY),
+          { orderId: "A" },
+          repo,
+          hooks,
+        ),
+      ).resolves.toBe("proceed");
+      expect(hooks.releaseSlot).toHaveBeenCalledWith(address);
+      expect(hooks.notifyKill).toHaveBeenCalledTimes(1);
+      expect(hooks.notifyKill).toHaveBeenCalledWith(
+        row.id,
+        address,
+        expectedId,
+      );
+    },
+  );
+
+  it("cover_early：初读 RUNNING，新地址仍带旧 ID → warn，不按旧 ID 或新地址 kill", async () => {
+    const row = activeRow({ executorId: "row-old" });
+    const repo = makeRepo([row]);
+    const hooks = makeHooks();
+    const address = "http://new-executor:3001";
+    mockedTransition.mockResolvedValue({
+      rows: [
+        { id: row.id, executorAddress: address, executorId: row.executorId },
+      ],
+      affected: 1,
+      transitioned: true,
+    });
+    await expect(
+      applyBlockStrategyGate(
+        baseTask(BlockStrategy.COVER_EARLY),
+        { orderId: "A" },
+        repo,
+        hooks,
+      ),
+    ).resolves.toBe("proceed");
+    expect(hooks.releaseSlot).toHaveBeenCalledWith(address);
+    expect(hooks.notifyKill).not.toHaveBeenCalled();
+    expect(hooks.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "executor address changed but executor ID did not",
+      ),
+    );
+  });
+
+  it("cover_early：winner 明确无地址时不回退到 RUNNING 旧归属", async () => {
+    const row = activeRow({ executorId: "row-b" });
+    const repo = makeRepo([row]);
+    const hooks = makeHooks();
+    mockedTransition.mockResolvedValue({
+      rows: [{ id: row.id, executorAddress: null, executorId: null }],
+      affected: 1,
+      transitioned: true,
+    });
+    await expect(
+      applyBlockStrategyGate(
+        baseTask(BlockStrategy.COVER_EARLY),
+        { orderId: "A" },
+        repo,
+        hooks,
+      ),
+    ).resolves.toBe("proceed");
+    expect(hooks.releaseSlot).not.toHaveBeenCalled();
+    expect(hooks.notifyKill).not.toHaveBeenCalled();
+  });
+
   it("cover_early：竞态下终态门命中 0 行 → warn 不 kill，仍放行", async () => {
-    const repo = makeRepo([activeRow()]);
+    const repo = makeRepo([activeRow({ executorId: "row-b" })]);
     const hooks = makeHooks();
     mockedTransition.mockResolvedValue({
       rows: [] as unknown[],

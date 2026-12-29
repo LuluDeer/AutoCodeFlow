@@ -71,7 +71,7 @@ export interface BlockStrategyGateHooks {
   warn(message: string): void;
   /** 被覆盖 RUNNING 执行的执行器槽位回退（未提供则不释放） */
   releaseSlot?(address: string | null): Promise<void>;
-  /** 被覆盖 RUNNING 执行的进程终止下发（A4：先终态后 kill，见下）。
+  /** 被覆盖且已派发执行的进程终止下发（A4：先终态后 kill，见下）。
    *
    * P2-3（2026-10-26 第三轮审计）：第三个参数透传被覆盖行的 executorId
    * （行身份，迁移 0055 前的存量行为 null）——pull 同址多行时 kill 必须按行
@@ -155,9 +155,7 @@ export async function applyBlockStrategyGate(
       continue;
     }
     for (const row of coveredRows) {
-      // WAITING（排队未开跑）无进程可杀、无槽位可冲销：executorAddress 恒空，
-      // 槽位与 kill 都不触碰（旧调度内联实现是靠 releaseExecutorSlot 的空守卫
-      // 兜底，gate 化后守卫前移到调用侧，钩子契约更干净）。
+      // 槽位冲销保持按终态门返回的地址，不依赖 kill 判定。
       if (row.executorAddress) {
         await hooks.releaseSlot?.(row.executorAddress);
         // A4（第三轮审计·高）：此前只翻转 DB 终态、不杀进程——RUNNING 的
@@ -167,15 +165,30 @@ export async function applyBlockStrategyGate(
         // 顺序刻意后置：先落 CANCELLED 终态再通知执行器——若进程先死并回调
         // KILLED，本处的覆盖跃迁会因终态门命中 0 行而误判「未覆盖」。
         // 下发失败仅 warn，绝不阻塞 CANCELLED 终态与新触发的执行。
-        if (candidate.status === ExecutionStatus.RUNNING) {
+        // 初读 WAITING 可能已被唤醒并派发。占坑只写地址，也可能保留历史 ID；
+        // 只有 winner 带有新 ID，才把完整归属视为本轮派发证据。
+        const wasRunning = candidate.status === ExecutionStatus.RUNNING;
+        const newlyAssigned =
+          Boolean(row.executorId) && row.executorId !== candidate.executorId;
+        if (
+          wasRunning &&
+          row.executorId &&
+          row.executorId === candidate.executorId &&
+          row.executorAddress !== candidate.executorAddress
+        ) {
+          // 地址已变、ID 未变可能是新占坑与旧归属的混合；两条路都不应猜测。
+          hooks.warn(
+            `COVER_EARLY: kill skipped for covered execution ${row.id} because executor address changed but executor ID did not`,
+          );
+        } else if (wasRunning || newlyAssigned) {
+          // raw 明确的 null 保持按地址寻路；只有无 raw 的同地址快照才沿用旧 ID。
+          const executorId =
+            row.executorId === undefined &&
+            row.executorAddress === candidate.executorAddress
+              ? (candidate.executorId ?? null)
+              : (row.executorId ?? null);
           try {
-            // P2-3：透传行身份（candidate 快照的 executorId；存量行 null →
-            // 上层回落 address 寻路并 warn，行为与引入前一致）。
-            await hooks.notifyKill?.(
-              row.id,
-              row.executorAddress,
-              candidate.executorId ?? null,
-            );
+            await hooks.notifyKill?.(row.id, row.executorAddress, executorId);
             hooks.warn(
               `COVER_EARLY: kill notified to executor ${row.executorAddress} for covered execution ${row.id}`,
             );
