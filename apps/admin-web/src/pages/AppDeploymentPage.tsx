@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Table,
   Button,
   Tag,
@@ -56,6 +58,7 @@ import ExecutorCard from '../components/executor/DeployExecutorOption';
 // UI-08：首屏数据未达时以骨架形态替代裸 spinner（见下方列表分支）
 import PageSkeleton from '../components/PageSkeleton';
 import { useAuthStore } from '../store/auth';
+import { isAdminOnlyRoute } from '../routes/route-registry';
 
 const { Text } = Typography;
 
@@ -137,6 +140,101 @@ function DeployStatusMessage({ text }: { text: string }) {
     </div>
   );
 }
+
+/** 部署失败诊断归类（保守口径：宁可 generic 也不误判用户排查方向）。 */
+export type DeploymentFailureKind = 'ssrf' | 'capacity' | 'offline' | 'timeout' | 'egress' | 'generic';
+
+export interface DeploymentFailureHint {
+  kind: DeploymentFailureKind;
+  i18nKey: string;
+}
+
+/**
+ * 从后端 statusMessage 识别常见失败原因；大小写与中英文文案均兼容。
+ *
+ * 匹配模式只取后端稳定错误码 / 固定文案片段（见 admin-api 错误码表与
+ * executor-node 出网探测），不凭泛化的 "failed"/"error" 猜测；未知或空文案
+ * 一律回退 generic，避免把真实原因误导到无关的诊断入口。
+ */
+export function deploymentFailureHint(statusMessage?: string | null): DeploymentFailureHint {
+  const msg = (statusMessage ?? '').toLowerCase();
+  const kind: DeploymentFailureKind = !msg.trim()
+    ? 'generic'
+    : /ssrf_host_denied|ssrf_resolved_to_blocked_address|在拒绝名单内|on the deny list|私有\/回环\/链路本地|private\/loopback\/link-local|executor_allow_private_network/.test(msg)
+      ? 'ssrf'
+      : /不在(执行器)?出网白名单|拒绝探测受限网络地址|拒绝探测云元数据地址|not in.*(egress|outbound).*allowlist/.test(msg)
+        ? 'egress'
+        : /no_executor_capacity_available|所有在线执行器都已达到最大并发容量|maximum concurrent capacity/.test(msg)
+          ? 'capacity'
+          : /stale_timeout|部署超时（无心跳）|部署超时\(无心跳\)|部署卡在 pending|deployment stuck in pending|deployment timed out|无心跳|no heartbeat/.test(msg)
+            ? 'timeout'
+            : /no_available_executor_for_selection|没有可用的在线执行器|no online executor is available|推送部署命令到执行器均失败|\[stop not delivered\]|执行器离线/.test(msg)
+              ? 'offline'
+              : 'generic';
+  return { kind, i18nKey: `appDeploy.failureHint.${kind}` };
+}
+
+/** 静态键表：按 deploymentFailureHint().kind 取提示文案，保持 i18n 缺键守卫可静态校验。 */
+const FAILURE_HINT_T = (t: (k: string) => string): Record<DeploymentFailureKind, string> => ({
+  ssrf: t('appDeploy.failureHint.ssrf'),
+  capacity: t('appDeploy.failureHint.capacity'),
+  offline: t('appDeploy.failureHint.offline'),
+  timeout: t('appDeploy.failureHint.timeout'),
+  egress: t('appDeploy.failureHint.egress'),
+  generic: t('appDeploy.failureHint.generic'),
+});
+
+/** 无 Router 上下文的既有单测里降级为普通 <a>，真页面内始终渲染 react-router <Link>。 */
+function DeploymentDiagnosisLink({ to, children }: { to: string; children: ReactNode }) {
+  const inRouter = useInRouterContext();
+  return inRouter
+    ? <Link to={to} style={{ fontSize: 11 }}>{children}</Link>
+    : <a href={to} style={{ fontSize: 11 }}>{children}</a>;
+}
+
+/**
+ * 失败行诊断出口：可操作提示 + 按角色/路由门槛放行的直达链接。
+ * 不改 DeployStatusMessage 的展开/复制行为，也不把链接藏进 ellipsis tooltip。
+ */
+function DeploymentFailureDiagnosis({ row, isAdmin }: { row: AppDeployment; isAdmin: boolean }) {
+  const { t } = useTranslation();
+  const hint = deploymentFailureHint(row.statusMessage);
+  // /executors/:id 与 /executors 在 route-registry 中 adminOnly=false（用户可深链），
+  // 但列表兜底入口仅给 ADMIN；/executor-network-policies 是 ADMIN-only，绝不向 USER 渲染。
+  const hasDetailLink = Boolean(row.executorId) && !isAdminOnlyRoute('/executors/:id');
+  const hasListLink = !hasDetailLink && isAdmin && !isAdminOnlyRoute('/executors');
+  const hasEgressLink = hint.kind === 'egress' && isAdmin;
+  return (
+    <div data-testid={`app-deploy-failure-diagnosis-${row.id}`} style={{ marginTop: 4 }}>
+      <Text
+        type="secondary"
+        style={{ fontSize: 11, display: 'block', whiteSpace: 'normal', wordBreak: 'break-word' }}
+      >
+        {FAILURE_HINT_T(t)[hint.kind]}
+      </Text>
+      {(hasDetailLink || hasListLink || hasEgressLink) && (
+        <Space size={8} wrap style={{ marginTop: 2 }}>
+          {hasDetailLink && (
+            <DeploymentDiagnosisLink to={`/executors/${row.executorId}`}>
+              {t('appDeploy.failureHint.link.viewExecutor')}
+            </DeploymentDiagnosisLink>
+          )}
+          {hasListLink && (
+            <DeploymentDiagnosisLink to="/executors">
+              {t('appDeploy.failureHint.link.checkExecutors')}
+            </DeploymentDiagnosisLink>
+          )}
+          {hasEgressLink && (
+            <DeploymentDiagnosisLink to="/executor-network-policies">
+              {t('appDeploy.failureHint.link.egressPolicy')}
+            </DeploymentDiagnosisLink>
+          )}
+        </Space>
+      )}
+    </div>
+  );
+}
+
 export default function AppDeploymentPage({
   applicationId,
   appEntrypoint,
@@ -713,6 +811,7 @@ export default function AppDeploymentPage({
             )}
             {r.deployedVersion && <Tag color="blue" style={{ fontSize: 11 }}>v{r.deployedVersion}</Tag>}
             {r.statusMessage && <DeployStatusMessage text={r.statusMessage} />}
+            {r.status === 'failed' && <DeploymentFailureDiagnosis row={r} isAdmin={isAdmin} />}
           </div>
         );
       },
