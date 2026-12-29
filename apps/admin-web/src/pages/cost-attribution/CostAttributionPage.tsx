@@ -36,6 +36,7 @@ import { message } from '../../utils/toast';
 import { getErrMsg } from '../../utils/error';
 import CostAttributionSnapshotsPanel from './CostAttributionSnapshotsPanel';
 import CostAttributionTable from './CostAttributionTable';
+import './cost-attribution-pagination.css';
 import {
   formatCoverage,
   formatMicroUsd,
@@ -405,7 +406,7 @@ export default function CostAttributionPage() {
   );
 
   return (
-    <div data-testid="cost-attribution-page">
+    <div data-testid="cost-attribution-page" className="cost-attribution-page">
       <PageHeader
         title={t('costAttribution.title')}
         description={t('costAttribution.description')}

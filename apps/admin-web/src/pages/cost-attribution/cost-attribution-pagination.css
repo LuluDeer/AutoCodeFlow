@@ -1,0 +1,26 @@
+/* R84：≤768px 的全局触控目标规则给分页 a[role=button]/button 加了 min-height:44px，
+   但 .ant-pagination-item 仍是 26px 高 → 锚点溢出 li，换行后压到「下一页」上（320px 实测）。
+   对齐 TaskListPage 既有做法：触控宽度下让 li 同步到触控高度、锚点铺满并内联居中。 */
+.cost-attribution-page .ant-pagination > li {
+  flex: none;
+}
+
+@media (width <= 768px) {
+  .cost-attribution-page .ant-pagination > li {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--acf-touch-target);
+  }
+
+  .cost-attribution-page .ant-pagination-item a,
+  .cost-attribution-page .ant-pagination-prev button,
+  .cost-attribution-page .ant-pagination-next button,
+  .cost-attribution-page .ant-pagination-jump-prev .ant-pagination-item-link,
+  .cost-attribution-page .ant-pagination-jump-next .ant-pagination-item-link {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--acf-touch-target);
+  }
+}

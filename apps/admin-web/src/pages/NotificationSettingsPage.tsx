@@ -821,7 +821,7 @@ export default function NotificationSettingsPage() {
     ...(isAdmin
       ? [{
           key: 'silences',
-          label: <span className="sysnotif-silence-label"><BellOutlined aria-hidden />{t('notif.silence.tabLabel')}</span>,
+          label: <span className="sysnotif-silence-label" style={{ whiteSpace: 'nowrap' }}><BellOutlined aria-hidden />{t('notif.silence.tabLabel')}</span>,
           children: <SilenceRulesPanel active={activeTab === 'silences'} />,
         }]
       : []),
@@ -835,7 +835,11 @@ export default function NotificationSettingsPage() {
         description={
           <span className="sysnotif-intro">
             <span>{t('notif.alarmNotice.title')}</span>
-            <Link to="/tasks" title={t('notif.alarmNotice.description')}>{t('notif.alarmNotice.link')} →</Link>
+            <Link
+              to="/tasks"
+              title={t('notif.alarmNotice.description')}
+              style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24 }}
+            >{t('notif.alarmNotice.link')} →</Link>
           </span>
         }
       />
