@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Space, Switch, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
@@ -21,21 +21,27 @@ export function RulesTab() {
   const [error, setError] = useState<unknown>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AlertRouteRule | null>(null);
+  const latestLoadRef = useRef(0);
 
   const load = useCallback(async () => {
+    const loadId = ++latestLoadRef.current;
     setLoading(true);
     setError(null);
     try {
-      setRules(await listRules());
+      const snapshot = await listRules();
+      if (loadId === latestLoadRef.current) setRules(snapshot);
     } catch (err) {
-      setError(err);
+      if (loadId === latestLoadRef.current) setError(err);
     } finally {
-      setLoading(false);
+      if (loadId === latestLoadRef.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void load();
+    return () => {
+      ++latestLoadRef.current;
+    };
   }, [load]);
 
   const toggleEnabled = async (rule: AlertRouteRule, enabled: boolean) => {

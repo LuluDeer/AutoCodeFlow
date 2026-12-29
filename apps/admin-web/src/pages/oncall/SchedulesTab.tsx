@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -33,7 +33,10 @@ export function SchedulesTab() {
   const { t } = useTranslation();
   const users = useScheduleUsers();
   const [schedules, setSchedules] = useState<OncallSchedule[]>([]);
-  const [overrides, setOverrides] = useState<OncallOverride[]>([]);
+  const [overrideSnapshot, setOverrideSnapshot] = useState<{
+    scheduleId: string;
+    rows: OncallOverride[];
+  } | null>(null);
   const [current, setCurrent] = useState<CurrentOncall[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -41,6 +44,8 @@ export function SchedulesTab() {
   const [editing, setEditing] = useState<OncallSchedule | null>(null);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [activeScheduleId, setActiveScheduleId] = useState<string | undefined>();
+  const overrideOwnerRef = useRef<string | undefined>(undefined);
+  const overrideLoadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,22 +63,36 @@ export function SchedulesTab() {
   }, []);
 
   const loadOverrides = useCallback(async (scheduleId?: string) => {
-    if (!scheduleId) {
-      setOverrides([]);
-      return;
-    }
+    if (!scheduleId || scheduleId !== overrideOwnerRef.current) return;
+    const loadSeq = ++overrideLoadSeqRef.current;
+    const ownsResult = () =>
+      scheduleId === overrideOwnerRef.current && loadSeq === overrideLoadSeqRef.current;
     try {
-      setOverrides(await listOverrides(scheduleId));
+      const rows = await listOverrides(scheduleId);
+      if (ownsResult()) setOverrideSnapshot({ scheduleId, rows });
     } catch (err) {
-      showApiError(err);
+      if (ownsResult()) showApiError(err);
     }
   }, []);
+
+  // 在选择提交时使旧读失效，不等发起新读的 effect。
+  useLayoutEffect(() => {
+    overrideOwnerRef.current = activeScheduleId;
+    return () => {
+      overrideOwnerRef.current = undefined;
+      overrideLoadSeqRef.current += 1;
+    };
+  }, [activeScheduleId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   useEffect(() => {
+    if (!activeScheduleId) {
+      setOverrideSnapshot(null);
+      return;
+    }
     void loadOverrides(activeScheduleId);
   }, [activeScheduleId, loadOverrides]);
 
@@ -269,7 +288,11 @@ export function SchedulesTab() {
           size="small"
           rowKey="id"
           columns={overrideColumns}
-          dataSource={overrides}
+          dataSource={
+            activeScheduleId && overrideSnapshot?.scheduleId === activeScheduleId
+              ? overrideSnapshot.rows
+              : []
+          }
           pagination={false}
           locale={{ emptyText: t('oncall.schedule.override.empty') }}
         />

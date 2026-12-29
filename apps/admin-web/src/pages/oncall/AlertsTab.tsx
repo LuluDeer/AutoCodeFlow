@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { ackAlert, listAlertLogs, routeAlert } from './api';
@@ -36,6 +36,11 @@ const SEVERITY_TAG_COLOR: Record<AlertSeverity, string> = {
   critical: 'red',
 };
 
+type AlertLogSnapshot = {
+  status: AlertLogStatus | undefined;
+  rows: AlertRouteLog[];
+};
+
 /**
  * 「告警处理」Tab：手动触发测试告警、查看与按状态筛选路由日志（含 unmatched）、确认 ack。
  */
@@ -51,23 +56,44 @@ export function AlertsTab() {
   const [statusFilter, setStatusFilter] = useState<AlertLogStatus | undefined>(
     undefined,
   );
-  const [logs, setLogs] = useState<AlertRouteLog[]>([]);
+  const [logSnapshot, setLogSnapshot] = useState<AlertLogSnapshot | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
+  const logOwnerRef = useRef<{ status: AlertLogStatus | undefined } | null>(null);
+  const logReadSeqRef = useRef(0);
 
-  const loadLogs = useCallback(async (status?: AlertLogStatus) => {
+  useLayoutEffect(() => {
+    const owner = { status: statusFilter };
+    logOwnerRef.current = owner;
+    return () => {
+      logOwnerRef.current = null;
+      logReadSeqRef.current += 1;
+    };
+  }, [statusFilter]);
+
+  const loadLogs = useCallback(async () => {
+    const owner = logOwnerRef.current;
+    if (!owner) return;
+    const readSeq = ++logReadSeqRef.current;
     setLogsLoading(true);
     try {
-      const items = await listAlertLogs({ status, limit: 100 });
-      setLogs(Array.isArray(items) ? items : []);
+      const items = await listAlertLogs({ status: owner.status, limit: 100 });
+      if (logOwnerRef.current !== owner || logReadSeqRef.current !== readSeq) return;
+      setLogSnapshot({
+        status: owner.status,
+        rows: Array.isArray(items) ? items : [],
+      });
     } catch (err) {
+      if (logOwnerRef.current !== owner || logReadSeqRef.current !== readSeq) return;
       showApiError(err);
     } finally {
-      setLogsLoading(false);
+      if (logOwnerRef.current === owner && logReadSeqRef.current === readSeq) {
+        setLogsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void loadLogs(statusFilter);
+    void loadLogs();
   }, [loadLogs, statusFilter]);
 
   const trigger = async () => {
@@ -83,7 +109,7 @@ export function AlertsTab() {
         severity,
       });
       setResult(res);
-      void loadLogs(statusFilter);
+      void loadLogs();
     } catch (err) {
       showApiError(err);
     } finally {
@@ -98,7 +124,11 @@ export function AlertsTab() {
       setResult((prev) =>
         prev && prev.log.id === id ? { ...prev, log } : prev,
       );
-      setLogs((prev) => prev.map((row) => (row.id === id ? log : row)));
+      setLogSnapshot((prev) =>
+        prev
+          ? { ...prev, rows: prev.rows.map((row) => (row.id === id ? log : row)) }
+          : prev,
+      );
       return log;
     } catch (err) {
       showApiError(err);
@@ -199,7 +229,7 @@ export function AlertsTab() {
         />
         <Button
           loading={logsLoading}
-          onClick={() => void loadLogs(statusFilter)}
+          onClick={() => void loadLogs()}
           data-testid="oncall-alert-logs-refresh"
         >
           {t('oncall.alert.logsRefresh')}
@@ -210,7 +240,11 @@ export function AlertsTab() {
         rowKey="id"
         size="small"
         loading={logsLoading}
-        dataSource={logs}
+        dataSource={
+          logSnapshot && logSnapshot.status === statusFilter
+            ? logSnapshot.rows
+            : []
+        }
         pagination={{ pageSize: 20, showSizeChanger: false }}
         columns={[
           {
