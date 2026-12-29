@@ -163,6 +163,8 @@ export default {
   'taskDetail.trigger': 'Trigger',
   'taskDetail.triggerFail': 'Failed to trigger',
   'taskDetail.triggerNow': 'Trigger Now',
+  'taskDetail.triggerReceipt.open': 'View this execution',
+  'taskDetail.triggerReceipt.queued': 'Execution submitted',
   'taskDetail.triggerSuccess': 'Triggered. Check the execution records shortly.',
   'taskDetail.triggerTitle': 'Trigger Task Now',
   'taskDetail.unit.hour': '{{n}} hours',

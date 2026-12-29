@@ -89,6 +89,7 @@ import { useTaskTabUrl } from './task-detail/useTaskTabUrl';
 import { TaskLoadErrorView } from './task-detail/TaskLoadErrorView';
 import { useTaskWebhookSecret } from './task-detail/useTaskWebhookSecret';
 import { useTaskTrigger } from './task-detail/useTaskTrigger';
+import { TaskTriggerReceipt } from './task-detail/TaskTriggerReceipt';
 import { useTaskVersionRollback } from './task-detail/useTaskVersionRollback';
 // E-1（F-5 收口）：任务定义导出的交互子域（state + handler）外提——本页在体量棘轮
 // 上只剩几行余量（见 scripts/source-size-baseline.json），页面只留解构与按钮渲染。
@@ -454,7 +455,7 @@ export default function TaskDetailPage() {
     setTriggerModalOpen,
     triggerParams,
     setTriggerParams,
-    triggering,
+    triggering, triggerReceipt,
     consumeNextFirePoint, setConsumeNextFirePoint,
     handleTrigger,
     handleTriggerConfirm,
@@ -644,6 +645,7 @@ export default function TaskDetailPage() {
         <TaskScheduleTags task={task} isActive={isActive} />
         {task.description && <span className="cdp-head-meta-text">{task.description}</span>}
       </div>
+      <TaskTriggerReceipt receipt={triggerReceipt} />
 
       {/* 页级计数：四张 antd 小卡（Card+Statistic，各自带标题/前缀图标）换成
           `cx-stat-grid` + `cx-stat`（与 AgentSessionsPage / 任务列表同款标准形态）：
@@ -835,7 +837,10 @@ export default function TaskDetailPage() {
                     <Typography.Text strong style={{ fontSize: 13 }}>{t('taskDetail.defaultParams')}</Typography.Text>
                     <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {Object.entries(task.params).map(([k, v]) => (
-                        <Tag key={k} style={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all' }}>
+                        <Tag
+                          key={k}
+                          style={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all', whiteSpace: 'normal', maxWidth: '100%', marginInlineEnd: 0 }}
+                        >
                           {k} = {String(v)}
                         </Tag>
                       ))}

@@ -146,5 +146,6 @@ export default {
   'taskList.triggerParams.desc':
     'Parameters here override task defaults and are injected as AUTOFLOW_<KEY> env vars. Leave empty to use task defaults.',
   'taskList.triggerParams.title': 'Runtime parameters (optional)',
+  'taskList.triggerReceipt.open': 'View this execution',
   'taskList.triggered': 'Triggered: {{name}}',
 } as const;

@@ -308,6 +308,24 @@ describe('UI-09 三页表格移动端产物', () => {
   });
 });
 
+describe('UI-09 任务配置窄屏', () => {
+  it('默认参数保留完整长值，并在卡片内允许折行', async () => {
+    mockMatchMedia(true);
+    const target = 'prod-us-east-1-customer-settlement-reconciliation-20261228-retry-0003-outstanding-transfers-by-currency';
+    vi.mocked(tasksApi.get).mockResolvedValueOnce(makeTask({ params: { target } }));
+
+    renderPage(<TaskDetailPage />, '/tasks/task-1');
+    fireEvent.click(await screen.findByRole('tab', { name: '任务配置' }));
+
+    const param = await screen.findByText(`target = ${target}`, { exact: true });
+    // jsdom 不计算落行，这里只钉住 Tag 的限宽与折行配置。
+    expect(param.style.whiteSpace).toBe('normal');
+    expect(param.style.wordBreak).toBe('break-all');
+    expect(param.style.maxWidth).toBe('100%');
+    expect(param.style.marginInlineEnd).toMatch(/^0(?:px)?$/);
+  });
+});
+
 describe('UI-09 375px 执行记录卡片', () => {
   it('慢请求在途显示骨架，不闪现空态', async () => {
     mockMatchMedia(true);
@@ -371,6 +389,41 @@ describe('UI-09 375px 执行记录卡片', () => {
       expect(compare.textContent).toContain('2');
       expect(compare.disabled).toBe(false);
     });
+  });
+
+  it('移动批量工具条留在结果区，清除选择不触发分页', async () => {
+    mockMatchMedia(true);
+    vi.mocked(tasksApi.allExecutions).mockResolvedValue({
+      items: [makeExec({ id: 'exec-a' }), makeExec({ id: 'exec-b', taskName: '巡检任务' })],
+      total: 40,
+      page: 1,
+      pageSize: 20,
+    });
+
+    renderPage(<ExecutionsPage />, '/executions');
+    await screen.findByText('巡检任务');
+    expect(screen.queryByTestId('executions-bulkbar')).toBeNull();
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes).toHaveLength(2);
+    boxes.forEach((box) => fireEvent.click(box));
+
+    const toolbar = await screen.findByTestId('executions-bulkbar');
+    const next = screen.getByRole('button', { name: /下一页/ }) as HTMLButtonElement;
+    const resultBody = screen.getAllByTestId('executions-mobile-card')[0].closest('.cx-card-body');
+    expect(screen.getAllByTestId('executions-bulkbar')).toHaveLength(1);
+    expect(resultBody?.contains(toolbar)).toBe(true);
+    expect(resultBody?.contains(next)).toBe(false);
+    expect(toolbar.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const compare = screen.getByRole('button', { name: /对比/ }) as HTMLButtonElement;
+    expect(compare.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+
+    const before = vi.mocked(tasksApi.allExecutions).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: '清除选择' }));
+    await waitFor(() => expect(screen.queryByTestId('executions-bulkbar')).toBeNull());
+    expect(boxes.every((box) => !box.checked)).toBe(true);
+    expect(vi.mocked(tasksApi.allExecutions).mock.calls).toHaveLength(before);
+    expect(screen.getByRole('button', { name: /稳定翻页/ })).toBeTruthy();
   });
 });
 

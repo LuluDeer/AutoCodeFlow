@@ -142,5 +142,6 @@ export default {
   'taskList.triggerParams.desc':
     '此处填写的参数会覆盖任务默认参数，以 AUTOFLOW_<KEY> 环境变量注入任务。留空则使用任务默认参数。',
   'taskList.triggerParams.title': '运行时参数（可选）',
+  'taskList.triggerReceipt.open': '查看本次执行',
   'taskList.triggered': '已触发: {{name}}',
 } as const;

@@ -163,6 +163,8 @@ export default {
   'taskDetail.trigger': '触发',
   'taskDetail.triggerFail': '触发失败',
   'taskDetail.triggerNow': '立即触发',
+  'taskDetail.triggerReceipt.open': '查看本次执行',
+  'taskDetail.triggerReceipt.queued': '已提交执行',
   'taskDetail.triggerSuccess': '已触发，稍后可在执行记录中查看',
   'taskDetail.triggerTitle': '立即触发任务',
   'taskDetail.unit.hour': '{{n}} 小时',

@@ -67,6 +67,8 @@ import {
   type TaskListViewFilters,
 } from './task-list/taskViewFilters';
 import { summarizeBatchSelection } from './task-list/batchOutcome';
+import { useTaskListTrigger } from './task-list/useTaskListTrigger';
+import { TaskTriggerReceipt } from './task-detail/TaskTriggerReceipt';
 import ParamsEditor from '../components/ParamsEditor';
 import TaskImportModal from '../components/TaskImportModal';
 const ScheduleHeatmapDrawer = lazy(() =>
@@ -230,7 +232,8 @@ export default function TaskListPage() {
   // AR-381-06：<1024 第二档——名称列下限 176→72，769–1023 全区间不内滚（不藏列）。
   const isNarrowTable = useListTableNarrow();
   // P1-5：写操作仅管理员可用（普通用户按钮禁用+提示，不发起会 403 的请求）。
-  const isAdmin = isAdminUser(useAuthStore((s) => s.user));
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = isAdminUser(user);
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('en');
   const [heatmapOpen, setHeatmapOpen] = useState(false);
@@ -248,24 +251,11 @@ export default function TaskListPage() {
   // 后端契约：GET /tasks 新增 lastStatus 查询参数（@IsEnum(ExecutionStatus)）。
   const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('lastStatus'), LAST_STATUS_PARAM_VALUES));
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
-  const [triggerTarget, setTriggerTarget] = useState<{ id: string; name: string; defaultParams?: Record<string, unknown> } | null>(null);
-  const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
-  const [triggering, setTriggering] = useState(false);
-  // FORM-IDEM：同步 ref 锁前移到入口——React state 批处理挡不住同一帧连点，
-  // 只靠 `triggering` state 判定时，校验在途窗口双击会各发一次触发请求（与
-  // TemplateUseDialog / TemplateEditModal 的 submitLockRef 同纪律）。
-  const triggeringRef = useRef(false);
-  const [consumeNextFirePoint, setConsumeNextFirePoint] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
   const [importOpen, setImportOpen] = useState(false);
   const [batchAction, setBatchAction] = useState<'trigger' | 'pause' | 'resume' | 'delete' | null>(null);
-  // RACE-01：触发成功后的延时刷新必须可取消（卸载后空跑）；单条删除同步去重。
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deletingIdRef = useRef<string | null>(null);
-  useEffect(() => () => {
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-  }, []);
   // COLSET-01：列显隐 + 顺序偏好（信封持久化；旧版纯隐藏数组存量一次性迁移读取）
   const cols = useColumnPrefs('autoflow-tasklist-columns:v1', TASK_COLUMN_REGISTRY, { legacyHiddenKey: TASKLIST_COLUMNS_STORAGE_KEY });
   // 保存筛选视图（快照当前筛选 / 分页口径；会话内激活态不持久化）
@@ -417,6 +407,7 @@ export default function TaskListPage() {
   // FEAT-17: 写后失效句柄（原 useRequest refresh → invalidate 面收口）
   const queryClient = useQueryClient();
   const refresh = useCallback(() => void invalidateTaskData(queryClient), [queryClient]);
+  const { handleTrigger: openTrigger, triggerTarget, triggerParams, setTriggerParams, triggering, triggerReceipt, consumeNextFirePoint, setConsumeNextFirePoint, handleTriggerConfirm, closeTrigger } = useTaskListTrigger(backendProjectId, user?.id, isAdmin, refresh);
 
   // OPTIMISTIC-01：任务暂停/恢复的乐观 mutation（全仓唯一两处 onMutate）。
   // 行内 Switch 点下去立刻翻态，失败自动回滚——见 api/queries.ts 的
@@ -425,6 +416,9 @@ export default function TaskListPage() {
   const { mutateAsync: resumeTask } = useResumeTask();
 
   const tasks: Task[] = useMemo(() => data?.items ?? [], [data?.items]);
+  const handleTrigger = useCallback((id: string, name: string, params?: Record<string, unknown>) => {
+    openTrigger(id, name, params, tasks.find((task) => task.id === id)?.triggerType);
+  }, [openTrigger, tasks]);
   const total: number = data?.total ?? 0;
 
   useTaskListPageRecovery({
@@ -597,39 +591,6 @@ export default function TaskListPage() {
     }
     catch (err: unknown) { showApiError(err, t('taskList.batchDeleteFail')); }
     finally { setBatchAction(null); }
-  };
-
-  const handleTrigger = useCallback((id: string, name: string, defaultParams?: Record<string, unknown>) => {
-    // A-11R：默认参数**原样**回填，不再 String(v) 强制转换。
-    //
-    // 此前这里把每个值转成字符串，于是服务端存的是布尔 true、一进触发弹窗就
-    // 变成字符串 "true"，提交后落库/注入都成了字符串——类型在 UI 这一跳被
-    // 静默丢掉。ParamsEditor 现在按值推断类型（见 inferType），配合这里的
-    // 原样传递，布尔/数字/JSON 能完整往返。
-    setTriggerParams({ ...(defaultParams ?? {}) });
-    setConsumeNextFirePoint(false);
-    setTriggerTarget({ id, name, defaultParams });
-  }, []);
-
-  const handleTriggerConfirm = async () => {
-    if (!triggerTarget || triggeringRef.current) return;
-    triggeringRef.current = true;
-    setTriggering(true);
-    try {
-      const params = Object.fromEntries(
-        Object.entries(triggerParams).filter(([k]) => k.trim())
-      );
-      await tasksApi.trigger(triggerTarget.id, Object.keys(params).length > 0 ? params : undefined, undefined, { consumeNextFirePoint });
-      message.success(t('taskList.triggered', { name: triggerTarget.name }));
-      setTriggerTarget(null);
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = setTimeout(refresh, 1000);
-    } catch (err: unknown) {
-      showApiError(err, t('taskList.triggerFail'));
-    } finally {
-      triggeringRef.current = false;
-      setTriggering(false);
-    }
   };
 
   const handlePause = useCallback(async (id: string) => {
@@ -851,6 +812,8 @@ export default function TaskListPage() {
         }
       />
 
+      {triggerReceipt && <TaskTriggerReceipt receipt={triggerReceipt} copy={{ title: t('taskList.triggered', { name: triggerReceipt.name }), open: t('taskList.triggerReceipt.open') }} />}
+
       {/* UI-16：列表请求失败不再只弹 toast —— 页内原位呈现错误块 + 重试入口
           （写操作失败仍走 toast，语义不变） */}
       {error && (
@@ -956,7 +919,7 @@ export default function TaskListPage() {
                     togglingId={togglingId}
                     onOpen={(id) => nav(`/tasks/${id}`)}
                     onEdit={(id) => nav(`/tasks/${id}/edit`)}
-                    onTrigger={(task) => handleTrigger(task.id, task.name, task.params)}
+                    onTrigger={(task) => openTrigger(task.id, task.name, task.params, task.triggerType)}
                     onPause={handlePause}
                     onResume={handleResume}
                     onDelete={handleDelete}
@@ -1083,7 +1046,7 @@ export default function TaskListPage() {
       <Modal
         title={<Space><ThunderboltOutlined /> {t('taskList.triggerModal.title', { name: triggerTarget?.name })}</Space>}
         open={!!triggerTarget}
-        onCancel={() => setTriggerTarget(null)}
+        onCancel={closeTrigger}
         onOk={handleTriggerConfirm}
         okText={t('taskList.trigger')}
         okButtonProps={{ loading: triggering, icon: <ThunderboltOutlined /> }}
@@ -1096,7 +1059,7 @@ export default function TaskListPage() {
           <Form.Item label={t('taskList.params.label')}>
             <ParamsEditor value={triggerParams} onChange={setTriggerParams} />
           </Form.Item>
-          {tasks.find((x) => x.id === triggerTarget?.id)?.triggerType === 'cron' && (
+          {triggerTarget?.triggerType === 'cron' && (
             <Checkbox style={{ marginTop: 16 }} checked={consumeNextFirePoint} onChange={(e) => setConsumeNextFirePoint(e.target.checked)}><Text strong>{t('firePoint.consume.label')}</Text><Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('firePoint.consume.hint')}</Text></Checkbox>
           )}
         </Form>

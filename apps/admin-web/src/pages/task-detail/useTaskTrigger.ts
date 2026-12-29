@@ -1,11 +1,11 @@
 /**
  * 「手动触发」子域（原 `TaskDetailPage` 内联实现，R6「TaskDetailPage 四子域
- * hook」切法 (a) 的第三刀，纯搬移 / 零行为变更）。
+ * hook」切法 (a) 的第三刀）。
  *
  * 承载：`triggerModalOpen`（弹窗开关）、`triggerParams`（**运行时**参数，与任务的
  * 默认参数是两份，见下）、`triggering`（在途），以及两个 handler
- * （`handleTrigger` = 开弹窗并预填，`handleTriggerConfirm` = 提交触发）。
- * 页面拿到返回值后只做解构，JSX 与控制流原样不动。
+ * （`handleTrigger` = 开弹窗并预填，`handleTriggerConfirm` = 提交触发），
+ * 以及当前访问中最后一次有可定位 ID 的提交回执。
  *
  * ## `refreshExecs` 为什么是**参数**而不是 hook 内部自己拿（本刀的核心判断）
  *
@@ -71,7 +71,7 @@
  *   · 是否**渲染**该复选框由页面按 `task.triggerType === 'cron'` 决定（与后端
  *     400 条件对齐）；本 hook 不做条件判断 —— 它只持有状态，不知道任务类型。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tasksApi } from '../../api/tasks';
 import { showApiError } from '../../utils/error';
@@ -81,15 +81,29 @@ import '../../i18n';
 /**
  * O-4：触发执行后延迟多久刷新执行列表。
  *
- * 触发接口返回只代表「已入队」，执行记录由调度器异步落库——立即 invalidate
- * 大概率拿到「还没有新记录」的旧列表。此处给一个缓冲期再 invalidate，使新执行
- * 有机会出现在列表里。抽常量并注释依据，避免魔法数字散落（AppDeploymentPage
- * 同处亦用相近量级）。后续若后端触发接口改为同步返回 executionId，可直接
- * invalidate 并按 id 聚焦，无需再等待。
- *
- * 常量随子域一起搬进来（原 `TaskDetailPage.tsx` 顶层，唯一消费点就是本 hook）。
+ * 保留既有延迟刷新，让列表有机会拿到初次派发后的状态。
+ * 成功回包已经包含落库行；回执链接不依赖列表刷新。
  */
 const TRIGGER_REFRESH_DELAY_MS = 1500;
+const EXECUTION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface TaskTriggerReceiptData {
+  taskId: string;
+  executionId: string;
+}
+
+interface TriggerVisit {
+  taskId: string | undefined;
+  pending: boolean;
+  refreshTimer: number | null;
+}
+
+export function executionReceipt(response: unknown, taskId: string): TaskTriggerReceiptData | null {
+  if (!response || typeof response !== 'object' || Array.isArray(response)) return null;
+  const row = response as Record<string, unknown>;
+  if (row.taskId !== taskId || typeof row.id !== 'string' || !EXECUTION_UUID.test(row.id)) return null;
+  return { taskId, executionId: row.id };
+}
 
 export interface TaskTrigger {
   triggerModalOpen: boolean;
@@ -97,6 +111,7 @@ export interface TaskTrigger {
   triggerParams: Record<string, unknown>;
   setTriggerParams: (params: Record<string, unknown>) => void;
   triggering: boolean;
+  triggerReceipt: TaskTriggerReceiptData | null;
   /** A6b：本次触发是否「消耗下一个 cron 计划点」（每开弹窗重置 false）。 */
   consumeNextFirePoint: boolean;
   setConsumeNextFirePoint: (consume: boolean) => void;
@@ -117,24 +132,28 @@ export function useTaskTrigger(
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
   const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
   const [triggering, setTriggering] = useState(false);
+  const [triggerReceipt, setTriggerReceipt] = useState<TaskTriggerReceiptData | null>(null);
   // A6b：默认未勾选；每次开弹窗重置（见头注）。
   const [consumeNextFirePoint, setConsumeNextFirePoint] = useState(false);
-  // 触发成功后延迟刷新执行列表的定时器：卸载 / 换任务必须清掉，避免对旧任务
-  // 发起一次迟到的 invalidate（R3：轮询与在途回调随页面生命周期收口）。
-  const refreshTimerRef = useRef<number | null>(null);
+  const visitRef = useRef<TriggerVisit | null>(null);
 
-  useEffect(() => () => {
-    if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
-  }, []);
-
-  useEffect(() => {
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-    }
+  // 每次进入任务生成独立身份；即便 A→B→A，也不能接收上一次 A 的结果。
+  // 只释放本地展示和刷新，不取消已经提交的写请求。
+  useLayoutEffect(() => {
+    const visit: TriggerVisit = { taskId: id, pending: false, refreshTimer: null };
+    visitRef.current = visit;
+    setTriggerModalOpen(false);
+    setTriggering(false);
+    setTriggerReceipt(null);
+    return () => {
+      visitRef.current = null;
+      if (visit.refreshTimer !== null) window.clearTimeout(visit.refreshTimer);
+    };
   }, [id]);
 
   const handleTrigger = () => {
+    if (visitRef.current?.pending) return;
+    setTriggerReceipt(null);
     // 预填默认参数，让用户可以按需覆盖（原样回填，不 String(v)）。
     setTriggerParams({ ...(defaultParams ?? {}) });
     setConsumeNextFirePoint(false);
@@ -142,28 +161,36 @@ export function useTaskTrigger(
   };
 
   const handleTriggerConfirm = async () => {
+    const visit = visitRef.current;
+    if (!id || visit?.taskId !== id || visit.pending) return;
+    visit.pending = true;
     setTriggering(true);
     try {
       // 只传非空参数
       const params = Object.fromEntries(
         Object.entries(triggerParams).filter(([k]) => k.trim())
       );
-      await tasksApi.trigger(
-        id!,
+      const response: unknown = await tasksApi.trigger(
+        id,
         Object.keys(params).length > 0 ? params : undefined,
         undefined,
         { consumeNextFirePoint },
       );
-      message.success(t('taskDetail.triggerSuccess'));
+      if (visitRef.current !== visit) return;
+      const receipt = executionReceipt(response, id);
+      setTriggerReceipt(receipt);
+      if (!receipt) message.success(t('taskDetail.triggerSuccess'));
       setTriggerModalOpen(false);
-      refreshTimerRef.current = window.setTimeout(() => {
-        refreshTimerRef.current = null;
-        refreshExecs();
+      if (visit.refreshTimer !== null) window.clearTimeout(visit.refreshTimer);
+      visit.refreshTimer = window.setTimeout(() => {
+        visit.refreshTimer = null;
+        if (visitRef.current === visit) refreshExecs();
       }, TRIGGER_REFRESH_DELAY_MS);
     } catch (err: unknown) {
-      showApiError(err, t('taskDetail.triggerFail'));
+      if (visitRef.current === visit) showApiError(err, t('taskDetail.triggerFail'));
     } finally {
-      setTriggering(false);
+      visit.pending = false;
+      if (visitRef.current === visit) setTriggering(false);
     }
   };
 
@@ -173,6 +200,7 @@ export function useTaskTrigger(
     triggerParams,
     setTriggerParams,
     triggering,
+    triggerReceipt,
     consumeNextFirePoint,
     setConsumeNextFirePoint,
     handleTrigger,
