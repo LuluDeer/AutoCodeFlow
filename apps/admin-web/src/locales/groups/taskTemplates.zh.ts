@@ -26,7 +26,7 @@ export default {
   'templateImport.error.descriptionMissing': '缺少 description 字段',
   'templateImport.error.descriptionTooLong': '说明不能超过 {{max}} 个字符',
   'templateImport.error.nameBlank': 'name（模板标识）不能为空',
-  'templateImport.error.nameInvalid': '标识「{{value}}」非法：需以小写字母/数字开头，仅含小写字母、数字、点、下划线、短横线（≤63 字符）',
+  'templateImport.error.nameInvalid': '标识「{{value}}」非法：须以字母或数字开头，最多 64 字符。可用小写字母、数字、点、下划线和短横线；仅在提供 config 对象、不含 path 或 contentHash 且标识不含点时允许大写字母。',
   'templateImport.error.nameMissing': '缺少 name（模板标识）字段',
   'templateImport.error.notJson': '文件不是合法 JSON，请检查格式',
   'templateImport.error.notObject': '顶层必须是 JSON 对象',

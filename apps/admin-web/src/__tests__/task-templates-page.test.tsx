@@ -270,7 +270,146 @@ describe('TaskTemplatesPage「使用模板」= 直接实例化', () => {
   });
 });
 
-describe('TaskTemplatesPage configSummary：glue 模板', () => {
+describe('TaskTemplatesPage「使用模板」参数往返', () => {
+  function makeParamTemplate(params: Record<string, unknown>, schema: Record<string, unknown>) {
+    return makeTemplate({
+      isOfficial: false,
+      createdBy: 'user:999|other',
+      config: {
+        triggerType: 'manual',
+        runtime: 'shell',
+        entrypoint: 'backup.sh',
+        params,
+        metadata: { skillManifest: { params: schema } },
+      },
+    });
+  }
+
+  async function submitParams(dialog: ReturnType<typeof within>, name: string) {
+    fireEvent.change(dialog.getByTestId('instantiate-name-input'), { target: { value: name } });
+    fireEvent.click(dialog.getByRole('button', { name: '创建任务' }));
+    const calls = vi.mocked(taskTemplatesApi.instantiate).mock.calls;
+    await waitFor(() => expect(calls).toHaveLength(1));
+    return calls[0];
+  }
+
+  it('普通用户不改结构化字段：显示模板保存的值，只提交任务名', async () => {
+    const template = makeParamTemplate(
+      { mode: 'north', hiddenLimit: 0, hiddenFlag: false, nested: { region: 'west' } },
+      {
+        mode: { type: 'string', title: '运行模式', default: 'generic' },
+        implicitFlag: { type: 'boolean' },
+        implicitChoice: { type: 'string', options: ['first', 'second'] },
+      },
+    );
+    renderTemplates([template]);
+    const dialog = within(await openUseModal());
+    const shownMode = (dialog.getByRole('textbox', { name: '运行模式' }) as HTMLInputElement).value;
+
+    expect(await submitParams(dialog, 'keep-template-params')).toStrictEqual([
+      template.id, { name: 'keep-template-params' },
+    ]);
+    expect(shownMode).toBe('north');
+  });
+
+  it('只改 mode：完整保留非表单业务参数和未改下拉值的原始类型，不改写模板', async () => {
+    const params = {
+      mode: 'north', hiddenLimit: 0, hiddenFlag: false, nested: { region: 'west', weights: [0, false] },
+      numericChoice: 0, booleanChoice: false, legacy: { oldShape: true },
+    };
+    const originalParams = structuredClone(params);
+    const template = makeParamTemplate(params, {
+      mode: { type: 'string', title: '运行模式', default: 'generic' },
+      numericChoice: { enum: [1, 0] },
+      booleanChoice: { options: [true, false] },
+      legacy: { type: 'string', title: '旧版值' },
+      implicitFlag: { type: 'boolean' },
+      implicitChoice: { options: ['first', 'second'] },
+    });
+    renderTemplates([template]);
+    const dialog = within(await openUseModal());
+    expect((dialog.getByRole('textbox', { name: '旧版值' }) as HTMLInputElement).value).toBe('');
+    fireEvent.change(dialog.getByRole('textbox', { name: '运行模式' }), { target: { value: 'south' } });
+
+    expect(await submitParams(dialog, 'change-mode-only')).toStrictEqual([template.id, {
+      name: 'change-mode-only',
+      params: { ...originalParams, mode: 'south' },
+    }]);
+    expect(template.config.params).toStrictEqual(originalParams);
+  });
+
+  it.each([
+    { scenario: '下拉保留保存值', saved: { text: 'saved', count: 7, choice: 'stored' }, expectedChoice: { choice: 'stored' } },
+    { scenario: '无保存值的下拉不复填默认值', saved: {}, expectedChoice: {} },
+  ])('清空控件显式提交空文本和 null 数字，$scenario', async ({ saved, expectedChoice }) => {
+    const template = makeParamTemplate(saved, {
+      text: { type: 'string', title: '可选文本', default: 'generic' },
+      count: { type: 'number', title: '可选数量', default: 4 },
+      choice: { title: '可选范围', options: ['stored', 'generic'], default: 'generic' },
+      mode: { type: 'string', title: '运行模式' },
+    });
+    renderTemplates([template]);
+    const dialog = within(await openUseModal());
+    const text = dialog.getByRole('textbox', { name: '可选文本' });
+    const number = dialog.getByRole('spinbutton', { name: '可选数量' });
+    const select = dialog.getByRole('combobox', { name: '可选范围' }).closest('.ant-select');
+    // antd v6 allowClear 的实际按钮；不用伪造 Form store 或内部 onChange。
+    const clear = select?.querySelector('.ant-select-clear');
+    if (!clear) throw new Error('下拉框应有可清除的初始值');
+
+    fireEvent.change(text, { target: { value: '' } });
+    fireEvent.change(number, { target: { value: '' } });
+    fireEvent.blur(number);
+    fireEvent.mouseDown(clear);
+    fireEvent.click(clear);
+    expect((text as HTMLInputElement).value).toBe('');
+    expect((number as HTMLInputElement).value).toBe('');
+    expect(select?.querySelector('.ant-select-clear')).toBeNull();
+    fireEvent.change(dialog.getByRole('textbox', { name: '运行模式' }), { target: { value: 'south' } });
+
+    expect(await submitParams(dialog, 'clear-optional-params')).toStrictEqual([template.id, {
+      name: 'clear-optional-params',
+      params: { ...expectedChoice, text: '', count: null, mode: 'south' },
+    }]);
+  });
+
+  it('未触碰时仍启用显式默认值 0、false 和空串，不注入无默认值的开关和下拉', async () => {
+    const template = makeParamTemplate({ hidden: { keep: true } }, {
+      count: { type: 'number', default: 0 },
+      enabled: { type: 'boolean', default: false },
+      text: { type: 'string', default: '' },
+      implicitFlag: { type: 'boolean' },
+      implicitChoice: { enum: ['first', 'second'] },
+    });
+    renderTemplates([template]);
+    const dialog = within(await openUseModal());
+
+    expect(await submitParams(dialog, 'explicit-defaults')).toStrictEqual([template.id, {
+      name: 'explicit-defaults',
+      params: { hidden: { keep: true }, count: 0, enabled: false, text: '' },
+    }]);
+  });
+
+  it.each([
+    { scenario: '空对象沿用模板参数', json: '{}', overlay: {} },
+    { scenario: '非空对象整份替换', json: '{"mode":"south"}', overlay: { params: { mode: 'south' } } },
+  ])('旧模板复杂声明走高级 JSON：$scenario', async ({ json, overlay }) => {
+    const template = makeParamTemplate({ routing: { mode: 'north' }, oldOnly: 0 }, {
+      routing: { type: 'object' },
+    });
+    renderTemplates([template]);
+    const dialog = within(await openUseModal());
+    const editor = dialog.getByTestId('instantiate-params-json');
+    expect((editor as HTMLTextAreaElement).value).toBe('{}');
+    fireEvent.change(editor, { target: { value: json } });
+
+    expect(await submitParams(dialog, 'raw-params')).toStrictEqual([
+      template.id, { name: 'raw-params', ...overlay },
+    ]);
+  });
+});
+
+describe('TaskTemplatesPage configSummary：入口与运行参数', () => {
   it('config.glueSource 为非空字符串 → 显示 runtime · glue（而非 runtime · -）', async () => {
     vi.mocked(taskTemplatesApi.list).mockClear().mockResolvedValue([
       makeTemplate({
@@ -288,6 +427,7 @@ describe('TaskTemplatesPage configSummary：glue 模板', () => {
     const body = document.body.textContent ?? '';
     expect(body).toContain('shell · glue');
     expect(body).not.toContain('shell · -');
+    expect(screen.getByText(/shell · glue/).style.whiteSpace).toBe('nowrap');
   });
 
   it('无 glueSource 的旧模板仍回退 entrypoint', async () => {
@@ -295,6 +435,32 @@ describe('TaskTemplatesPage configSummary：glue 模板', () => {
 
     await screen.findByText('定时备份');
     expect(document.body.textContent ?? '').toContain('shell · backup.sh');
+  });
+
+  it('仅长入口路径可折行，保留路径原文和不拆分的数值片段', async () => {
+    const entrypoint = `scripts/${'nightlybackup'.repeat(4)}.sh`;
+    renderTemplates([
+      makeTemplate({
+        config: {
+          triggerType: 'cron',
+          cronExpression: '0 2 * * *',
+          runtime: 'shell',
+          entrypoint,
+          timeoutSeconds: 3600,
+          maxRetry: 0,
+        },
+      }),
+    ]);
+
+    const path = await screen.findByText(entrypoint);
+    expect(path.textContent).toBe(entrypoint);
+    expect(path.style.whiteSpace).toBe('normal');
+    expect(path.style.overflowWrap).toBe('anywhere');
+    expect(path.parentElement?.textContent).toContain(`shell · ${entrypoint}`);
+    expect(path.parentElement?.style.whiteSpace).toBe('nowrap');
+    for (const value of [/0 2 \* \* \*/, /超时 3600s/, /重试 0/]) {
+      expect(screen.getByText(value).style.whiteSpace).toBe('nowrap');
+    }
   });
 });
 

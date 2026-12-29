@@ -36,8 +36,9 @@ import { OFFICIAL_TASK_TEMPLATES } from "./task-template.constants";
  * 它必须零依赖、可读文件系统（entrypoints 是否存在、目录是否越界）。本文件守的
  * 是**请求体里的**清单，没有目录上下文（entrypoint 只做「必须是相对路径且不越界」
  * 的静态判据，不判存在性——落库时那些文件本来就不在中台机器上）。
- * 两边的**键集合、name 形状、version/description/params 判据保持一致**；内容哈希
- * 也刻意用同一个口径（`sha256(stableStringify(manifest))`），于是
+ * 仓库清单的 **name 形状仍与守卫一致**；没有 registry 附加键、且显式自带 config
+ * 的自定义模板可以保留创建时的大小写 key。内容哈希仍使用同一个口径
+ * （`sha256(stableStringify(manifest))`），于是
  * `docs/skills/registry.json` 每条 `contentHash` 可直接与本端点对账
  * （见 `__tests__/task-template.import.spec.ts` 的对账用例）。
  */
@@ -85,8 +86,10 @@ export const TEMPLATE_MANIFEST_PARAM_TYPES = [
   "boolean",
 ] as const;
 
-/** `name` 形状：与 `task_templates.key`（varchar(64) 唯一）的既有约束对齐。 */
+/** 仓库清单的 `name` 形状，保留原有小写、点号及 64 字符上限。 */
 export const TEMPLATE_MANIFEST_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** 和 CreateTaskTemplateDto 的显式 key 一致，保留大小写，不额外允许点号。 */
+const CUSTOM_TEMPLATE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** `version`：语义化版本（含可选预发布/构建号）。 */
 export const TEMPLATE_MANIFEST_VERSION_RE =
@@ -166,13 +169,20 @@ export function parseTemplateImportRequest(raw: unknown): ParsedTemplateImport {
 
   // ② name：形状 + 它同时是 DB 的 key（唯一）
   const name = raw.name;
+  const isUnanchoredCustom =
+    !("path" in raw) &&
+    !("contentHash" in raw) &&
+    isPlainObject(raw[TEMPLATE_IMPORT_CONFIG_KEY]);
   if (typeof name !== "string" || name.trim() === "") {
     fail("name 必须是非空字符串");
-  } else if (!TEMPLATE_MANIFEST_NAME_RE.test(name)) {
-    fail(
-      `name「${name}」形状非法（只允许 [a-z0-9][a-z0-9._-]，≤64 字符——` +
-        `与 task_templates.key 的列约束对齐）`,
-    );
+  } else if (
+    !TEMPLATE_MANIFEST_NAME_RE.test(name) &&
+    !(isUnanchoredCustom && CUSTOM_TEMPLATE_KEY_RE.test(name))
+  ) {
+    const rule = isUnanchoredCustom
+      ? "只允许 [a-z0-9][a-z0-9._-] 或 [A-Za-z0-9][A-Za-z0-9_-]"
+      : "只允许 [a-z0-9][a-z0-9._-]";
+    fail(`name「${name}」形状非法（${rule}，≤64 字符）`);
   }
 
   // ③ version（只校验、不落库：表里没有版本列，见 task-template.entity.ts）

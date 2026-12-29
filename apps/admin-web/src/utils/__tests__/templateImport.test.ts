@@ -2,11 +2,14 @@
  * P1-5：模板清单导入的客户端校验与 key 冲突预览纯函数测试。
  * 判据与后端 task-template.manifest.ts 对齐：扁平清单、key 唯一、不覆盖。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { buildTemplateExportManifest } from '../../api/task-templates';
 import {
   parseTemplateImportText,
   previewTemplateConflicts,
 } from '../templateImport';
+
+vi.mock('../../api/client', () => ({ client: {} }));
 
 const validManifest = JSON.stringify({
   name: 'custom-monthly-report',
@@ -26,6 +29,39 @@ describe('parseTemplateImportText — 校验', () => {
       expect(parsed.payload.name).toBe('custom-monthly-report');
       expect(parsed.payload.version).toBe('1.0.0');
     }
+  });
+
+  it('正常创建的混合大小写 key 可原样导出后解析', () => {
+    const config = { triggerType: 'manual', timeoutSeconds: 30 };
+    const exported = buildTemplateExportManifest({
+      id: 'fixture', key: 'My-Key_1', name: 'Fixture', description: 'Fixture description',
+      config, isOfficial: false, createdAt: '', updatedAt: '',
+    });
+    expect(exported.name).toBe('My-Key_1');
+    expect(exported.config).toBe(config);
+    expect(parseTemplateImportText(JSON.stringify(exported))).toEqual({ ok: true, payload: exported });
+  });
+
+  it('保留旧版小写点号及 registry 清单', () => {
+    const payload = { name: 'my.key', version: '1.0.0', description: 'd', path: 'templates/my.key' };
+    expect(parseTemplateImportText(JSON.stringify(payload))).toEqual({ ok: true, payload });
+  });
+
+  it.each([
+    { name: 'My.Key', config: {} },
+    { name: '_My-Key', config: {} },
+    { name: 'My/Key', config: {} },
+    { name: 'My-Key ', config: {} },
+    { name: 'A'.repeat(65), config: {} },
+    { name: 'My-Key', config: null },
+    { name: 'My-Key', config: [] },
+    { name: 'My-Key', config: {}, path: 'templates/My-Key' },
+    { name: 'My-Key', config: {}, path: '' },
+    { name: 'My-Key', config: {}, contentHash: '0'.repeat(64) },
+    { name: 'My-Key', config: {}, contentHash: null },
+  ])('不扩展非创建 key 或带 registry 字段的大小写规则：%j', (fields) => {
+    const result = parseTemplateImportText(JSON.stringify({ version: '1.0.0', description: 'd', ...fields }));
+    expect(result).toMatchObject({ ok: false, issues: expect.arrayContaining([{ code: 'nameInvalid', params: { value: fields.name } }]) });
   });
 
   it('非法 JSON → notJson；顶层非对象 → notObject', () => {
@@ -85,5 +121,13 @@ describe('previewTemplateConflicts — key 冲突预览', () => {
 
     const free = previewTemplateConflicts({ name: 'brand-new-key' }, existing);
     expect(free).toHaveLength(0);
+  });
+
+  it('冲突只匹配原 key，不折叠大小写', () => {
+    const mixed = [{ id: 'tpl-2', key: 'My-Key', name: 'Fixture' }];
+    expect(previewTemplateConflicts({ name: 'My-Key' }, mixed)).toEqual([
+      { type: 'key', key: 'My-Key', existingName: 'Fixture' },
+    ]);
+    expect(previewTemplateConflicts({ name: 'my-key' }, mixed)).toEqual([]);
   });
 });

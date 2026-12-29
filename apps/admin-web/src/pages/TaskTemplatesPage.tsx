@@ -101,9 +101,11 @@ function categoryLabel(category: string | null | undefined, t: TFn): string {
   return key ? t(key) : category;
 }
 
-/** 把模板 config 摘要成结构化片段（每段渲染在 nowrap span 内防数字断行）。 */
-function configSummary(config: Record<string, unknown>, t: TFn): string[] {
-  const bits: string[] = [];
+type ConfigSummaryBit = string | { prefix: string; entrypoint: string };
+
+/** 摘要保持数字与单位同排，只有实际入口路径允许在窄卡片内折行。 */
+function configSummary(config: Record<string, unknown>, t: TFn): ConfigSummaryBit[] {
+  const bits: ConfigSummaryBit[] = [];
   const trigger = config.triggerType as string | undefined;
   if (trigger) {
     let label = TRIGGER_LABEL(t)[trigger] || trigger;
@@ -123,9 +125,13 @@ function configSummary(config: Record<string, unknown>, t: TFn): string[] {
     const hasGlue =
       typeof config.glueSource === 'string' &&
       config.glueSource.trim().length > 0;
-    bits.push(
-      `${config.runtime} · ${hasGlue ? t('templates.config.glue') : (config.entrypoint ?? '—')}`,
-    );
+    const { entrypoint } = config;
+    const prefix = `${config.runtime} · `;
+    if (!hasGlue && typeof entrypoint === 'string' && entrypoint.trim()) {
+      bits.push({ prefix, entrypoint });
+    } else {
+      bits.push(`${prefix}${hasGlue ? t('templates.config.glue') : (entrypoint ?? '—')}`);
+    }
   }
   if (config.timeoutSeconds)
     bits.push(
@@ -432,7 +438,16 @@ export default function TaskTemplatesPage() {
                       ? summaryBits.map((bit, idx) => (
                           <span key={idx} style={{ whiteSpace: 'nowrap' }}>
                             {idx > 0 ? t('common.listSep.space') : ''}
-                            {bit}
+                            {typeof bit === 'string' ? (
+                              bit
+                            ) : (
+                              <>
+                                {bit.prefix}
+                                <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                                  {bit.entrypoint}
+                                </span>
+                              </>
+                            )}
                           </span>
                         ))
                       : '—'}

@@ -69,9 +69,11 @@ const makeTaskRepo = () => ({ findOne: jest.fn().mockResolvedValue(null) });
 describe("TaskTemplateService.importManifest —— 清单导入", () => {
   let svc: TaskTemplateService;
   let repo: ReturnType<typeof makeRepo>;
+  let createTask: jest.MockedFunction<TaskService["create"]>;
 
   beforeEach(async () => {
     repo = makeRepo();
+    createTask = jest.fn();
     const moduleRef = await Test.createTestingModule({
       providers: [
         TaskTemplateService,
@@ -79,7 +81,7 @@ describe("TaskTemplateService.importManifest —— 清单导入", () => {
         { provide: getRepositoryToken(Task), useValue: makeTaskRepo() },
         {
           provide: TaskService,
-          useValue: { create: jest.fn() },
+          useValue: { create: createTask },
         },
       ],
     }).compile();
@@ -87,7 +89,7 @@ describe("TaskTemplateService.importManifest —— 清单导入", () => {
   });
 
   // ── ① 正常导入：落库 + 内容锚 ────────────────────────────────────────
-  it("① 合法清单 ⇒ 落库一行（key=name、config 落 config 列、isOfficial=false）", async () => {
+  it("① 空入口清单 ⇒ 按原有 config 形状落库一行（key=name、isOfficial=false）", async () => {
     const res = await svc.importManifest(
       { ...VALID_MANIFEST, config: VALID_CONFIG },
       { id: 42, username: "alice" },
@@ -109,11 +111,106 @@ describe("TaskTemplateService.importManifest —— 清单导入", () => {
         },
       },
     });
+    expect(saved.config.metadata.skillManifest).not.toHaveProperty(
+      "entrypoints",
+    );
     expect(saved.isOfficial).toBe(false);
     // 属主键按 id 编码（R39-A1 同款）
     expect(saved.createdBy).toBe("user:42|alice");
     expect(res.configSource).toBe("request");
     expect(res.contentHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("按原顺序和字面值持久化非空入口声明，存储数组独立于请求和解析结果", async () => {
+    const entrypoints = Object.freeze([
+      "./docs/说明 file.txt",
+      "notes/intro.txt",
+      "./docs/说明 file.txt",
+    ]);
+    const config = Object.freeze({ triggerType: "manual" });
+    const result = await svc.importManifest({
+      ...VALID_MANIFEST,
+      entrypoints,
+      config,
+    });
+
+    expect(repo.save).toHaveBeenCalledTimes(1);
+    const saved = repo.save.mock.calls[0][0];
+    expect(result.manifest.entrypoints).toEqual(entrypoints);
+    expect(saved.config).toEqual({
+      ...config,
+      metadata: {
+        skillManifest: {
+          version: VALID_MANIFEST.version,
+          capabilities: VALID_MANIFEST.capabilities,
+          params: VALID_MANIFEST.params,
+          entrypoints,
+        },
+      },
+    });
+    const stored = saved.config.metadata.skillManifest.entrypoints;
+    expect(stored).not.toBe(entrypoints);
+    expect(stored).not.toBe(result.manifest.entrypoints);
+    result.manifest.entrypoints.push("notes/after-import.txt");
+    expect(stored).toEqual(entrypoints);
+    expect(config).not.toHaveProperty("metadata");
+  });
+
+  it("实例化不把清单入口和参数声明传入任务 DTO，保留执行 config 的入口和参数", async () => {
+    const config = {
+      triggerType: "manual",
+      entrypoint: "runtime/actual.txt",
+      params: { outDir: "business-value", count: 2 },
+    };
+    const imported = await svc.importManifest({
+      ...VALID_MANIFEST,
+      entrypoints: ["docs/declared.txt"],
+      config,
+    });
+    repo.findOne.mockResolvedValueOnce(imported.template);
+    const actor = { id: 42 };
+    const name = "实例化后的任务";
+
+    await svc.instantiate(imported.template.id, { name }, actor);
+
+    expect(createTask).toHaveBeenCalledTimes(1);
+    const [dto, user] = createTask.mock.calls[0];
+    expect({ ...dto }).toEqual({ ...config, name });
+    expect(dto).not.toHaveProperty("metadata");
+    expect(dto).not.toHaveProperty("entrypoints");
+    expect(user).toBe(actor);
+  });
+
+  it("导入普通自定义清单时保留 key 大小写，只有逐字相同才返回 409", async () => {
+    const raw = {
+      ...VALID_MANIFEST,
+      name: "Acme_Report-1",
+      config: { triggerType: "manual" },
+    };
+    const result = await svc.importManifest(raw);
+    expect(result.manifest.name).toBe(raw.name);
+    expect(repo.findOne).toHaveBeenLastCalledWith({ where: { key: raw.name } });
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ key: raw.name, isOfficial: false }),
+    );
+
+    const rows = new Map([[result.template.key, result.template]]);
+    repo.findOne.mockImplementation(
+      async ({ where: { key } }) => rows.get(key) ?? null,
+    );
+    await expect(svc.importManifest(raw)).rejects.toMatchObject({
+      status: 409,
+      errorCode: "TASK_TEMPLATE_KEY_EXISTS",
+      params: { key: raw.name },
+    });
+    expect(repo.save).toHaveBeenCalledTimes(1);
+
+    const variant = raw.name.toLowerCase();
+    await expect(
+      svc.importManifest({ ...raw, name: variant }),
+    ).resolves.toMatchObject({ template: { key: variant } });
+    expect(repo.findOne).toHaveBeenLastCalledWith({ where: { key: variant } });
+    expect(repo.save).toHaveBeenCalledTimes(2);
   });
 
   it("① 官方 key 且省略 config ⇒ 取官方常量（configSource=official）", async () => {
@@ -138,14 +235,25 @@ describe("TaskTemplateService.importManifest —— 清单导入", () => {
 
   // ── ② key 冲突 ⇒ 409 且不落库 ────────────────────────────────────────
   it("② key 已存在 ⇒ 409（TASK_TEMPLATE_KEY_EXISTS）且不落库", async () => {
-    repo.findOne.mockResolvedValue({
+    const existing = {
       id: "existing",
       key: "acme_report",
-    } as TaskTemplate);
+      config: { triggerType: "manual" },
+    };
+    repo.findOne.mockResolvedValue(existing);
 
     await expect(
-      svc.importManifest({ ...VALID_MANIFEST, config: VALID_CONFIG }),
-    ).rejects.toThrow(ConflictException);
+      svc.importManifest({
+        ...VALID_MANIFEST,
+        entrypoints: ["docs/declared.txt"],
+        config: VALID_CONFIG,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: "TASK_TEMPLATE_KEY_EXISTS",
+    });
+    expect(existing.config).toEqual({ triggerType: "manual" });
+    expect(repo.create).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalled();
   });
 
@@ -169,6 +277,99 @@ describe("TaskTemplateService.importManifest —— 清单导入", () => {
         config: VALID_CONFIG,
       }),
     ).rejects.toThrow(BadRequestException);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: "非数组", entrypoints: "docs/declared.txt" },
+    { label: "非字符串成员", entrypoints: [null] },
+    { label: "空白成员", entrypoints: [" "] },
+    { label: "空字节", entrypoints: ["docs/invalid\0.txt"] },
+    { label: "POSIX 绝对路径", entrypoints: ["/docs/declared.txt"] },
+    { label: "Windows 绝对路径", entrypoints: ["C:\\docs\\declared.txt"] },
+    { label: "正斜杠越界段", entrypoints: ["docs/../declared.txt"] },
+    { label: "反斜杠越界段", entrypoints: ["docs\\..\\declared.txt"] },
+  ])("③ 非法入口（$label）⇒ 400，未访问仓储", async ({ entrypoints }) => {
+    await expect(
+      svc.importManifest({
+        ...VALID_MANIFEST,
+        entrypoints,
+        config: VALID_CONFIG,
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      errorCode: "VALIDATION_FAILED",
+      params: { detail: expect.stringContaining("entrypoints") },
+    });
+    expect(repo.findOne).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "Acme.Report", config: {} },
+    { name: "_Acme-Report", config: {} },
+    { name: "Acme/Report", config: {} },
+    { name: "Acme-Report ", config: {} },
+    { name: "A".repeat(65), config: {} },
+    { name: "Acme-Report" },
+    { name: "Acme-Report", config: null },
+    { name: "Acme-Report", config: [] },
+    { name: "Acme-Report", config: {}, path: "templates/Acme-Report" },
+    { name: "Acme-Report", config: {}, path: "" },
+    { name: "Acme-Report", config: {}, contentHash: null },
+  ])("混合大小写不扩展原清单边界：%j", async (fields) => {
+    await expect(
+      svc.importManifest({ ...VALID_MANIFEST, ...fields }),
+    ).rejects.toMatchObject({
+      status: 400,
+      errorCode: "VALIDATION_FAILED",
+      params: { detail: expect.stringContaining("形状非法") },
+    });
+    expect(repo.findOne).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("registry path 与 contentHash 保持逐字对账，旧版小写点号也保留", () => {
+    const manifest = { ...VALID_MANIFEST, name: "acme.report" };
+    const entry = {
+      ...manifest,
+      path: "templates/acme.report",
+      contentHash: templateManifestContentHash(manifest),
+    };
+    expect(parseTemplateImportRequest(entry).manifest).toEqual(manifest);
+    expect(() =>
+      parseTemplateImportRequest({ ...entry, path: "templates/Acme.report" }),
+    ).toThrow(/目录名必须逐字等于/);
+    expect(() =>
+      parseTemplateImportRequest({
+        ...entry,
+        description: "Changed description",
+      }),
+    ).toThrow(/contentHash 与清单内容不一致/);
+
+    const mixed = { ...manifest, name: "Acme-Report" };
+    expect(() =>
+      parseTemplateImportRequest({
+        ...mixed,
+        config: {},
+        contentHash: templateManifestContentHash(mixed),
+      }),
+    ).toThrow(/形状非法/);
+  });
+
+  it("混合大小写不跳过原有 config 语义校验", async () => {
+    await expect(
+      svc.importManifest({
+        ...VALID_MANIFEST,
+        name: "Acme-Report",
+        config: { triggerType: "not_a_trigger" },
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      errorCode: "TASK_TEMPLATE_CONFIG_INVALID",
+    });
+    expect(repo.findOne).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalled();
   });
 

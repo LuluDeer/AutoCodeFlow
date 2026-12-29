@@ -26,7 +26,7 @@ export default {
   'templateImport.error.descriptionMissing': 'Missing description field',
   'templateImport.error.descriptionTooLong': 'Description must be at most {{max}} characters',
   'templateImport.error.nameBlank': 'name (template key) cannot be empty',
-  'templateImport.error.nameInvalid': 'Key "{{value}}" is invalid: start with a lowercase letter/digit; only lowercase letters, digits, dot, underscore, hyphen (≤63 chars)',
+  'templateImport.error.nameInvalid': 'Key "{{value}}" is invalid: use up to 64 characters, starting with a letter or digit. Use lowercase letters, digits, dots, underscores, or hyphens. Uppercase is allowed only with a config object, no path or contentHash, and no dots in the key.',
   'templateImport.error.nameMissing': 'Missing name (template key) field',
   'templateImport.error.notJson': 'The file is not valid JSON; please check the format',
   'templateImport.error.notObject': 'The top level must be a JSON object',

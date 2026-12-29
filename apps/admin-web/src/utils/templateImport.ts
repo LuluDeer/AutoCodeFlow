@@ -12,8 +12,10 @@ import type { TaskTemplate } from '../api/task-templates';
  * 后端**不覆盖**既有行。
  */
 
-/** 与后端 TEMPLATE_MANIFEST_NAME_RE 对齐（key 列 varchar(64) 唯一）。 */
+/** 仓库清单原有小写标识规则，与后端 TEMPLATE_MANIFEST_NAME_RE 对齐。 */
 export const TEMPLATE_MANIFEST_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** 与后端 CUSTOM_TEMPLATE_KEY_RE 对齐，只放行创建时已支持的大小写 key。 */
+const CUSTOM_TEMPLATE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /** 与后端 TEMPLATE_MANIFEST_VERSION_RE 对齐（语义化版本）。 */
 export const TEMPLATE_MANIFEST_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 export const TEMPLATE_DESCRIPTION_MAX = 500;
@@ -68,11 +70,16 @@ export function parseTemplateImportText(
   const issues: TemplateImportIssue[] = [];
 
   const name = raw.name;
+  const config = raw.config;
+  const isUnanchoredCustom = !('path' in raw) && !('contentHash' in raw) && isPlainObject(config);
   if (name === undefined || name === null) {
     issues.push({ code: 'nameMissing' });
   } else if (typeof name !== 'string' || name.trim() === '') {
     issues.push({ code: 'nameBlank' });
-  } else if (!TEMPLATE_MANIFEST_NAME_RE.test(name)) {
+  } else if (
+    !TEMPLATE_MANIFEST_NAME_RE.test(name) &&
+    !(isUnanchoredCustom && CUSTOM_TEMPLATE_KEY_RE.test(name))
+  ) {
     issues.push({ code: 'nameInvalid', params: { value: name } });
   }
 
@@ -92,7 +99,6 @@ export function parseTemplateImportText(
     issues.push({ code: 'descriptionTooLong', params: { max: String(TEMPLATE_DESCRIPTION_MAX) } });
   }
 
-  const config = raw.config;
   if (config !== undefined && !isPlainObject(config)) {
     issues.push({ code: 'configNotObject' });
   }

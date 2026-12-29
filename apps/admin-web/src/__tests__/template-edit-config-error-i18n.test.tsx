@@ -1,6 +1,5 @@
 /**
- * 模板编辑弹窗的 config 错误必须走本地化文案，不能把 V8 JSON.parse 的英文
- * SyntaxError.message 或硬编码英文 'config must be an object' 直接渲染给用户。
+ * 模板编辑弹窗的 config 错误走本地化文案；编辑初值只隐藏导入时的内部声明。
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -45,6 +44,29 @@ const TEMPLATE = {
   createdAt: '2026-10-22T00:00:00.000Z',
   updatedAt: '2026-10-22T00:00:00.000Z',
 } as TaskTemplate;
+
+const RUN_CONFIG = {
+  triggerType: 'fixed_rate',
+  fixedRate: 600,
+  runtime: 'node',
+  entrypoint: 'worker.js',
+  maxRetry: 0,
+  params: { choice: 'runtime', nested: { metadata: { skillManifest: 'ordinary value' } } },
+};
+const SKILL_MANIFEST = {
+  version: '2.3.4',
+  capabilities: ['filesystem'],
+  params: { choice: { type: 'string', default: 'declared' } },
+  entrypoints: ['declared.js'],
+};
+
+async function openConfigEditor(template: TaskTemplate) {
+  render(<TemplateEditModal open template={template} onClose={() => {}} onSaved={() => {}} />);
+  const dialog = await screen.findByRole('dialog');
+  const configInput = dialog.querySelector<HTMLTextAreaElement>('#configText');
+  if (!configInput) throw new Error('找不到 config 输入框');
+  return { dialog, configInput };
+}
 
 async function saveAndReadAlert(configText: string): Promise<string> {
   render(
@@ -121,5 +143,59 @@ describe('模板编辑 config 错误本地化', () => {
       );
     });
     expect(dialog.querySelector('.ant-alert')).toBeNull();
+  });
+
+  it.each([
+    { label: '普通模板', stored: RUN_CONFIG, editable: RUN_CONFIG },
+    {
+      label: '无内部声明的 metadata',
+      stored: { ...RUN_CONFIG, metadata: { label: 'keep' } },
+      editable: { ...RUN_CONFIG, metadata: { label: 'keep' } },
+    },
+    {
+      label: '导入模板（移除空包装）',
+      stored: { ...RUN_CONFIG, metadata: { skillManifest: SKILL_MANIFEST } },
+      editable: RUN_CONFIG,
+    },
+    {
+      label: '导入模板（保留旁支）',
+      stored: { ...RUN_CONFIG, metadata: { label: 'keep', skillManifest: SKILL_MANIFEST } },
+      editable: { ...RUN_CONFIG, metadata: { label: 'keep' } },
+    },
+  ])('$label 打开后直接提交 textarea 所示的 config', async ({ stored, editable }) => {
+    const template = { ...TEMPLATE, config: structuredClone(stored) };
+    vi.mocked(taskTemplatesApi.update).mockResolvedValue(template);
+    const { dialog, configInput } = await openConfigEditor(template);
+    expect(JSON.parse(configInput.value)).toEqual(editable);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => {
+      expect(taskTemplatesApi.update).toHaveBeenCalledWith(TEMPLATE.id, {
+        name: TEMPLATE.name,
+        description: TEMPLATE.description,
+        category: TEMPLATE.category,
+        config: editable,
+      });
+    });
+    expect(template.config).toEqual(stored);
+  });
+
+  it('用户在导入模板中手写 metadata 或未知字段时，原样提交给后端校验', async () => {
+    const template = { ...TEMPLATE, config: { ...RUN_CONFIG, metadata: { skillManifest: SKILL_MANIFEST } } };
+    vi.mocked(taskTemplatesApi.update).mockResolvedValue(template);
+    const { dialog, configInput } = await openConfigEditor(template);
+    const editedConfig = {
+      ...RUN_CONFIG,
+      metadata: { skillManifest: { version: '9.0.0' } },
+      unknownField: 'synthetic input',
+    };
+    fireEvent.change(configInput, { target: { value: JSON.stringify(editedConfig) } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => {
+      expect(taskTemplatesApi.update).toHaveBeenCalledWith(
+        TEMPLATE.id,
+        expect.objectContaining({ config: editedConfig }),
+      );
+    });
   });
 });

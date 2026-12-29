@@ -56,6 +56,27 @@ export interface TemplateRequester extends TemplateOwnerRef {
   role?: UserRole;
 }
 
+function ownPlainObject(
+  parent: unknown,
+  key: string,
+): Record<string, unknown> | undefined {
+  if (
+    typeof parent !== "object" ||
+    parent === null ||
+    !Object.prototype.hasOwnProperty.call(parent, key)
+  ) {
+    return undefined;
+  }
+  const value = (parent as Record<string, unknown>)[key];
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
 /**
  * CORE-03：任务模板 CRUD。官方模板（迁移 seed，isOfficial=true）只读；
  * 自定义模板由已登录用户创建、仅自定义可删。config 落库前用 CreateTaskDto
@@ -146,10 +167,9 @@ export class TaskTemplateService {
   }
 
   /**
-   * 清单导入时保留声明元数据（version/capabilities/params），不新增迁移：
-   * 这些字段没有独立列，也不塞进 CreateTaskDto 白名单字段（config.params 等
-   * 会改变实例化后的任务执行参数）。统一落在 config.metadata.skillManifest，
-   * 供审计/展示读取；instantiate 时剥离该键，实例化行为逐字节不变。
+   * 清单导入时将声明元数据保存在 config.metadata.skillManifest，不新增迁移。
+   * entrypoints 只复制非空数组；空数组沿用既有存储形状。声明不写入执行字段
+   * （如 config.entrypoint / config.params），instantiate 时剥离整个 skillManifest。
    *
    * 已有 config.metadata（显式 config）时保留其原有内容，仅覆盖本键。
    */
@@ -167,6 +187,9 @@ export class TaskTemplateService {
       version: manifest.version,
       capabilities: manifest.capabilities,
       params: manifest.params,
+      ...(manifest.entrypoints.length > 0
+        ? { entrypoints: [...manifest.entrypoints] }
+        : {}),
     };
     return { ...config, metadata };
   }
@@ -188,12 +211,10 @@ export class TaskTemplateService {
    *
    * 落库字段全部是既有列（key/name/description/category/config/isOfficial/
    * createdBy，见 `entities/task-template.entity.ts`）。清单的 version /
-   * capabilities / params 是**声明元数据**，本表没有列，也不塞进 CreateTaskDto
-   * 白名单字段（config.params/defaultParams 会改变实例化后的任务执行参数）——
-   * 统一保存在 config.metadata.skillManifest（CreateTaskDto 校验之后附着），
-   * 供审计/展示读取；instantiate 时剥离，执行语义不受影响。entrypoints 的事实源
-   * 仍是 `docs/skills/registry.json`，落库侧另留内容锚（审计 detail 的
-   * contentHash）供对账。要「无损保存整份清单」才需要加列，那是另一件事。
+   * capabilities / params / 非空 entrypoints 是**声明元数据**，统一保存在
+   * config.metadata.skillManifest（CreateTaskDto 校验之后附着）。供展示和导出读取；
+   * instantiate 时剥离，不影响任务执行。官方 registry 仍由仓库清单生成，审计
+   * detail 的 contentHash 仍按清单计算，用于对账。
    *
    * key 冲突即拒（409，复用既有 `TASK_TEMPLATE_KEY_EXISTS`）：导入是**幂等语义
    * 的创建**，不是 upsert——覆盖既有行会静默改掉别人正在用的模板。并发窗口里
@@ -303,8 +324,8 @@ export class TaskTemplateService {
    * 权限口径与 `remove` 完全一致（官方只读、属主或 ADMIN、历史行仅 ADMIN），
    * 抽到 `assertMutable` 复用，避免「可删不可改 / 可改不可删」的口径裂缝。
    * `key / isOfficial / createdBy` 不在可编辑集合内（见 UpdateTaskTemplateDto
-   * 头注）。`config` 整体替换并走 CreateTaskDto 子集校验；`description / category`
-   * 传 null 清空。
+   * 头注）。业务 `config` 整体替换并走 CreateTaskDto 子集校验，只保留旧行的
+   * 内部清单声明；`description / category` 传 null 清空。
    */
   async update(
     id: string,
@@ -315,7 +336,13 @@ export class TaskTemplateService {
     this.assertMutable(tpl, requester);
 
     if (dto.config !== undefined) {
-      tpl.config = await assertValidTaskTemplateConfig(dto.config);
+      const config = await assertValidTaskTemplateConfig(dto.config);
+      // 与导入一致，先校验业务字段，再附上内部声明；声明只从原行读取。
+      const metadata = ownPlainObject(tpl.config, "metadata");
+      const skillManifest = ownPlainObject(metadata, "skillManifest");
+      tpl.config = skillManifest
+        ? { ...config, metadata: { skillManifest } }
+        : config;
     }
     if (dto.name !== undefined) {
       tpl.name = dto.name.trim();
@@ -328,7 +355,7 @@ export class TaskTemplateService {
     }
     // adr-026-exempt: 模板仅属主可编辑（上方 assertMutable 已校验）；模板无状态机/执行状态列，
     // 同一模板的并发编辑至多 last-write-wins，不会覆盖任务终态或执行状态。
-    return this.repo.save(tpl);
+    return this.sanitizeRead(await this.repo.save(tpl));
   }
 
   async remove(id: string, requester: TemplateRequester): Promise<void> {

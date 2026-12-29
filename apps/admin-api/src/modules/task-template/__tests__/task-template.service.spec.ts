@@ -422,6 +422,81 @@ describe("TaskTemplateService.update（P1-5 模板编辑闭环）", () => {
     expect(updated.config.entrypoint).toBe("old.js");
   });
 
+  it("整体替换业务 config，只保留原行的清单声明", async () => {
+    const skillManifest = {
+      version: "2.4.1",
+      capabilities: ["filesystem"],
+      params: { outDir: { type: "string", default: "reports" } },
+      entrypoints: ["docs/example.txt"],
+    };
+    const tpl = owned({
+      config: {
+        triggerType: "fixed_rate",
+        fixedRate: 60,
+        params: { oldValue: 1 },
+        metadata: { skillManifest, oldSibling: true },
+      },
+    });
+    const config = { triggerType: "manual", params: { newValue: 2 } };
+    const replacement = { ...config, metadata: { skillManifest } };
+    repo.findOne.mockResolvedValue(tpl);
+
+    const updated = await svc.update("c-1", { config }, owner);
+
+    expect(repo.save).toHaveBeenCalledTimes(1);
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ config: replacement }),
+    );
+    expect(updated.config).toStrictEqual(replacement);
+    expect(config).toStrictEqual({
+      triggerType: "manual",
+      params: { newValue: 2 },
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["没有 marker", { metadata: { oldSibling: true } }],
+    [
+      "metadata 继承自原型",
+      Object.setPrototypeOf({}, { metadata: { skillManifest: {} } }),
+    ],
+    [
+      "marker 继承自原型",
+      { metadata: Object.setPrototypeOf({}, { skillManifest: {} }) },
+    ],
+    ["metadata 是数组", { metadata: [{ skillManifest: {} }] }],
+    ["marker 是数组", { metadata: { skillManifest: [] } }],
+    ["marker 是 null", { metadata: { skillManifest: null } }],
+    ["marker 是标量", { metadata: { skillManifest: "legacy" } }],
+    ["marker 不是普通对象", { metadata: { skillManifest: new Date(0) } }],
+  ])("%s：仍整体替换为提交的业务 config", async (_label, oldFields) => {
+    const oldConfig = Object.assign(oldFields, { triggerType: "manual" });
+    repo.findOne.mockResolvedValue(owned({ config: oldConfig }));
+    const config = { triggerType: "manual", entrypoint: "new.js" };
+
+    expect((await svc.update("c-1", { config }, owner)).config).toBe(config);
+    expect(repo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("拒绝请求携带 metadata.skillManifest，即使与原行声明一致", async () => {
+    const config = {
+      triggerType: "manual",
+      metadata: { skillManifest: { version: "1.0.0" } },
+    };
+    const tpl = owned({ config });
+    repo.findOne.mockResolvedValue(tpl);
+
+    await expect(
+      svc.update("c-1", { config, description: "不应更新" }, owner),
+    ).rejects.toMatchObject({
+      errorCode: "TASK_TEMPLATE_CONFIG_INVALID",
+      params: { detail: "metadata: property metadata should not exist" },
+    });
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(tpl.config).toBe(config);
+    expect(tpl.description).not.toBe("不应更新");
+  });
+
   it("description / category 传 null → 清空", async () => {
     const tpl = owned({ description: "x", category: "y" });
     repo.findOne.mockResolvedValue(tpl);

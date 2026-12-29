@@ -6,7 +6,7 @@
  *
  * 本档断言：
  *  - 三条写路径（create / importManifest / update）含 secrets 或 /secret/i 键 → 400 且零写入；
- *  - 存量带 secrets 的 config 在 findAll / findOne / getTemplateConfig / instantiate 不泄漏明文；
+ *  - 存量带 secrets 的 config 在读取、实例化和更新响应中不泄漏明文；
  *  - 实例化请求体显式携带 secrets 仍可走任务域加密路径（不误伤正常任务凭据）。
  */
 import { Test } from "@nestjs/testing";
@@ -191,6 +191,56 @@ describe("A7 · 存量明文 config 的读面与实例化收口", () => {
     }
     // 不把脱敏结果回写数据库（避免破坏存量真实凭据）。
     expect(h.store.get(tpl.id)?.config).toEqual(LEGACY_CONFIG);
+  });
+
+  it("仅更新说明：保存原配置，响应与现有读面使用同一脱敏投影", async () => {
+    const h = await makeService();
+    const tpl = h.seed({ config: LEGACY_CONFIG });
+
+    const updated = await h.svc.update(
+      tpl.id,
+      { description: "新说明" },
+      alice,
+    );
+
+    expect(h.repo.save).toHaveBeenCalledTimes(1);
+    expect(h.store.get(tpl.id)?.config).toBe(LEGACY_CONFIG);
+    expect(h.store.get(tpl.id)?.description).toBe("新说明");
+    expect(updated).toEqual(await h.svc.findOne(tpl.id));
+    expect(updated.config).not.toHaveProperty("secrets");
+  });
+
+  it("替换业务配置保留旧声明原值，但不在更新响应回显敏感形态键", async () => {
+    const h = await makeService();
+    const skillManifest = {
+      version: "1.0.0",
+      capabilities: [],
+      params: {
+        exampleSecret: { type: "string", default: "synthetic-placeholder" },
+        scope: { type: "string" },
+      },
+    };
+    const tpl = h.seed({
+      config: { ...LEGACY_CONFIG, metadata: { skillManifest } },
+    });
+
+    const updated = await h.svc.update(tpl.id, { config: VALID_CONFIG }, alice);
+
+    expect(h.repo.save).toHaveBeenCalledTimes(1);
+    expect(h.store.get(tpl.id)?.config).toStrictEqual({
+      ...VALID_CONFIG,
+      metadata: { skillManifest },
+    });
+    expect(updated.config).toStrictEqual({
+      ...VALID_CONFIG,
+      metadata: {
+        skillManifest: {
+          version: "1.0.0",
+          capabilities: [],
+          params: { scope: { type: "string" } },
+        },
+      },
+    });
   });
 
   it("instantiate 不继承存量模板 secrets；请求体显式 secrets 仍交任务域加密", async () => {

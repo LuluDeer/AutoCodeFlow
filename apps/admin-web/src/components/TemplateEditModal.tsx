@@ -3,6 +3,7 @@ import { Alert, Button, Form, Input, Modal, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { taskTemplatesApi, type TaskTemplate } from '../api/task-templates';
 import { showApiError } from '../utils/error';
+import { splitStoredTemplateConfig } from '../utils/templateConfig';
 import '../i18n';
 
 const { Text } = Typography;
@@ -47,12 +48,13 @@ export default function TemplateEditModal({
 
   // destroyOnHidden + preserve=false：每次打开都重新挂载 Form，初始值在挂载时
   // 由 initialValues 带入（弹窗未连接时 setFieldsValue 会落空，见既有 use 弹窗注释）。
+  // 只投影读取的模板，不清洗用户输入；后端仍负责拒绝手写 metadata 和非法字段。
   const initialValues = template
     ? {
         name: template.name,
         description: template.description ?? '',
         category: template.category ?? '',
-        configText: JSON.stringify(template.config ?? {}, null, 2),
+        configText: JSON.stringify(splitStoredTemplateConfig(template.config ?? {}).config, null, 2),
       }
     : undefined;
 

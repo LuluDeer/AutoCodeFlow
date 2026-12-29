@@ -12,11 +12,12 @@ import RawParamsEditor from './template-use/RawParamsEditor';
 import './template-use/template-use-dialog.css';
 import {
   buildInstantiateOverlay,
-  initialParamValue,
+  buildStructuredParamInitialValues,
+  buildStructuredParamOverlay,
   normalizeParam,
   readManifestParams,
-  type ManifestParam,
-  type SupportedParamType,
+  readStoredTemplateParams,
+  type ManifestParamEntry,
 } from './template-use/manifestParams';
 
 /** 与 admin-api `TASK_NAME_MAX_LENGTH` 对齐（DB varchar(255)，按码点计）。 */
@@ -41,8 +42,6 @@ interface TemplateUseDialogProps {
   onCreated: (id: string, name: string) => void;
 }
 
-type ParamEntry = { name: string; param: ManifestParam; type: SupportedParamType };
-
 /** 「使用模板」：采集任务名 + 清单声明的 params，实例化时以 body overlay 透传。 */
 export default function TemplateUseDialog({ template, onClose, onCreated }: TemplateUseDialogProps) {
   const { t } = useTranslation();
@@ -54,25 +53,28 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
   const submittingRef = useRef(false);
 
   const manifestParams = useMemo(() => readManifestParams(template?.config), [template]);
-  const entries = useMemo<ParamEntry[]>(() => {
+  const entries = useMemo<ManifestParamEntry[]>(() => {
     if (!manifestParams) return [];
     return Object.entries(manifestParams)
       .map(([name, param]) => ({ name, param, type: normalizeParam(name, param) }))
-      .filter((entry): entry is ParamEntry => entry.type !== null);
+      .filter((entry): entry is ManifestParamEntry => entry.type !== null);
   }, [manifestParams]);
   const useRawEditor = !!manifestParams && entries.length === 0;
+  const storedParams = useMemo(
+    () => entries.length > 0 ? readStoredTemplateParams(template?.config) : {},
+    [entries.length, template],
+  );
 
   // destroyOnHidden + preserve=false：每次打开都重新挂载 Form，默认任务名/参数在
   // 挂载期由 initialValues 带入。弹窗未连接时在 useEffect 里 setFieldsValue 会落空：
   // 输入框内部态不同步，真实浏览器上可见空值（jsdom 按 React prop 直写 DOM，测不出）。
   // 与 TemplateEditModal 同款初始化口径。
-  const paramDefaults = useMemo(() => {
-    const defaults: Record<string, unknown> = {};
-    for (const entry of entries) defaults[entry.name] = initialParamValue(entry.param, entry.type);
-    return defaults;
-  }, [entries]);
+  const paramInitialValues = useMemo(
+    () => buildStructuredParamInitialValues(entries, storedParams),
+    [entries, storedParams],
+  );
   const initialValues: { name: string; params?: Record<string, unknown> } = template
-    ? { name: defaultTaskName(template.name), params: paramDefaults }
+    ? { name: defaultTaskName(template.name), params: paramInitialValues }
     : { name: '', params: {} };
 
   // 原始 JSON 编辑器的文本/错误随模板切换复位；表单默认值走上面的 initialValues。
@@ -126,7 +128,12 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
       const name = (values.name ?? '').trim();
       if (!name) return;
 
-      const params = useRawEditor ? parseRawParams() : (values.params ?? {});
+      const params = useRawEditor ? parseRawParams() : buildStructuredParamOverlay(
+        entries,
+        storedParams,
+        values.params,
+        (paramName) => form.isFieldTouched(['params', paramName]),
+      );
       if (!params) return;
 
       setSubmitting(true);
