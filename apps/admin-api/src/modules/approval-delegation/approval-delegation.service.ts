@@ -8,9 +8,17 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
 import type { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
 import type { NotificationSeverity } from "../notification-prefs/entities/notification-deferred-item.entity";
+import { ProjectMember } from "../project/entities/project-member.entity";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { User, UserRole } from "../users/entities/user.entity";
 import { ApprovalDelegationError } from "./approval-delegation.errors";
+import {
+  assertNoDelegationAuthorityDowngrade,
+  assertNoDelegationCycle,
+  isDelegationEffectiveAt,
+  type DelegationAuthoritySnapshot,
+  type DelegationProjectRole,
+} from "./reporting-line-guard.util";
 import {
   ApprovalDelegation,
   type ApprovalDelegationSource,
@@ -136,6 +144,11 @@ export class ApprovalDelegationService {
     // ARCH-31 §5：多副本下仅 cron Leader 执行；@Global 恒提供，@Optional 兼容单测。
     @Optional()
     private readonly leaderGate: LeaderGateService | null = null,
+    // 只读实体：项目角色比较（汇报线最小约束）。@Optional 置尾——既有单测 / 极简
+    // 装配没有注册该仓储时跳过项目角色比较（结果按 incomparable 处理，不误伤）。
+    @Optional()
+    @InjectRepository(ProjectMember)
+    private readonly projectMembers: Repository<ProjectMember> | null = null,
   ) {}
 
   // ── 读面 ──────────────────────────────────────────────────────────────────
@@ -197,10 +210,11 @@ export class ApprovalDelegationService {
     const source = query.source;
     const matched = rows.filter(
       (row) =>
-        !source ||
-        source === "all" ||
-        row.sourceScope === source ||
-        row.sourceScope === "all",
+        isDelegationEffectiveAt(row, at) &&
+        (!source ||
+          source === "all" ||
+          row.sourceScope === source ||
+          row.sourceScope === "all"),
     );
     matched.sort(
       (a, b) =>
@@ -225,7 +239,7 @@ export class ApprovalDelegationService {
   ): Promise<EffectiveDelegationRecord[]> {
     const delegateUserId = String(userId).trim();
     if (!delegateUserId) return [];
-    const rows = await this.delegations.find({
+    const queried = await this.delegations.find({
       where: {
         delegateUserId,
         enabled: true,
@@ -233,6 +247,9 @@ export class ApprovalDelegationService {
         endsAt: MoreThan(at),
       },
     });
+    // 防御性二次过滤：过期 / 未开始 / 已停用的行绝不进入 EffectiveDelegationRecord
+    // （DB 谓词之外的仓储替身 / 未来其它读路径同样被收口）。
+    const rows = queried.filter((row) => isDelegationEffectiveAt(row, at));
     if (rows.length === 0) return [];
     rows.sort(
       (a, b) =>
@@ -240,7 +257,14 @@ export class ApprovalDelegationService {
         b.createdAt.getTime() - a.createdAt.getTime(),
     );
     const meta = await this.resolveUserMeta(rows);
-    return rows.map((row) => this.toEffectiveRecord(row, meta));
+    // 已知停用的任一方不进入生效委托；meta 缺席（查询失败 / 不可解析 id）保持原样。
+    return rows
+      .filter(
+        (row) =>
+          meta.get(row.delegatorUserId)?.isActive !== false &&
+          meta.get(row.delegateUserId)?.isActive !== false,
+      )
+      .map((row) => this.toEffectiveRecord(row, meta));
   }
 
   /**
@@ -262,14 +286,19 @@ export class ApprovalDelegationService {
     });
     const matched = rows.filter(
       (row) =>
-        source === "all" ||
-        row.sourceScope === "all" ||
-        row.sourceScope === source,
+        isDelegationEffectiveAt(row, at) &&
+        (source === "all" ||
+          row.sourceScope === "all" ||
+          row.sourceScope === source),
     );
     if (matched.length === 0) return [];
     const meta = await this.resolveUserMeta(matched);
     return matched
-      .filter((row) => meta.get(row.delegateUserId)?.isActive !== false)
+      .filter(
+        (row) =>
+          meta.get(row.delegatorUserId)?.isActive !== false &&
+          meta.get(row.delegateUserId)?.isActive !== false,
+      )
       .map((row) => this.toEffectiveRecord(row, meta));
   }
 
@@ -291,7 +320,20 @@ export class ApprovalDelegationService {
     const sourceScope: ApprovalDelegationSource = dto.sourceScope ?? "all";
     const window = this.parseWindow(dto.startsAt, dto.endsAt);
     this.assertDistinctUsers(delegatorUserId, delegateUserId);
-    await this.assertActiveUsers(delegatorUserId, delegateUserId);
+    const { delegator, delegate } = await this.assertActiveUsers(
+      delegatorUserId,
+      delegateUserId,
+    );
+    await this.assertReportingLineGuard({
+      delegator,
+      delegate,
+      delegatorUserId,
+      delegateUserId,
+      sourceScope,
+      startsAt: window.startsAt,
+      endsAt: window.endsAt,
+      checkCycle: true,
+    });
     await this.assertNoOverlap({
       delegatorUserId,
       sourceScope,
@@ -347,7 +389,23 @@ export class ApprovalDelegationService {
     );
 
     this.assertDistinctUsers(row.delegatorUserId, delegateUserId);
-    await this.assertActiveUsers(row.delegatorUserId, delegateUserId);
+    const { delegator, delegate } = await this.assertActiveUsers(
+      row.delegatorUserId,
+      delegateUserId,
+    );
+    const nextEnabled = dto.enabled ?? row.enabled;
+    await this.assertReportingLineGuard({
+      delegator,
+      delegate,
+      delegatorUserId: row.delegatorUserId,
+      delegateUserId,
+      sourceScope,
+      startsAt: window.startsAt,
+      endsAt: window.endsAt,
+      excludeId: row.id,
+      // 停用态更新不可能让新边生效；只有更新后仍启用才做环检测。
+      checkCycle: nextEnabled === true,
+    });
     await this.assertNoOverlap({
       delegatorUserId: row.delegatorUserId,
       sourceScope,
@@ -527,12 +585,102 @@ export class ApprovalDelegationService {
   private async assertActiveUsers(
     delegatorUserId: string,
     delegateUserId: string,
-  ): Promise<void> {
+  ): Promise<{ delegator: User; delegate: User }> {
     const delegator = await this.findActiveUser(delegatorUserId);
     const delegate = await this.findActiveUser(delegateUserId);
     if (!delegator || !delegate) {
       throw new ApprovalDelegationError("APPROVAL_DELEGATION_USER_INVALID");
     }
+    return { delegator, delegate };
+  }
+
+  /**
+   * 汇报线 / 越级 / 成环最小约束（可证伪口径）：
+   *  - 平台角色（ADMIN > USER）或共同项目角色（viewer < editor < admin）
+   *    确定更高时，拒绝向下级委托；角色不可比时不拦截；
+   *  - 新增边若在「启用 + 时间窗相交 + 来源相交」的既有委托里形成回环则拒绝。
+   * 拒绝只发生在写前，被拒的委托不会落库。
+   */
+  private async assertReportingLineGuard(input: {
+    delegator: User;
+    delegate: User;
+    delegatorUserId: string;
+    delegateUserId: string;
+    sourceScope: ApprovalDelegationSource;
+    startsAt: Date;
+    endsAt: Date;
+    excludeId?: string;
+    checkCycle: boolean;
+  }): Promise<void> {
+    const projectRoles = await this.loadProjectRoles([
+      input.delegator,
+      input.delegate,
+    ]);
+    const delegatorSnapshot: DelegationAuthoritySnapshot = {
+      userId: input.delegatorUserId,
+      role: input.delegator.role,
+      projectRoles: projectRoles.get(input.delegator.id) ?? [],
+    };
+    const delegateSnapshot: DelegationAuthoritySnapshot = {
+      userId: input.delegateUserId,
+      role: input.delegate.role,
+      projectRoles: projectRoles.get(input.delegate.id) ?? [],
+    };
+    const relation = assertNoDelegationAuthorityDowngrade({
+      delegator: delegatorSnapshot,
+      delegate: delegateSnapshot,
+    });
+    if (relation === "incomparable") {
+      this.logger.debug(
+        `approval delegation authority incomparable (allowed): delegator=${input.delegatorUserId} delegate=${input.delegateUserId}`,
+      );
+    }
+
+    if (!input.checkCycle) return;
+    const edges = await this.delegations.find({
+      where: {
+        enabled: true,
+        startsAt: LessThan(input.endsAt),
+        endsAt: MoreThan(input.startsAt),
+      },
+    });
+    assertNoDelegationCycle({
+      delegatorUserId: input.delegatorUserId,
+      delegateUserId: input.delegateUserId,
+      sourceScope: input.sourceScope,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      edges,
+      excludeId: input.excludeId,
+    });
+  }
+
+  /** 读取双方在 project_members 的角色（只读；缺席 / 失败 → 空 Map = 不可比）。 */
+  private async loadProjectRoles(
+    users: readonly User[],
+  ): Promise<Map<number, DelegationProjectRole[]>> {
+    const out = new Map<number, DelegationProjectRole[]>();
+    if (!this.projectMembers) return out;
+    const ids = [...new Set(users.map((u) => u.id))].filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
+    if (ids.length === 0) return out;
+    try {
+      const rows = await this.projectMembers.find({
+        where: { userId: In(ids) },
+      });
+      for (const row of rows) {
+        const list = out.get(row.userId) ?? [];
+        list.push({ projectId: row.projectId, role: row.role });
+        out.set(row.userId, list);
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `load project roles for delegation guard failed (incomparable): ${String(err)}`,
+      );
+      return new Map();
+    }
+    return out;
   }
 
   private async findActiveUser(userId: string): Promise<User | null> {
