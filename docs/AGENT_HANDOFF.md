@@ -14,6 +14,13 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-29 · 候选包转应用闭环与部署审批 SLA 催办）
+
+- **候选包 → 应用**：`POST /api/applications/from-candidate-package`（ADMIN）把 `executor_packages` 的候选包 zip **复制**（不移动/删除源包）到应用内容寻址目录，按名 upsert 并回填 manifest 的 `entrypoint`/`runtime`、记录版本快照；安全闸包括 UUID 形态、上传根真实路径包含断言（realpath 二次校验）、200MB 上限与 zip 魔数。SOP 指派页对 ADMIN 提供「转为应用」二次确认与直达新应用链接（明确不自动部署）。真机 API 实测 201 + packageUrl + manifest.yaml 回填 + 同名 upsert 复用 id + 非 ADMIN 403；openapi.json / api-types / 英文映射同步更新。
+- **部署审批 SLA 催办**：核实 `approval_escalation_events.source` 与 `user_notification.kind` 均无 DB CHECK（此前跳过为误判），`APPROVAL_RULE_SOURCES` 纳入 `app_deployment`；催办扫描新增第 4 源，责任人 = 活跃 ADMIN ∪ 目标执行器绑定用户，委托代办仍不覆盖部署审批（保留设备归属与第二人规则）；规则弹窗补「应用部署审批」选项。真机 API 实测新建 `source=app_deployment` 规则 201。
+- **生成物与契约守卫**：补 `ExecutorBindableResponseDto` 使响应 schema 覆盖率无倒退；bindable/任务模板清单类型改为合同派生、`LoadInboxOptions` 按视图模型登记 allowlist，`check-openapi-response-schema`、`check-web-type-drift`、`check-consumer-routes`、`i18n-key-check` 全通过。
+- 提交：`9f1c3ffe2`（候选包转应用）、`82b8a9728`（部署审批 SLA 催办）。验收级别：真机 API + 单测/内存替身 + 生成物守卫；未跑 compose 全栈冒烟与真浏览器 SOP 弹窗（组件级单测覆盖）。
+
 ## 本次交接（2026-12-29 · 分提交落地与发版级验收）
 
 - 四轮改动已拆成 6 个提交：`66b9150bf`（任务/Agent 读面与死锁）、`1252dcf0f`（危险操作/错误态/审批过期/SOP 候选包）、`5415eb5b3`（桌面 skill 与制作规范、manifest.yaml 兼容）、`d33c3095b`（应用分享/项目归属/执行器绑定/审批中心/执行器属主权限）、`fb2336055`（交接文档）、`d7c9e0955`（i18n 重复键/孤儿键/审计超时标签）。
