@@ -260,6 +260,29 @@ describe("EmployeeOnboardingService.applyDraft", () => {
     expect(employees.create).not.toHaveBeenCalled();
   });
 
+  it("marks expired tokens with params.reason=DRAFT_EXPIRED and tampered ones DRAFT_INVALID", async () => {
+    const { service, employees } = makeService();
+    const draft = await service.createDraft({ description: DESCRIPTION });
+    const payload = verifyOnboardingDraftToken(draft.draftId, SECRET);
+    const expired = signOnboardingDraftToken(
+      { ...(payload as NonNullable<typeof payload>), exp: Date.now() - 1 },
+      SECRET,
+    );
+    await expect(service.applyDraft(expired, {}, USER)).rejects.toMatchObject({
+      errorCode: "VALIDATION_FAILED",
+      params: { reason: "DRAFT_EXPIRED" },
+    });
+    const [body, sig] = draft.draftId.split(".");
+    const flipped = sig.endsWith("A") ? "B" : "A";
+    await expect(
+      service.applyDraft(`${body}.${sig.slice(0, -1)}${flipped}`, {}, USER),
+    ).rejects.toMatchObject({
+      errorCode: "VALIDATION_FAILED",
+      params: { reason: "DRAFT_INVALID" },
+    });
+    expect(employees.create).not.toHaveBeenCalled();
+  });
+
   it("rejects with zero writes when a draft capability no longer exists", async () => {
     const first = makeService();
     const draft = await first.service.createDraft({ description: DESCRIPTION });

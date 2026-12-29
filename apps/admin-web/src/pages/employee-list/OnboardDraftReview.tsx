@@ -16,10 +16,17 @@ export interface OnboardDraftReviewProps {
   acceptedKeys: string[];
   applying: boolean;
   applyError: boolean;
+  /** apply 因草稿过期失败（后端 params.reason === DRAFT_EXPIRED）→ 给「重新生成草稿」恢复入口。 */
+  draftExpired?: boolean;
+  /** 正在按原描述重新生成草稿。 */
+  regenerating?: boolean;
+  /** 重新生成草稿失败（可再试）。 */
+  regenerateError?: boolean;
   onNameChange: (value: string) => void;
   onAcceptedChange: (keys: string[]) => void;
   onBack: () => void;
   onApply: () => void;
+  onRegenerate?: () => void;
 }
 
 export default function OnboardDraftReview({
@@ -29,10 +36,14 @@ export default function OnboardDraftReview({
   acceptedKeys,
   applying,
   applyError,
+  draftExpired = false,
+  regenerating = false,
+  regenerateError = false,
   onNameChange,
   onAcceptedChange,
   onBack,
   onApply,
+  onRegenerate,
 }: OnboardDraftReviewProps) {
   const { t } = useTranslation();
   const sourceHint = draft.source === 'heuristic'
@@ -145,6 +156,33 @@ export default function OnboardDraftReview({
         )}
       </div>
 
+      {draftExpired && (
+        <Alert
+          type="warning"
+          showIcon
+          data-testid="onboard-draft-expired"
+          title={t('employeeOnboarding.draftExpired.title')}
+          action={
+            <Button
+              data-testid="onboard-regenerate"
+              size="small"
+              loading={regenerating}
+              disabled={regenerating || applying}
+              onClick={onRegenerate}
+            >
+              {t('employeeOnboarding.action.regenerate')}
+            </Button>
+          }
+        />
+      )}
+      {regenerateError && (
+        <Alert
+          type="error"
+          showIcon
+          data-testid="onboard-regenerate-error"
+          title={t('employeeOnboarding.regenerateError')}
+        />
+      )}
       {applyError && (
         <Alert
           type="error"

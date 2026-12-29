@@ -15,6 +15,7 @@ import {
   buildOnboardingApplyPayload,
   normalizeOnboardingApplyResult,
   normalizeOnboardingDraft,
+  onboardingDraftErrorReason,
   type OnboardingDraft,
 } from '../onboardingTypes';
 
@@ -187,6 +188,98 @@ describe('OnboardEmployeeDrawer · 降级与错误态', () => {
     await screen.findByTestId('onboard-draft-card');
     expect(screen.getByTestId('onboard-draft-source').textContent).toContain('规则生成');
     expect(screen.getByTestId('onboard-source-hint')).toBeTruthy();
+  });
+});
+
+describe('OnboardEmployeeDrawer · 草稿过期恢复', () => {
+  const EXPIRED_ERR = {
+    errorCode: 'VALIDATION_FAILED',
+    message: '参数校验失败：draftId 已过期，请重新生成草稿',
+    params: { detail: 'draftId 已过期，请重新生成草稿', reason: 'DRAFT_EXPIRED' },
+  };
+
+  async function openReviewWithApplyFailure(err: unknown) {
+    mocks.applyOnboardingDraft.mockRejectedValueOnce(err);
+    renderDrawer();
+    fireEvent.change(screen.getByTestId('onboard-description'), {
+      target: { value: '每天早上 9 点总结告警' },
+    });
+    mocks.createOnboardingDraft.mockResolvedValue(DRAFT);
+    fireEvent.click(screen.getByTestId('onboard-generate'));
+    await screen.findByTestId('onboard-draft-card');
+    fireEvent.click(screen.getByTestId('onboard-apply'));
+  }
+
+  it('草稿过期时出现「重新生成草稿」按钮，点击后复用原描述重新生成并清除过期态', async () => {
+    mocks.createOnboardingDraft
+      .mockResolvedValueOnce(DRAFT)
+      .mockResolvedValueOnce({ ...DRAFT, draftId: 'eyJkIjoiMiJ9.sig-def', name: '告警日报员二号' });
+    await openReviewWithApplyFailure(EXPIRED_ERR);
+    expect(await screen.findByTestId('onboard-draft-expired')).toBeTruthy();
+    expect(screen.queryByTestId('onboard-apply-error')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('onboard-regenerate'));
+    await waitFor(() => expect(mocks.createOnboardingDraft).toHaveBeenCalledTimes(2));
+    expect(mocks.createOnboardingDraft).toHaveBeenLastCalledWith({
+      description: '每天早上 9 点总结告警',
+    });
+    await waitFor(() => expect(screen.queryByTestId('onboard-draft-expired')).toBeNull());
+    expect((screen.getByTestId('onboard-draft-name') as HTMLInputElement).value).toBe('告警日报员二号');
+    expect(screen.getByTestId('onboard-draft-card')).toBeTruthy();
+  });
+
+  it('重新生成失败时错误可见且可再试一次', async () => {
+    mocks.createOnboardingDraft
+      .mockResolvedValueOnce(DRAFT)
+      .mockRejectedValueOnce(new Error('网关超时'))
+      .mockResolvedValueOnce({ ...DRAFT, draftId: 'eyJkIjoiMyJ9.sig-ghi', name: '告警日报员三号' });
+    await openReviewWithApplyFailure(EXPIRED_ERR);
+    expect(await screen.findByTestId('onboard-draft-expired')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('onboard-regenerate'));
+    expect(await screen.findByTestId('onboard-regenerate-error')).toBeTruthy();
+    expect(screen.getByTestId('onboard-draft-expired')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('onboard-regenerate'));
+    await waitFor(() => expect(mocks.createOnboardingDraft).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByTestId('onboard-regenerate-error')).toBeNull());
+    expect(screen.queryByTestId('onboard-draft-expired')).toBeNull();
+  });
+
+  it('非过期错误不出现「重新生成草稿」按钮，保持原有错误展示', async () => {
+    await openReviewWithApplyFailure({
+      errorCode: 'VALIDATION_FAILED',
+      message: '参数校验失败：draftId 无效，请重新生成草稿',
+      params: { detail: 'draftId 无效，请重新生成草稿', reason: 'DRAFT_INVALID' },
+    });
+    expect(await screen.findByTestId('onboard-apply-error')).toBeTruthy();
+    expect(screen.queryByTestId('onboard-draft-expired')).toBeNull();
+    expect(screen.queryByTestId('onboard-regenerate')).toBeNull();
+  });
+});
+
+describe('onboardingDraftErrorReason 纯函数', () => {
+  it('只认 VALIDATION_FAILED + params.reason 的草稿错误，其余返回 null', () => {
+    expect(
+      onboardingDraftErrorReason({
+        errorCode: 'VALIDATION_FAILED',
+        params: { reason: 'DRAFT_EXPIRED' },
+      }),
+    ).toBe('DRAFT_EXPIRED');
+    expect(
+      onboardingDraftErrorReason({
+        response: { data: { errorCode: 'VALIDATION_FAILED', params: { reason: 'DRAFT_INVALID' } } },
+      }),
+    ).toBe('DRAFT_INVALID');
+    expect(onboardingDraftErrorReason({ errorCode: 'VALIDATION_FAILED', params: {} })).toBeNull();
+    expect(
+      onboardingDraftErrorReason({
+        errorCode: 'EMPLOYEE_CAPABILITY_NOT_FOUND',
+        params: { reason: 'DRAFT_EXPIRED' },
+      }),
+    ).toBeNull();
+    expect(onboardingDraftErrorReason(new Error('冲突'))).toBeNull();
+    expect(onboardingDraftErrorReason(null)).toBeNull();
   });
 });
 

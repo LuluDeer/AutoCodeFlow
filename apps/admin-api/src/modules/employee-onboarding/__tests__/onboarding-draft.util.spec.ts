@@ -3,6 +3,7 @@ import {
   buildOnboardingDraftPayload,
   extractJsonObject,
   inferHeuristicTriggerConfig,
+  inspectOnboardingDraftToken,
   normalizeAiOnboardingDraft,
   pickHeuristicCapabilities,
   sanitizeTriggerConfig,
@@ -70,6 +71,23 @@ describe("onboarding draft token", () => {
   it("rejects an expired token", () => {
     const token = signOnboardingDraftToken(payload, SECRET);
     expect(verifyOnboardingDraftToken(token, SECRET, NOW + TTL + 1)).toBeNull();
+  });
+
+  it("inspectOnboardingDraftToken distinguishes expired from invalid", () => {
+    const token = signOnboardingDraftToken(payload, SECRET);
+    expect(inspectOnboardingDraftToken(token, SECRET, NOW).ok).toBe(true);
+    expect(inspectOnboardingDraftToken(token, SECRET, NOW + TTL + 1)).toEqual({
+      ok: false,
+      reason: "DRAFT_EXPIRED",
+    });
+    expect(inspectOnboardingDraftToken("no-dot", SECRET, NOW)).toEqual({
+      ok: false,
+      reason: "DRAFT_INVALID",
+    });
+    expect(inspectOnboardingDraftToken(token, "another-secret", NOW)).toEqual({
+      ok: false,
+      reason: "DRAFT_INVALID",
+    });
   });
 
   it("rejects malformed tokens", () => {

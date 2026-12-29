@@ -161,6 +161,40 @@ export function buildOnboardingApplyPayload(
   return payload;
 }
 
+/** 草稿令牌相关错误原因（后端 AppError params.reason，稳定机器串）。 */
+export type OnboardingDraftErrorReason = 'DRAFT_EXPIRED' | 'DRAFT_INVALID';
+
+function readErrorBody(err: unknown): Record<string, unknown> | null {
+  if (err === null || typeof err !== 'object') return null;
+  const raw = err as Record<string, unknown>;
+  // 兼容两种形态：拦截器 reject 的 err.response?.data 对象，以及原始 axios error。
+  const response = raw['response'];
+  if (response !== null && typeof response === 'object') {
+    const data = (response as Record<string, unknown>)['data'];
+    if (data !== null && typeof data === 'object' && !Array.isArray(data)) {
+      return data as Record<string, unknown>;
+    }
+  }
+  return raw;
+}
+
+/**
+ * 从 apply 失败的 reject 值里读出草稿错误原因
+ * （errorCode=VALIDATION_FAILED + params.reason）。
+ *
+ * 读不到 / 不是草稿类错误一律返回 null —— 调用方据此只对「已过期」给恢复入口，
+ * 其余错误保持原有展示。
+ */
+export function onboardingDraftErrorReason(err: unknown): OnboardingDraftErrorReason | null {
+  const body = readErrorBody(err);
+  if (!body || body['errorCode'] !== 'VALIDATION_FAILED') return null;
+  const params = body['params'];
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) return null;
+  const reason = (params as Record<string, unknown>)['reason'];
+  if (reason === 'DRAFT_EXPIRED' || reason === 'DRAFT_INVALID') return reason;
+  return null;
+}
+
 /** apply 响应归一：缺 employeeId 视为失败（不能让抽屉跳到一个假详情页）。 */
 export function normalizeOnboardingApplyResult(raw: unknown): OnboardingApplyResult | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;

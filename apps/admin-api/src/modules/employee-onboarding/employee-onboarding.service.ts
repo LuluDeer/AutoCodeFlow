@@ -23,9 +23,10 @@ import {
 import {
   buildHeuristicOnboardingDraft,
   buildOnboardingDraftPayload,
+  inspectOnboardingDraftToken,
+  isOnboardingDraftTokenRejected,
   normalizeAiOnboardingDraft,
   signOnboardingDraftToken,
-  verifyOnboardingDraftToken,
   type OnboardingCapabilityCandidate,
   type OnboardingDraftFields,
 } from "./onboarding-draft.util";
@@ -100,12 +101,18 @@ export class EmployeeOnboardingService {
     dto: ApplyOnboardingDraftDto,
     user: AuthUser,
   ): Promise<ApplyOnboardingDraftResponseDto> {
-    const payload = verifyOnboardingDraftToken(draftId, this.requireSecret());
-    if (!payload) {
+    const checked = inspectOnboardingDraftToken(draftId, this.requireSecret());
+    if (isOnboardingDraftTokenRejected(checked)) {
+      // 过期与无效分开：前端按 params.reason === "DRAFT_EXPIRED" 提供「重新生成草稿」的恢复路径。
       throw new AppError("VALIDATION_FAILED", {
-        detail: "draftId 无效或已过期，请重新生成草稿",
+        detail:
+          checked.reason === "DRAFT_EXPIRED"
+            ? "draftId 已过期，请重新生成草稿"
+            : "draftId 无效，请重新生成草稿",
+        reason: checked.reason,
       });
     }
+    const payload = checked.payload;
     const accepted = this.resolveAcceptedCapabilities(
       payload.capabilitySet,
       dto?.acceptCapabilityKeys,

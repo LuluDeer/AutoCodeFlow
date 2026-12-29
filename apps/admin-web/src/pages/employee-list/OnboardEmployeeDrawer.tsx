@@ -23,6 +23,7 @@ import {
   buildOnboardingApplyPayload,
   normalizeOnboardingApplyResult,
   normalizeOnboardingDraft,
+  onboardingDraftErrorReason,
 } from './onboardingTypes';
 
 const DESCRIPTION_MAX = 2000;
@@ -55,6 +56,10 @@ export default function OnboardEmployeeDrawer({
   const [acceptedKeys, setAcceptedKeys] = useState<string[]>([]);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState(false);
+  // 草稿令牌 ≤30 分钟过期：apply 失败时按后端 params.reason 区分「过期」并给一键重新生成入口。
+  const [draftExpired, setDraftExpired] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const [regenerateError, setRegenerateError] = useState(false);
   const [created, setCreated] = useState<{ employeeId: string; pendingGrants: string[] } | null>(null);
 
   // 每次重新打开都回到初始态：上一次的草稿/勾选/错误不得串到下一次雇佣。
@@ -70,6 +75,9 @@ export default function OnboardEmployeeDrawer({
     setAcceptedKeys([]);
     setApplying(false);
     setApplyError(false);
+    setDraftExpired(false);
+    setRegenerating(false);
+    setRegenerateError(false);
     setCreated(null);
   }, [open]);
 
@@ -95,12 +103,48 @@ export default function OnboardEmployeeDrawer({
       setNameError(false);
       setAcceptedKeys(normalized.capabilitySet);
       setApplyError(false);
+      setDraftExpired(false);
+      setRegenerateError(false);
       setStep('review');
     } catch (err: unknown) {
       setDraftError(true);
       showApiError(err, t('employeeOnboarding.draftError'));
     } finally {
       setGenerating(false);
+    }
+  };
+
+  // 草稿过期恢复：用用户已填的描述（description 全程保留，不丢输入）重新生成草稿卡。
+  const handleRegenerate = async () => {
+    if (regenerating) return;
+    if (!trimmedDescription) {
+      setStep('describe');
+      return;
+    }
+    setRegenerating(true);
+    setRegenerateError(false);
+    try {
+      const raw = await createOnboardingDraft({
+        description: trimmedDescription,
+        ...(projectId ? { projectId } : {}),
+      });
+      const normalized = normalizeOnboardingDraft(raw);
+      if (!normalized) {
+        setRegenerateError(true);
+        return;
+      }
+      setDraft(normalized);
+      setDraftName(normalized.name);
+      setNameError(false);
+      setAcceptedKeys(normalized.capabilitySet);
+      setDraftExpired(false);
+      setApplyError(false);
+      setStep('review');
+    } catch (err: unknown) {
+      setRegenerateError(true);
+      showApiError(err, t('employeeOnboarding.draftError'));
+    } finally {
+      setRegenerating(false);
     }
   };
 
@@ -128,7 +172,14 @@ export default function OnboardEmployeeDrawer({
       setStep('result');
       message.success(t('employeeOnboarding.createdToast'));
     } catch (err: unknown) {
-      setApplyError(true);
+      if (onboardingDraftErrorReason(err) === 'DRAFT_EXPIRED') {
+        // 过期是可恢复的：不显示通用失败条，改为「已过期 + 重新生成草稿」入口。
+        setDraftExpired(true);
+        setApplyError(false);
+      } else {
+        setApplyError(true);
+        setDraftExpired(false);
+      }
       showApiError(err, t('employeeOnboarding.applyError'));
     } finally {
       setApplying(false);
@@ -200,6 +251,10 @@ export default function OnboardEmployeeDrawer({
             acceptedKeys={acceptedKeys}
             applying={applying}
             applyError={applyError}
+            draftExpired={draftExpired}
+            regenerating={regenerating}
+            regenerateError={regenerateError}
+            onRegenerate={() => void handleRegenerate()}
             onNameChange={(value) => {
               setDraftName(value);
               setNameError(false);

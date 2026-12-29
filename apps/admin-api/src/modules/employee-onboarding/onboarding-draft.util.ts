@@ -552,16 +552,35 @@ export function buildOnboardingDraftPayload(input: {
   };
 }
 
-/** 校验草稿令牌：签名不符 / 过期 / 形状非法一律返回 null（调用方 400）。 */
-export function verifyOnboardingDraftToken(
+/** 草稿令牌校验失败原因：过期与无效分开，调用方据此给出可恢复路径。 */
+export type OnboardingDraftTokenFailureReason =
+  | "DRAFT_EXPIRED"
+  | "DRAFT_INVALID";
+
+/** 草稿令牌校验结果（成功带载荷，失败带稳定原因）。 */
+export type OnboardingDraftTokenCheck =
+  | { ok: true; payload: OnboardingDraftPayload }
+  | { ok: false; reason: OnboardingDraftTokenFailureReason };
+
+/**
+ * 校验草稿令牌并区分「过期」与「无效」。
+ *
+ * 签名/形状非法 ⇒ DRAFT_INVALID；签名合法且 v1 载荷的 exp 已到 ⇒ DRAFT_EXPIRED
+ * （先验签再看 exp：被篡改的过期令牌仍按无效处理，不能冒充「只是过期」）。
+ */
+export function inspectOnboardingDraftToken(
   token: unknown,
   secret: string,
   nowMs: number = Date.now(),
-): OnboardingDraftPayload | null {
-  if (typeof token !== "string") return null;
-  if (token.length < 8 || token.length > MAX_TOKEN_LENGTH) return null;
+): OnboardingDraftTokenCheck {
+  if (typeof token !== "string") return { ok: false, reason: "DRAFT_INVALID" };
+  if (token.length < 8 || token.length > MAX_TOKEN_LENGTH) {
+    return { ok: false, reason: "DRAFT_INVALID" };
+  }
   const dot = token.indexOf(".");
-  if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
+  if (dot <= 0 || dot !== token.lastIndexOf(".")) {
+    return { ok: false, reason: "DRAFT_INVALID" };
+  }
   const body = token.slice(0, dot);
   const signature = token.slice(dot + 1);
   const expected = createHmac("sha256", secret)
@@ -573,15 +592,46 @@ export function verifyOnboardingDraftToken(
     providedBuf.length !== expectedBuf.length ||
     !timingSafeEqual(providedBuf, expectedBuf)
   ) {
-    return null;
+    return { ok: false, reason: "DRAFT_INVALID" };
   }
   let decoded: unknown;
   try {
     decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
   } catch {
-    return null;
+    return { ok: false, reason: "DRAFT_INVALID" };
   }
-  return normalizeDraftPayload(decoded, nowMs);
+  if (
+    isPlainRecord(decoded) &&
+    decoded.v === 1 &&
+    typeof decoded.exp === "number" &&
+    Number.isFinite(decoded.exp) &&
+    decoded.exp <= nowMs
+  ) {
+    return { ok: false, reason: "DRAFT_EXPIRED" };
+  }
+  const payload = normalizeDraftPayload(decoded, nowMs);
+  if (!payload) return { ok: false, reason: "DRAFT_INVALID" };
+  return { ok: true, payload };
+}
+
+/**
+ * 显式收窄：admin-api 的 tsconfig 关着 strictNullChecks，`!check.ok` 不会做判别收窄
+ * （与 app-authorizations 的 isPkceRejected 同一做法）。
+ */
+export function isOnboardingDraftTokenRejected(
+  check: OnboardingDraftTokenCheck,
+): check is { ok: false; reason: OnboardingDraftTokenFailureReason } {
+  return check.ok === false;
+}
+
+/** 校验草稿令牌：签名不符 / 过期 / 形状非法一律返回 null（调用方 400）。 */
+export function verifyOnboardingDraftToken(
+  token: unknown,
+  secret: string,
+  nowMs: number = Date.now(),
+): OnboardingDraftPayload | null {
+  const checked = inspectOnboardingDraftToken(token, secret, nowMs);
+  return checked.ok ? checked.payload : null;
 }
 
 function normalizeDraftPayload(
