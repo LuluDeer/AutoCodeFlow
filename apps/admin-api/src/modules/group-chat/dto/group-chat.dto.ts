@@ -581,6 +581,12 @@ export class PostChatGroupMessageResponseDto {
       "幂等重放标记：同一 clientMessageId 的第二次及以后请求为 true（不产生新行/新唤醒）",
   })
   duplicated: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "幂等回读标记（R82-X3）：true 表示本次响应来自 DB 回读，replies 无法确认是否完整（空数组不等于「没有回帖」）；缺省表示 replies 为当次真实结果",
+  })
+  repliesOmitted?: boolean;
 }
 
 export class DelegateChatGroupMessageResponseDto {

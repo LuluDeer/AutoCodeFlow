@@ -35,6 +35,10 @@ import {
   sanitizeAndBoundSummary,
   stringifyBoundedJson,
 } from "./workbench-mentions.format";
+import {
+  buildWorkbenchMentionDegradation,
+  type WorkbenchMentionDegradation,
+} from "./workbench-mentions-degradation.util";
 
 interface MentionActor {
   /** `users.id`（PG integer）；null 表示主体身份不可归属，非 ADMIN 必须 fail-closed。 */
@@ -46,6 +50,8 @@ interface SearchBucketResult {
   kind: WorkbenchMentionKind;
   items: WorkbenchMentionItemDto[];
   degraded: boolean;
+  /** 降级时的原始错误（用于结构化降级事实 reason/severity 判定）。 */
+  error?: unknown;
 }
 
 interface ParamBag {
@@ -102,7 +108,7 @@ export class WorkbenchMentionsService {
   ): Promise<WorkbenchMentionSearchResponseDto> {
     const actor = resolveActor(user);
     if (!actor.isAdmin && actor.userId === null) {
-      return { items: [], degradedKinds: [] };
+      return { items: [], degradedKinds: [], degradations: [] };
     }
 
     const kind = query.kind ?? "all";
@@ -124,7 +130,11 @@ export class WorkbenchMentionsService {
       ),
     );
 
-    const degradedKinds = buckets.filter((b) => b.degraded).map((b) => b.kind);
+    const degradedBuckets = buckets.filter((b) => b.degraded);
+    const degradedKinds = degradedBuckets.map((b) => b.kind);
+    const degradations: WorkbenchMentionDegradation[] = degradedBuckets.map(
+      (b) => buildWorkbenchMentionDegradation(b.kind, b.error),
+    );
 
     const items =
       targetKinds.length === 1
@@ -134,7 +144,7 @@ export class WorkbenchMentionsService {
             limit,
           );
 
-    return { items, degradedKinds };
+    return { items, degradedKinds, degradations };
   }
 
   async resolve(
@@ -278,7 +288,7 @@ export class WorkbenchMentionsService {
           err instanceof Error ? err.message : String(err)
         }`,
       );
-      return { kind, items: [], degraded: true };
+      return { kind, items: [], degraded: true, error: err };
     }
   }
 

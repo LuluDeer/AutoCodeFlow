@@ -549,6 +549,41 @@ export class GroupChatService {
     }
   }
 
+  /**
+   * R82-X3：DB 回读（幂等命中既有行，含跨进程/进程重启）时尽量回填该消息对应的回帖。
+   * 回帖在数据模型里就是 `replyToMessageId = 原消息 id` 的消息；查到就原样回放。
+   * 查不到或查询失败 ⇒ replies 为空但显式标 `repliesOmitted: true`——空数组不等于「没有回帖」。
+   * `wakeMemberKeys` 无法从库里重建，回读路径保持空数组（不伪造）。
+   */
+  private async buildReplayedResponse(
+    groupId: string,
+    replayed: ChatGroupMessage,
+  ): Promise<PostChatGroupMessageResponseDto> {
+    let replies: ChatGroupMessage[] = [];
+    let omitted = false;
+    try {
+      replies = await this.messages.find({
+        where: { groupId, replyToMessageId: replayed.id },
+        order: { seq: "ASC" },
+      });
+    } catch (err) {
+      omitted = true;
+      this.logger.warn(
+        `Group chat idempotent readback replies failed [${groupId}/${replayed.id}]: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    if (replies.length === 0) omitted = true;
+    return {
+      message: this.toMessageDto(replayed),
+      replies: replies.map((r) => this.toMessageDto(r)),
+      wakeMemberKeys: [] as string[],
+      duplicated: true,
+      ...(omitted ? { repliesOmitted: true } : {}),
+    };
+  }
+
   /** 保留最近的幂等结果（有界，避免进程内 Map 无上限增长）。 */
   private rememberIdempotentResult(
     scopeKey: string,
@@ -600,12 +635,7 @@ export class GroupChatService {
         },
       });
       if (replayed) {
-        return {
-          message: this.toMessageDto(replayed),
-          replies: [] as ChatGroupMessageDto[],
-          wakeMemberKeys: [] as string[],
-          duplicated: true,
-        };
+        return this.buildReplayedResponse(group.id, replayed);
       }
     }
     const signals = await this.normalizeSignals(group.id, groupMembers, {
@@ -679,12 +709,7 @@ export class GroupChatService {
             },
           });
           if (replayed) {
-            return {
-              message: this.toMessageDto(replayed),
-              replies: [] as ChatGroupMessageDto[],
-              wakeMemberKeys: [] as string[],
-              duplicated: true,
-            };
+            return this.buildReplayedResponse(group.id, replayed);
           }
         }
         throw err;

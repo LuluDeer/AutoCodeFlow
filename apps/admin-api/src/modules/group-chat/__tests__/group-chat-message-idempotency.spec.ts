@@ -105,7 +105,7 @@ function setup(options?: { ai?: { chatMultimodal: jest.Mock } | null }) {
     ai as any,
     null as any,
   );
-  return { service, messages, ai };
+  return { service, messages, ai, users, employees, groups, members, audit };
 }
 
 async function seedGroup(service: GroupChatService): Promise<string> {
@@ -229,5 +229,117 @@ describe("GroupChatService message idempotency (Wave 64 / R79 S1)", () => {
     expect(
       messages.rows.filter((m: any) => m.senderType === "human"),
     ).toHaveLength(2);
+  });
+
+  it("process restart readback reconstructs replies from DB (R82-X3)", async () => {
+    const { service, messages, users, employees, groups, members, audit } =
+      setup();
+    const groupId = await seedGroup(service);
+    const key = randomUUID();
+
+    const first = await service.postMessage(ALICE, groupId, {
+      content: "please check",
+      clientMessageId: key,
+    } as any);
+
+    // 模拟进程重启：同一份 DB（repo）上的新服务实例，进程内幂等 Map 为空。
+    const restarted = new GroupChatService(
+      groups as any,
+      members as any,
+      messages as any,
+      employees as any,
+      users as any,
+      audit as any,
+      null as any,
+      null as any,
+    );
+    const replay = await restarted.postMessage(ALICE, groupId, {
+      content: "please check",
+      clientMessageId: key,
+    } as any);
+
+    expect(replay.duplicated).toBe(true);
+    expect(replay.message.id).toBe(first.message.id);
+    expect(first.replies.length).toBeGreaterThan(0);
+    expect(replay.replies.map((r: any) => r.id)).toEqual(
+      first.replies.map((r: any) => r.id),
+    );
+    expect(replay.repliesOmitted).toBeUndefined();
+  });
+
+  it("DB readback with no stored replies marks repliesOmitted (R82-X3)", async () => {
+    const { service, messages, users, employees, groups, members, audit } =
+      setup();
+    // 只有人类成员（不唤醒员工）→ 库里确实没有回帖。
+    const detail = await service.createGroup(ALICE, {
+      name: "Human Only Room",
+      memberUserIds: [3],
+      memberEmployeeIds: [],
+    } as any);
+    const key = randomUUID();
+
+    await service.postMessage(ALICE, detail.id, {
+      content: "no employees here",
+      clientMessageId: key,
+    } as any);
+
+    const restarted = new GroupChatService(
+      groups as any,
+      members as any,
+      messages as any,
+      employees as any,
+      users as any,
+      audit as any,
+      null as any,
+      null as any,
+    );
+    const replay = await restarted.postMessage(ALICE, detail.id, {
+      content: "no employees here",
+      clientMessageId: key,
+    } as any);
+
+    expect(replay.duplicated).toBe(true);
+    expect(replay.replies).toEqual([]);
+    // 空数组不等于「没有回帖」——必须显式标出回读未确认完整。
+    expect(replay.repliesOmitted).toBe(true);
+  });
+
+  it("DB readback replies query failure still returns 200 with repliesOmitted (R82-X3)", async () => {
+    const { service, messages, users, employees, groups, members, audit } =
+      setup();
+    const groupId = await seedGroup(service);
+    const key = randomUUID();
+
+    await service.postMessage(ALICE, groupId, {
+      content: "please check",
+      clientMessageId: key,
+    } as any);
+
+    const originalFind = messages.find;
+    messages.find = jest.fn(async (args: any) => {
+      if (args && args.where && args.where.replyToMessageId) {
+        throw new Error("simulated reply readback outage");
+      }
+      return originalFind(args);
+    });
+
+    const restarted = new GroupChatService(
+      groups as any,
+      members as any,
+      messages as any,
+      employees as any,
+      users as any,
+      audit as any,
+      null as any,
+      null as any,
+    );
+    const replay = await restarted.postMessage(ALICE, groupId, {
+      content: "please check",
+      clientMessageId: key,
+    } as any);
+
+    expect(replay.duplicated).toBe(true);
+    expect(replay.replies).toEqual([]);
+    expect(replay.repliesOmitted).toBe(true);
   });
 });

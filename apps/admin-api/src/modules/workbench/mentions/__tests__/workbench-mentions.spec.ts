@@ -20,6 +20,7 @@ import {
   buildInsertToken,
 } from "../workbench-mentions.format";
 import { WorkbenchMentionsService } from "../workbench-mentions.service";
+import { classifyWorkbenchMentionDegradation } from "../workbench-mentions-degradation.util";
 
 const ADMIN_USER: AuthUser = {
   id: 1,
@@ -161,6 +162,63 @@ describe("WorkbenchMentionsService", () => {
     );
     expect(taskCall?.[0]).toContain('"ownerUserId" = $1');
     expect(taskCall?.[1]).toEqual(expect.arrayContaining([42]));
+  });
+
+  it("search exposes structured degradations alongside degradedKinds (R82-X3)", async () => {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('FROM "kb_docs"')) {
+        throw new Error("simulated kb_docs outage");
+      }
+      if (sql.includes('FROM "tasks"')) {
+        return [
+          {
+            id: ID_TASK,
+            name: "my-task",
+            description: null,
+            status: "active",
+            triggerType: "manual",
+            runtime: "node",
+          },
+        ];
+      }
+      return [];
+    });
+
+    const service = new WorkbenchMentionsService({ query } as never);
+    const res = await service.search(ADMIN_USER, { kind: "all", q: "my" });
+
+    expect(res.degradedKinds).toEqual(["kb"]);
+    expect(res.degradations).toEqual([
+      {
+        kind: "kb",
+        reason: "source_query_failed",
+        severity: "degraded",
+        repair: "retry",
+      },
+    ]);
+  });
+
+  it("search returns degradations: [] when all sources succeed (R82-X3)", async () => {
+    const query = jest.fn(async () => []);
+    const service = new WorkbenchMentionsService({ query } as never);
+    const res = await service.search(ADMIN_USER, { kind: "all", q: "" });
+
+    expect(res.degradedKinds).toEqual([]);
+    expect(res.degradations).toEqual([]);
+  });
+
+  it("classifyWorkbenchMentionDegradation maps timeout to warning and others to degraded (R82-X3)", () => {
+    const timeoutErr = Object.assign(new Error("db timeout"), { code: "ETIMEDOUT" });
+    expect(classifyWorkbenchMentionDegradation(timeoutErr)).toEqual({
+      reason: "timeout",
+      severity: "warning",
+      repair: "retry",
+    });
+    expect(classifyWorkbenchMentionDegradation(new Error("boom"))).toEqual({
+      reason: "source_query_failed",
+      severity: "degraded",
+      repair: "retry",
+    });
   });
 
   it("resolve redacts secrets, escapes closing XML tags, clamps to 1200 chars, and tracks unresolved", async () => {

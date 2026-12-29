@@ -92,6 +92,28 @@ export class WorkbenchMentionItemDto {
   insertToken: string;
 }
 
+/** R82-X3：单个提及检索源的降级事实（与 search 分面降级同型）。 */
+export class WorkbenchMentionDegradationDto {
+  @ApiProperty({ enum: WORKBENCH_MENTION_KINDS })
+  kind: WorkbenchMentionKind;
+
+  @ApiProperty({
+    enum: ["timeout", "source_query_failed"],
+    description: "降级原因稳定短码（timeout=瞬时超时；source_query_failed=源查询失败）",
+  })
+  reason: "timeout" | "source_query_failed";
+
+  @ApiProperty({
+    enum: ["warning", "degraded"],
+    description:
+      "严重度：warning=瞬时超时可重试；degraded=源查询失败、结果不完整",
+  })
+  severity: "warning" | "degraded";
+
+  @ApiProperty({ enum: ["retry"], description: "可执行的修复动作（重跑同一检索）" })
+  repair: "retry";
+}
+
 export class WorkbenchMentionSearchResponseDto {
   @ApiProperty({ type: [WorkbenchMentionItemDto] })
   items: WorkbenchMentionItemDto[];
@@ -102,6 +124,13 @@ export class WorkbenchMentionSearchResponseDto {
     description: "单路查询降级失败的实体类型列表（空数组表示全路正常）",
   })
   degradedKinds: WorkbenchMentionKind[];
+
+  @ApiPropertyOptional({
+    type: [WorkbenchMentionDegradationDto],
+    description:
+      "结构化降级事实（kind/reason/severity/repair）；全路正常时为 []。与 degradedKinds 并存，旧客户端可继续只读 degradedKinds",
+  })
+  degradations?: WorkbenchMentionDegradationDto[];
 }
 
 export class WorkbenchMentionReferenceDto {
