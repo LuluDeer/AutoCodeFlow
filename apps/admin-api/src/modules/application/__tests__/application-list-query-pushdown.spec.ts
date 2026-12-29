@@ -160,7 +160,10 @@ describe("R1 GET /applications — 查询条数与可见性下推（(a)）", () 
     expect(query.wheres.map((w) => w.sql).join(" ")).toContain(
       "app_deployments",
     );
-    expect(query.wheres[0].params).toEqual({ executorIds: ["dev-me"] });
+    expect(query.wheres[0].params).toEqual({
+      executorIds: ["dev-me"],
+      __shareUserId: USER.id,
+    });
   });
 
   it("a② 计数口径自校准：旧实现（复刻 oracle）同样是 1 应用 + 1 部署全表 = 2 条", async () => {
@@ -420,12 +423,16 @@ describe("R1 GET /applications — 生产代码真实发出的 SQL（离线元�
     expect(sql).toContain(
       'EXISTS (SELECT 1 FROM app_deployments d WHERE d."applicationId" = "app"."id" AND d."executorId" IN ($1))',
     );
+    // ADR-013：分享可见性臂与既有两臂同在一条查询里（不再是两轮查询）。
+    expect(sql).toContain(
+      'EXISTS (SELECT 1 FROM application_shares s WHERE s.application_id = "app"."id" AND s.user_id = $2)',
+    );
     // ORDER BY 走的是选择别名（TypeORM 对实体列一律 AS "app_<prop>"）。
     expect(sql).toContain('ORDER BY "app_createdAt" DESC');
     // R1-2：返回上限 500 行，但 SQL 取 501 = 500 + 1 行**截断探测**（取回 501
     // ⇒ 截到 500 并回 X-Result-Truncated；恰 500 ⇒ 全量、不假报）。
     expect(sql).toContain("LIMIT 501");
-    expect(params).toEqual(["dev-me"]);
+    expect(params).toEqual(["dev-me", USER.id]);
   });
 
   it("c② 空绑定：单臂 NOT EXISTS，绝不出现 `IN ()`（PG 语法错误回归守卫）", async () => {
@@ -449,7 +456,8 @@ describe("R1 GET /applications — 生产代码真实发出的 SQL（离线元�
       'NOT EXISTS (SELECT 1 FROM app_deployments d WHERE d."applicationId" = "app"."id")',
     );
     expect(sql).not.toContain("IN ($1)");
-    expect(params).toEqual([]);
+    expect(sql).toContain("application_shares");
+    expect(params).toEqual([USER.id]);
   });
 
   it("c③ default 项目过滤是自成一体的 OR 组（不与可见性谓词串成 A OR B AND C）", async () => {

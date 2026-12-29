@@ -24,6 +24,7 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { UserRole } from "../users/entities/user.entity";
 import { AppDeploymentService } from "./app-deployment.service";
+import { ApplicationService } from "./application.service";
 import { DeploymentTriggerType } from "./entities/app-deployment.entity";
 import { ExecutorService } from "../executor/executor.service";
 // Round5：listPendingApprovals / 读面过滤按"该用户绑定了哪些设备"收敛。
@@ -113,6 +114,9 @@ export class AppDeploymentController {
     private readonly executorService: ExecutorService,
     // @Optional 只为兼容既有两参单测；生产由 ExecutorModule 的导出提供。
     @Optional() private readonly bindings?: ExecutorBindingService,
+    // 与 ApplicationController 同模块（ApplicationModule 提供并导出
+    // ApplicationService）；@Optional 只为兼容既有位置装配单测。
+    @Optional() private readonly appService?: ApplicationService,
   ) {}
 
   /**
@@ -128,6 +132,23 @@ export class AppDeploymentController {
     if (!this.bindings || !user.id) return [];
     const rows = await this.bindings.listUserExecutors(user.id);
     return rows.map((b) => b.executorId);
+  }
+
+  /**
+   * 应用子资源读面与 GET /applications/:id 的统一可见性判据：
+   * 无 user（内部直调）/ ADMIN 放行；非 ADMIN 复用 ApplicationService
+   * 的 assertApplicationVisible（同一 scopeToBoundDevice SQL 口径），
+   * 不可见时同形 404。服务缺席时 fail-closed，不回落到全平台读面。
+   */
+  private async assertVisibleApplication(
+    appId: string,
+    user?: { id?: number; role?: UserRole } | null,
+  ): Promise<void> {
+    if (!user || user.role === UserRole.ADMIN) return;
+    if (!this.appService) {
+      throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id: appId });
+    }
+    await this.appService.assertApplicationVisible(appId, user);
   }
 
   @Get()
@@ -165,8 +186,29 @@ export class AppDeploymentController {
     summary: "各应用的部署统计（聚合）",
   })
   @ApiOkResponse({ type: [AppDeploymentStatsDto] })
-  findStats() {
-    return this.svc.findStats();
+  async findStats(
+    @CurrentUser() user?: { id?: number; role?: UserRole } | null,
+  ) {
+    const rows = await this.svc.findStats();
+    // ADMIN/内部调用保持全平台聚合；非 ADMIN 只统计其可见应用的部署行。
+    // 无 appService 时 fail-closed 返回空数组（绝不回落到全平台数据）。
+    if (!user || user.role === UserRole.ADMIN) return rows;
+    if (!this.appService) return [];
+    const visible: AppDeploymentStatsDto[] = [];
+    for (const row of rows) {
+      try {
+        await this.appService.assertApplicationVisible(row.applicationId, user);
+        visible.push(row);
+      } catch (err: unknown) {
+        if (
+          (err as { errorCode?: unknown } | null)?.errorCode !==
+          ErrorCode.APPLICATION_NOT_FOUND
+        ) {
+          throw err;
+        }
+      }
+    }
+    return visible;
   }
 
   /**
@@ -189,10 +231,12 @@ export class AppDeploymentController {
     type: AppDeploymentEventsPageDto,
     description: "裸四键信封（data/total/page/pageSize），同 /releases 形态",
   })
-  listApplicationEvents(
+  async listApplicationEvents(
     @Param("appId") appId: string,
     @Query() query: ListDeploymentEventsQueryDto,
+    @CurrentUser() user?: { id?: number; role?: UserRole } | null,
   ) {
+    await this.assertVisibleApplication(appId, user);
     // 过滤参数（eventType/since/until）透传 service；DTO 已校验枚举值与
     // ISO 8601 形态，这里不做二次解析。
     return this.svc.getEventsByApp(

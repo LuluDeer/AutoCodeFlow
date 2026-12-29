@@ -124,6 +124,8 @@ export interface InboxItem {
   waitingSince: string | null;
   /** 详情深链（原对象页）。 */
   detailUrl?: string;
+  /** 部署审批行所属执行器（只读归属字段，供前端判设备属主；非部署行缺席）。 */
+  executorId?: string | null;
   /** 已确认可尝试恢复；无待批单的 waiting_input 或补全了对象的积压 pending。 */
   canResume?: boolean;
   deployment?: AppDeployment;
@@ -336,6 +338,7 @@ async function loadDeployments(
     subtitle: d.approvalMeta?.requestedByName ?? undefined,
     waitingSince: d.approvalMeta?.requestedAt ?? d.createdAt ?? null,
     detailUrl: `/applications/${d.applicationId}`,
+    executorId: d.executorId ?? null,
     deployment: d,
   }));
   return { items, ...metaOf(items.length, res.total) };
@@ -1037,7 +1040,13 @@ async function loadBacklogged(signal?: AbortSignal): Promise<{
 export interface QueueStallSnapshot {
   stalled: boolean;
   reason: string | null;
-  pendingJobs: number;
+  /**
+   * 在排队等消费的 job 数。
+   * 仅全量视角（ADMIN）返回；普通用户视角后端**有意省略**（隐私口径，见
+   * `agent-queue-facts.service.ts::stallForViewer`）。缺失/`null` ⇒ 未知，
+   * 不是 0，也不得渲染成 `undefined`。
+   */
+  pendingJobs?: number | null;
   /** ⚠️ R211：可能**误报**（结构性量读失败）。 */
   degraded: boolean;
   /** ⚠️ R211：可能**漏报**（计数类读失败）—— 不改变结论，只影响「数字可能更大」。 */
@@ -1066,8 +1075,24 @@ async function loadRecentFailures(signal?: AbortSignal): Promise<InboxItem[]> {
 
 type StallResult = { snapshot: QueueStallSnapshot | null } | { error: unknown };
 
+export interface LoadInboxOptions {
+  /**
+   * 当前用户是否 ADMIN（默认 true：保持既有直接调用方的全量口径）。
+   * 非 ADMIN 不加载 `recentFailures`：该小节来自全局 `GET /metrics/failures`
+   * （后端未按用户过滤），且其详情深链指向任务执行读面。
+   */
+  isAdmin?: boolean;
+}
+
 /** 全量装载：小节互相隔离，失败小节保留 error 态。 */
-export async function loadInbox(signal?: AbortSignal): Promise<InboxSections> {
+export async function loadInbox(signal?: AbortSignal, options: LoadInboxOptions = {}): Promise<InboxSections> {
+  const { isAdmin = true } = options;
+  const recentFailuresPromise = isAdmin
+    ? loadRecentFailures(signal).then(
+      (items) => READY('recentFailures', items),
+      (error) => ERROR('recentFailures', error),
+    )
+    : Promise.resolve(READY('recentFailures', []));
   const [deployments, agentWaiting, agentFailures, sopClarifications, sopBlocked, stalled, backlogged, queueStall, recentFailures] = await Promise.all([
     loadDeployments(signal).then(
       ({ items, ...meta }) => READY('deployments', items, meta),
@@ -1096,10 +1121,7 @@ export async function loadInbox(signal?: AbortSignal): Promise<InboxSections> {
       (snapshot): StallResult => ({ snapshot }),
       (error): StallResult => ({ error }),
     ),
-    loadRecentFailures(signal).then(
-      (items) => READY('recentFailures', items),
-      (error) => ERROR('recentFailures', error),
-    ),
+    recentFailuresPromise,
   ]);
 
   let queueStallSection: InboxSectionState;
@@ -1132,18 +1154,21 @@ export async function loadInbox(signal?: AbortSignal): Promise<InboxSections> {
  * 用 `+` 表达「这是下界」，而不是让运营把 `pendingJobs=3` 当成「一共就 3 条」
  * （与 R395 的 backlog `3+` 同款口径）。
  */
-export function queueStallPendingLabel(snapshot: QueueStallSnapshot): string {
-  return snapshot.degradedCounts ? `${snapshot.pendingJobs}+` : `${snapshot.pendingJobs}`;
+export function queueStallPendingLabel(snapshot: QueueStallSnapshot): string | null {
+  const pending = snapshot.pendingJobs;
+  if (typeof pending !== 'number' || !Number.isFinite(pending)) return null;
+  return snapshot.degradedCounts ? `${pending}+` : `${pending}`;
 }
 
 function queueStallBannerItem(snapshot: QueueStallSnapshot): InboxItem {
+  const pendingLabel = queueStallPendingLabel(snapshot);
   return {
     id: 'queue-stall-banner',
     section: 'queueStall',
     // 横幅由页面直接读 `snapshot` 渲染；这里不把后端 reason 枚举代码写进标题
     // （那是内部 token，不是给人看的文案）。
     title: '',
-    subtitle: `pendingJobs=${queueStallPendingLabel(snapshot)}`,
+    subtitle: pendingLabel === null ? 'pendingJobs=unknown' : `pendingJobs=${pendingLabel}`,
     waitingSince: null,
     detailUrl: '/agent-sessions',
   };

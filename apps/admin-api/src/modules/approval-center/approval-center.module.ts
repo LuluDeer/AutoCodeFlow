@@ -1,8 +1,9 @@
-import { Module } from "@nestjs/common";
+import { forwardRef, Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AgentApproval } from "../agent/entities/agent-approval.entity";
 import { AgentSession } from "../agent/entities/agent-session.entity";
+import { ApplicationModule } from "../application/application.module";
 
 import { ApprovalCenterController } from "./approval-center.controller";
 import { ApprovalCenterService } from "./approval-center.service";
@@ -26,6 +27,9 @@ import { AgentApprovalDecision } from "./entities/agent-approval-decision.entity
  */
 @Module({
   imports: [
+    // 第 4 源 app_deployment：复用 ApplicationModule 已导出的 AppDeploymentService
+    // （保留其第二人规则与 CAS 状态机）；forwardRef 防止将来跨模块成环。
+    forwardRef(() => ApplicationModule),
     TypeOrmModule.forFeature([
       ApprovalSlaRule,
       ApprovalEscalationEvent,

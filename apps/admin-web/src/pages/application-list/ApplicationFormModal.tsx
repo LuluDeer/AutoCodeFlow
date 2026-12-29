@@ -19,6 +19,11 @@ import type { FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
 import ApplicationMutexGroupField from '../../components/ApplicationMutexGroupField';
 import type { Application, MutexGroup } from '../../api/applications';
+import {
+  APPLICATION_PROJECT_DEFAULT,
+  toApplicationProjectFormValue,
+  useApplicationProjectOptions,
+} from '../application-detail/useApplicationProjectOptions';
 
 /** 与页面共享同一份 git URL 判据（值未变，只是随表单一同外提）。 */
 export const GIT_URL_RE = /^(https?:\/\/[\w.@:/~_-]+\.git|git@[\w.-]+:[\w./_-]+\.git)$/;
@@ -38,6 +43,8 @@ export interface ApplicationFormModalProps {
   mutexGroups: MutexGroup[];
   mutexGroupsLoadError: unknown;
   canCreateGroup: boolean;
+  /** 仅 ADMIN 可编辑项目归属；普通用户只读显示当前项目 */
+  canEditProject: boolean;
   onOk: () => void;
   onCancel: () => void;
   onRetryMutexGroups: () => void;
@@ -52,12 +59,14 @@ export default function ApplicationFormModal({
   mutexGroups,
   mutexGroupsLoadError,
   canCreateGroup,
+  canEditProject,
   onOk,
   onCancel,
   onRetryMutexGroups,
   onCreateMutexGroup,
 }: ApplicationFormModalProps) {
   const { t } = useTranslation();
+  const { options: projectOptions } = useApplicationProjectOptions(open);
 
   return (
     <Modal
@@ -74,16 +83,16 @@ export default function ApplicationFormModal({
       afterOpenChange={(opened) => {
         if (opened) {
           if (editingApp) {
-            form.setFieldsValue(editingApp);
+            form.setFieldsValue({ ...editingApp, projectId: toApplicationProjectFormValue(editingApp.projectId) });
           } else {
             form.resetFields();
-            form.setFieldsValue({ runtime: 'node', version: '1.0.0' });
+            form.setFieldsValue({ runtime: 'node', version: '1.0.0', projectId: APPLICATION_PROJECT_DEFAULT });
           }
         }
       }}
       width={600}
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" initialValues={{ projectId: APPLICATION_PROJECT_DEFAULT }}>
         <Form.Item
           name="name"
           label={t('appList.field.name')}
@@ -125,6 +134,17 @@ export default function ApplicationFormModal({
           }}
         >
           <Input.TextArea rows={2} placeholder={t('appList.field.descPlaceholder')} />
+        </Form.Item>
+
+        <Form.Item
+          name="projectId"
+          label={t('appList.field.project')}
+          tooltip={{
+            title: t('appList.field.projectTooltip'),
+            icon: <InfoCircleOutlined />,
+          }}
+        >
+          <Select options={projectOptions} disabled={!canEditProject} />
         </Form.Item>
 
         {/* UX-WALK R9（走查 A 级 applications@375）：双列行窄屏堆叠——原 Space

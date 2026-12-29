@@ -179,6 +179,14 @@ export const DEPLOYMENT_PENDING_TIMEOUT_MS = 5 * 60_000;
  */
 export const DEPLOYMENT_STALL_TIMEOUT_MS = 30 * 60_000;
 
+/**
+ * 缺陷 B（2026-12-29）：待审批行（pending_approval）的保守 TTL——7 天
+ * （与 agent 审批 TTL 同量级，不新增 env 配置面）。待审批行复用 status=PENDING
+ * 挂在途唯一位；审批人离岗/漏批时永不回收会让该应用永久无法再部署。7 天内的
+ * 正常待审批行不受影响（普通 PENDING 仍是 5 分钟扫死）。
+ */
+export const DEPLOYMENT_APPROVAL_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
+
 // B1a 拆分：审批动作人身份与触发来源两个类型已迁至
 // `./application-approval.collaborator.ts`（与审批决策同域）。
 // 本文件 re-export 保持外部 import 路径不变（`app-deployment.controller.ts`
@@ -1647,6 +1655,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       actor,
       reason,
       trigger,
+      approverKind,
     );
     await this.stampApproverKind(deploymentId, result, approverKind);
     return result;
@@ -1673,6 +1682,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       deploymentId,
       actor,
       reason,
+      approverKind,
     );
     await this.stampApproverKind(deploymentId, result, approverKind);
     return result;
@@ -1695,7 +1705,11 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
   /** D3-B-P2-1: stop/rollback 执行门审计落证（best-effort fail-open，
    *  同 writeApprovalAudit——审计故障不阻断主链）。 */
   private async writeTransitionAudit(
-    action: "deployment.stop" | "deployment.rollback" | "deployment.delete",
+    action:
+      | "deployment.stop"
+      | "deployment.rollback"
+      | "deployment.delete"
+      | "deployment.approval_timeout",
     deployment: AppDeployment,
     extraDetail?: Record<string, unknown>,
   ): Promise<void> {
@@ -2948,6 +2962,9 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
   private async detectStuckDeploymentsBody(): Promise<void> {
     const fiveMinutesAgo = new Date(Date.now() - DEPLOYMENT_PENDING_TIMEOUT_MS);
     const stallCutoff = new Date(Date.now() - DEPLOYMENT_STALL_TIMEOUT_MS);
+    const approvalCutoff = new Date(
+      Date.now() - DEPLOYMENT_APPROVAL_TIMEOUT_MS,
+    );
     const stuck = await this.repo.find({
       where: [
         {
@@ -2969,6 +2986,12 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
           status: DeploymentStatus.UPGRADING,
           updatedAt: LessThan(stallCutoff),
         },
+        // B: 待审批行 7 天超时单独回收（与 5 分钟普通 PENDING 阈值分离）。
+        {
+          status: DeploymentStatus.PENDING,
+          approvalStatus: DeploymentApprovalStatus.PENDING_APPROVAL,
+          updatedAt: LessThan(approvalCutoff),
+        },
       ],
       // O-5: bound the cron sweep; rows flipped to FAILED leave the predicate,
       // so the next tick self-converges any backlog.
@@ -2983,12 +3006,20 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       this.configService.get<number>(EXECUTOR_CMD_TTL_CONFIG_KEY) ||
       DEPLOYMENT_CMD_TTL_MS_DEFAULT;
     const now = Date.now();
+    const approvalExpired = stuck.filter(
+      (d) =>
+        d.status === DeploymentStatus.PENDING &&
+        d.approvalStatus === DeploymentApprovalStatus.PENDING_APPROVAL &&
+        d.updatedAt &&
+        now - new Date(d.updatedAt).getTime() >= DEPLOYMENT_APPROVAL_TIMEOUT_MS,
+    );
     const sweepable = stuck.filter((d) => {
       if (
         d.status === DeploymentStatus.PENDING &&
         d.approvalStatus === DeploymentApprovalStatus.PENDING_APPROVAL
       ) {
-        return false; // A-1: 待审批行永不扫死
+        // A-1/B: 待审批行不进普通 PENDING 扫死路径；超 7 天走下方审批 TTL 出口。
+        return false;
       }
       if (
         (d.status === DeploymentStatus.DEPLOYING ||
@@ -3008,6 +3039,72 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       }
       return true;
     });
+
+    // B: 保守审批 TTL 出口——逐行条件写（WHERE id=$1 AND status=PENDING AND
+    // approvalStatus=pending_approval），释放 in-flight 唯一位；并发已被管理员
+    // 认领的行 affected=0 / RETURNING 无该 id ⇒ 不落事件、不改快照、不撤令。
+    const APPROVAL_TTL_MSG = `[System] 部署审批超时（${
+      DEPLOYMENT_APPROVAL_TIMEOUT_MS / (24 * 60 * 60 * 1000)
+    } 天未处置），已关闭并释放部署槽位`;
+    for (const d of approvalExpired) {
+      const previousStatus = d.status;
+      const nextMeta: Record<string, any> = {
+        ...(d.approvalMeta ?? {}),
+        actedBy: "system:approval-ttl",
+        actedAt: new Date().toISOString(),
+      };
+      const claimed = await this.repo
+        .createQueryBuilder()
+        .update(AppDeployment)
+        .set({
+          status: DeploymentStatus.FAILED,
+          approvalStatus: DeploymentApprovalStatus.CANCELLED,
+          statusMessage: APPROVAL_TTL_MSG,
+          approvalMeta: nextMeta,
+        })
+        .where("id = :id", { id: d.id })
+        .andWhere("status = :expectedStatus", {
+          expectedStatus: DeploymentStatus.PENDING,
+        })
+        .andWhere("approvalStatus = :pendingApproval", {
+          pendingApproval: DeploymentApprovalStatus.PENDING_APPROVAL,
+        })
+        .returning("id")
+        .execute();
+      const rows = (claimed.raw ?? []) as Array<{ id?: string }>;
+      const hit =
+        claimed.raw == null
+          ? (claimed.affected ?? 0) > 0
+          : rows.some((r) => r?.id === d.id);
+      if (!hit) continue;
+      d.status = DeploymentStatus.FAILED;
+      d.approvalStatus = DeploymentApprovalStatus.CANCELLED;
+      d.statusMessage = APPROVAL_TTL_MSG;
+      d.approvalMeta = nextMeta;
+      await this.executorService.recallDeploymentCommands(d.id);
+      await this.recordDeploymentEvent({
+        applicationId: d.applicationId,
+        deploymentId: d.id,
+        eventType: AppDeploymentEventType.APPROVAL_CANCELLED,
+        executorId: d.executorId,
+        executorAddress: d.executorAddress,
+        deployedVersion: d.deployedVersion ?? null,
+        triggerType: d.triggerType ?? null,
+        operator: null,
+        detail: {
+          reason: "system:approval-ttl",
+          previousStatus,
+        },
+      });
+      await this.writeTransitionAudit("deployment.approval_timeout", d, {
+        reason: "system:approval-ttl",
+      });
+      this.logger.warn(
+        `Approval TTL expired: id=${d.id}, app=${d.applicationId} ` +
+          `(${DEPLOYMENT_APPROVAL_TIMEOUT_MS / (24 * 60 * 60 * 1000)}d) — ` +
+          `closed and deployment slot released`,
+      );
+    }
     if (sweepable.length === 0) return;
 
     // P1-A2：statusMessage 直出可读中文（消费面是管理台部署行的状态列，

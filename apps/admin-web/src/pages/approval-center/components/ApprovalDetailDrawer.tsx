@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import ApprovalRiskHighlightCard from '../../../components/approvals/ApprovalRiskHighlightCard';
 import { formatDateTime } from '../../../utils/timeFormat';
 import { resolveApprovalSourceLabel, type ApprovalItem } from '../types';
+import { isApprovalExpired } from '../expiry';
 import { buildApprovalRiskInput } from './approval-risk';
 import { SelfApprovalNotice } from './SelfApprovalNotice';
 
@@ -34,6 +35,7 @@ export function ApprovalDetailDrawer({
   const originPath = item.originPath;
   const sourceLabel = resolveApprovalSourceLabel(item.source, t);
   const riskInput = buildApprovalRiskInput(item);
+  const expired = isApprovalExpired(item);
 
   return (
     <Drawer
@@ -50,14 +52,42 @@ export function ApprovalDetailDrawer({
             {item.title}
           </Typography.Title>
         </div>
-        <ApprovalRiskHighlightCard
-          {...riskInput}
-          pending
-          acting={acting}
-          confirmMode="auto"
-          onConfirmApprove={onApprove ? () => onApprove(item) : undefined}
-          onReject={onReject ? () => onReject(item) : undefined}
-        />
+        <div
+          title={expired ? t('approvalCenter.expiry.actionDisabled') : undefined}
+        >
+          {expired ? (
+            <Typography.Text
+              type="danger"
+              data-testid="approval-expired-hint"
+              style={{ display: 'block', marginBottom: 8 }}
+            >
+              {t('approvalCenter.expiry.actionDisabled')}
+            </Typography.Text>
+          ) : null}
+          <ApprovalRiskHighlightCard
+            {...riskInput}
+            pending
+            acting={acting}
+            disabled={expired}
+            confirmMode="auto"
+            onConfirmApprove={
+              onApprove
+                ? () => {
+                    if (isApprovalExpired(item)) return;
+                    return onApprove(item);
+                  }
+                : undefined
+            }
+            onReject={
+              onReject
+                ? () => {
+                    if (isApprovalExpired(item)) return;
+                    onReject(item);
+                  }
+                : undefined
+            }
+          />
+        </div>
         <Descriptions column={1} size="small" bordered>
           <Descriptions.Item label={t('approvalCenter.drawer.summary')}>
             {item.summary ?? '—'}
@@ -84,7 +114,18 @@ export function ApprovalDetailDrawer({
             {item.createdAt ? formatDateTime(item.createdAt) : '—'}
           </Descriptions.Item>
           <Descriptions.Item label={t('approvalCenter.drawer.expiresAt')}>
-            {item.expiresAt ? formatDateTime(item.expiresAt) : '—'}
+            {item.expiresAt ? (
+              <Space size={6} wrap>
+                <span>{formatDateTime(item.expiresAt)}</span>
+                {expired ? (
+                  <Tag color="red" data-testid="approval-expired-tag">
+                    {t('approvalCenter.expiry.expired')}
+                  </Tag>
+                ) : null}
+              </Space>
+            ) : (
+              '—'
+            )}
           </Descriptions.Item>
           <Descriptions.Item label={t('approvalCenter.column.escalation')}>
             {typeof item.escalationCount === 'number' && item.escalationCount > 0 ? (

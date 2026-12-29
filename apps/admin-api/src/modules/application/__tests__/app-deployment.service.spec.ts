@@ -9,6 +9,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import {
   AppDeploymentService,
+  DEPLOYMENT_APPROVAL_TIMEOUT_MS,
   DEPLOYMENT_PENDING_TIMEOUT_MS,
   DEPLOYMENT_STALL_TIMEOUT_MS,
   STOP_NOT_DELIVERED_PREFIX,
@@ -2257,6 +2258,20 @@ describe("AppDeploymentService", () => {
       };
       for (const w of where) {
         expect(w.createdAt).toBeUndefined();
+        // B: 待审批行独立走 7 天 TTL 分支（不再是「永不扫死」）
+        if (w.approvalStatus === "pending_approval") {
+          expect(w.status).toBe(DeploymentStatus.PENDING);
+          const op = w.updatedAt as { type: string; value: Date };
+          expect(op.type).toBe("lessThan");
+          const threshold = op.value.getTime();
+          expect(Date.now() - threshold).toBeGreaterThanOrEqual(
+            DEPLOYMENT_APPROVAL_TIMEOUT_MS - 1000,
+          );
+          expect(Date.now() - threshold).toBeLessThan(
+            DEPLOYMENT_APPROVAL_TIMEOUT_MS + 5000,
+          );
+          continue;
+        }
         const op = w.updatedAt as { type: string; value: Date };
         // TypeORM FindOperator carrying LessThan(now - threshold)
         expect(op).toBeDefined();
@@ -2341,9 +2356,9 @@ describe("AppDeploymentService", () => {
       );
     });
 
-    // A-1: 待审批行复用 status=PENDING 挂在途位（entity 注释），审批悬置可以
-    // 合法超过 5min——不得被本 cron 强标 FAILED（否则审批收件箱还有待办，状态
-    // 列却谎报失败）。
+    // A-1/B: 待审批行复用 status=PENDING 挂在途位（entity 注释），审批悬置可以
+    // 合法超过 5min——不得被普通 PENDING 扫死路径强标 FAILED；超 7 天由独立
+    // 审批 TTL 分支关闭并释放槽位（见 deployment-approval-ttl.spec.ts）。
     it("A-1: a pending-approval row hanging for 10 minutes is NOT swept", async () => {
       const pendingApprovalRow = {
         id: "deploy-approval",

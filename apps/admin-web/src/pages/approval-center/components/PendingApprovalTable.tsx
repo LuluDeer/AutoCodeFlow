@@ -25,6 +25,7 @@ import {
   type ApprovalCenterSource,
   type BatchDecisionResult,
 } from '../types';
+import { isApprovalExpired } from '../expiry';
 import '../approval-center.css';
 import { buildApprovalRiskInput } from './approval-risk';
 import { ApprovalDetailDrawer } from './ApprovalDetailDrawer';
@@ -48,6 +49,7 @@ const SOURCE_OPTIONS: Array<{
     value: 'employee_decision',
     labelKey: 'approvalCenter.source.employee_decision',
   },
+  { value: 'app_deployment', labelKey: 'approvalCenter.source.app_deployment' },
 ];
 
 function resolveApprovalTitle(
@@ -153,6 +155,15 @@ function buildPendingApprovalColumns(
               <span className="acf-ac-title-text">{displayTitle}</span>
             </Button>
             <DelegationBadge item={row} />
+            {isApprovalExpired(row) && (
+              <Tag
+                color="red"
+                data-testid="approval-expired-tag"
+                title={t('approvalCenter.expiry.actionDisabled')}
+              >
+                {t('approvalCenter.expiry.expired')}
+              </Tag>
+            )}
             {compact && (
               <>
                 <div className="acf-ac-meta">
@@ -346,6 +357,10 @@ export function PendingApprovalTable({
       decision: 'approve' | 'deny',
       reason?: string,
     ) => {
+      if (isApprovalExpired(target)) {
+        message.warning(t('approvalCenter.expiry.actionDisabled'));
+        return;
+      }
       setSubmitting(true);
       try {
         const res = await batchDecide({
@@ -377,7 +392,7 @@ export function PendingApprovalTable({
         setSubmitting(false);
       }
     },
-    [load],
+    [load, t],
   );
 
   const decideSingleApprove = useCallback(
@@ -386,18 +401,48 @@ export function PendingApprovalTable({
   );
 
   const openSingleDeny = useCallback((target: ApprovalItem) => {
+    if (isApprovalExpired(target)) {
+      message.warning(t('approvalCenter.expiry.actionDisabled'));
+      return;
+    }
     setDenyTargetItem(target);
     setDenyReason('');
     setDenyOpen(true);
-  }, []);
+  }, [t]);
 
   const runBatch = useCallback(
     async (decision: 'approve' | 'deny', reason?: string) => {
       if (selectedKeys.length === 0) return;
+      const nowMs = Date.now();
+      const expiredKeys: string[] = [];
+      const activeKeys: string[] = [];
+      for (const key of selectedKeys) {
+        const latest =
+          items.find((item) => `${item.source}::${item.id}` === key) ??
+          selected[key];
+        if (latest && isApprovalExpired(latest, nowMs)) expiredKeys.push(key);
+        else activeKeys.push(key);
+      }
+      if (expiredKeys.length > 0) {
+        setSelected((prev) => {
+          const next = { ...prev };
+          for (const key of expiredKeys) delete next[key];
+          return next;
+        });
+      }
+      if (activeKeys.length === 0) {
+        message.warning(t('approvalCenter.expiry.batchNone'));
+        return;
+      }
+      if (expiredKeys.length > 0) {
+        message.warning(
+          t('approvalCenter.expiry.batchSkipped', { count: expiredKeys.length }),
+        );
+      }
       setSubmitting(true);
       try {
         const body = {
-          items: selectedKeys.map((k) => {
+          items: activeKeys.map((k) => {
             const [itemSource, itemId] = k.split('::');
             return { source: itemSource as ApprovalCenterSource, id: itemId };
           }),
@@ -417,17 +462,23 @@ export function PendingApprovalTable({
         setSubmitting(false);
       }
     },
-    [selectedKeys, load],
+    [selectedKeys, selected, items, load, t],
   );
 
   const onSelectionChange = (keys: React.Key[], rows: ApprovalItem[]) => {
     const next: Record<string, ApprovalItem> = {};
-    for (const row of rows) next[`${row.source}::${row.id}`] = row;
-    // 保留跨页已选：未被本次 keys 覆盖的旧条目仍在。
+    for (const row of rows) {
+      if (isApprovalExpired(row)) continue;
+      next[`${row.source}::${row.id}`] = row;
+    }
+    // 保留跨页已选：未被本次 keys 覆盖的旧条目仍在（已过期的旧条目剔除）。
     const kept = selectedKeys.filter((k) =>
       keys.some((kk) => String(kk) === k),
     );
-    for (const k of kept) if (selected[k]) next[k] = selected[k];
+    for (const k of kept) {
+      const keptItem = selected[k];
+      if (keptItem && !isApprovalExpired(keptItem)) next[k] = keptItem;
+    }
     setSelected(next);
   };
 
@@ -481,21 +532,55 @@ export function PendingApprovalTable({
           dataSource={items}
           expandable={{
             columnWidth: 44,
-            expandedRowRender: (row) => (
-              <ApprovalRiskHighlightCard
-                {...buildApprovalRiskInput(row)}
-                pending
-                acting={submitting}
-                confirmMode="auto"
-                onConfirmApprove={() => void decideSingleApprove(row)}
-                onReject={() => openSingleDeny(row)}
-              />
-            ),
+            expandedRowRender: (row) => {
+              const expired = isApprovalExpired(row);
+              return (
+                <div
+                  title={
+                    expired ? t('approvalCenter.expiry.actionDisabled') : undefined
+                  }
+                >
+                  {expired ? (
+                    <Typography.Text
+                      type="danger"
+                      data-testid="approval-expired-hint"
+                      style={{ display: 'block', marginBottom: 8 }}
+                    >
+                      {t('approvalCenter.expiry.actionDisabled')}
+                    </Typography.Text>
+                  ) : null}
+                  <ApprovalRiskHighlightCard
+                    {...buildApprovalRiskInput(row)}
+                    pending
+                    acting={submitting}
+                    disabled={expired}
+                    confirmMode="auto"
+                    onConfirmApprove={() => {
+                      if (isApprovalExpired(row)) return;
+                      void decideSingleApprove(row);
+                    }}
+                    onReject={() => {
+                      if (isApprovalExpired(row)) return;
+                      openSingleDeny(row);
+                    }}
+                  />
+                </div>
+              );
+            },
             rowExpandable: () => true,
           }}
           rowSelection={{
             columnWidth: 44,
-            getCheckboxProps: row => ({ 'aria-label': row.title || row.id }),
+            getCheckboxProps: (row) => {
+              const expired = isApprovalExpired(row);
+              return {
+                'aria-label': row.title || row.id,
+                disabled: expired,
+                ...(expired
+                  ? { title: t('approvalCenter.expiry.selectDisabled') }
+                  : {}),
+              };
+            },
             selectedRowKeys: selectedKeys,
             onChange: onSelectionChange,
             preserveSelectedRowKeys: true,

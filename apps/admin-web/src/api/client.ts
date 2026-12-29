@@ -9,7 +9,7 @@ import i18n from '../i18n';
 // LANG-ERR-01：拦截器是**最常见的用户可见失败出口**（403/404/409/429/5xx 的 toast
 // 都在这里弹，且弹完就打 __toastedByClient 标抑制页面兜底），因此它必须和
 // utils/error.getErrMsg 走同一条「码 → 当前语言」路径，否则整条码化在前端等于白做。
-import { translateByErrorCode } from '../utils/error';
+import { translateByErrorCode, isFrameworkBoilerplateMessage } from '../utils/error';
 // R8：轮询请求的「免传输层重试」登记表（Query 层写入、本层读取；无环，见 queryClient.ts 注释）。
 import { isNoTransportRetrySignal } from './queryClient';
 import { loginPath, workbenchEmployeeReturnPath } from '../routes/login-return';
@@ -140,31 +140,6 @@ function markToastedByClient(value: unknown): void {
  * 宁可漏判（回落旧行为、显示后端原文）也不误判（吃掉业务文案）。不在表内的
  * 文案行为与改动前逐位一致，不会更坏。
  */
-const FRAMEWORK_BOILERPLATE_MESSAGES = new Set([
-  // @nestjs/common 内置 HttpException 的状态名（initMessage 生成）
-  'Bad Request',
-  'Unauthorized',
-  'Forbidden',
-  'Not Found',
-  'Conflict',
-  'Internal Server Error',
-  'Service Unavailable',
-  'Too Many Requests',
-  // 本仓守卫/过滤器的固定英文文案（roles.guard / http-exception.filter）
-  'Forbidden resource',
-  'Internal server error',
-  'Resource already exists',
-  'Related resource not found',
-]);
-
-function isFrameworkBoilerplateMessage(msg: string): boolean {
-  if (FRAMEWORK_BOILERPLATE_MESSAGES.has(msg)) return true;
-  // 形如 `ThrottlerException: Too Many Requests`——任何 NestJS 异常类的
-  // `${name}: ${message}` 形态（UnauthorizedException…）都是框架产物，
-  // 不是业务语义。
-  return /^[A-Za-z]+Exception: /.test(msg);
-}
-
 /**
  * 从后端错误体里取「值得直接展示给用户」的业务文案；取不到（缺失/空/纯框架
  * 样板）时返回空串，由调用方回落 i18n 的 http.error.<code>。

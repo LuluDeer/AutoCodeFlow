@@ -30,9 +30,19 @@ export type DeploymentRow = {
   executorId: string | null;
 };
 
+export type ShareRow = {
+  applicationId: string;
+  userId: number;
+  role: "viewer" | "editor";
+};
+
 /** 生产代码里 `APP_DEPLOYMENT_SQL` 的逐字副本（改它必须先改这里，测试会红）。 */
 export const DEPLOYMENT_OF_APP_SQL =
   'SELECT 1 FROM app_deployments d WHERE d."applicationId" = app.id';
+
+/** 生产代码里 `APPLICATION_SHARE_SQL` 的逐字副本（ADR-013 可见性第三臂）。 */
+export const APPLICATION_SHARE_SQL =
+  "EXISTS (SELECT 1 FROM application_shares s WHERE s.application_id = app.id AND s.user_id = :__shareUserId)";
 
 export const PROJECT_DEFAULT_SQL =
   "(app.projectId IS NULL OR app.projectId = :defaultProjectId)";
@@ -90,11 +100,13 @@ export function newRecorder(): QueryRecorder {
 export function makeQueryBuilderFake(opts: {
   apps: AppRow[];
   deployments?: DeploymentRow[];
+  shares?: ShareRow[];
   /** id → `manifest -> 'tasks'` 的返回值（模拟 jsonb 子路径取数）。 */
   manifestTasks?: Record<string, unknown>;
   recorder?: QueryRecorder;
 }): QueryBuilderFake {
   const deployments = opts.deployments ?? [];
+  const shares = opts.shares ?? [];
   const manifestTasks = opts.manifestTasks ?? {};
   const recorder = opts.recorder ?? newRecorder();
 
@@ -117,6 +129,24 @@ export function makeQueryBuilderFake(opts: {
           throw new Error(
             `可见性 SQL 缺少 NOT EXISTS 臂（无部署应用必须仍可见）：${w.sql}`,
           );
+        }
+        if (w.sql.includes("application_shares")) {
+          if (!w.sql.includes(APPLICATION_SHARE_SQL)) {
+            throw new Error(`可见性 SQL 的分享臂形态不符：${w.sql}`);
+          }
+          if (!w.sql.startsWith("(") || !w.sql.endsWith(")")) {
+            throw new Error(`可见性 SQL 未整体加括号：${w.sql}`);
+          }
+          const executorIds = (params.executorIds ?? []) as string[];
+          const shareUserId = params.__shareUserId as number | undefined;
+          out = out.filter(
+            (row) =>
+              matchesOwnDevice(row, executorIds) ||
+              shares.some(
+                (s) => s.applicationId === row.id && s.userId === shareUserId,
+              ),
+          );
+          continue;
         }
         if (w.sql.includes("IN (:...executorIds)")) {
           // AND/OR 优先级：两臂必须整体加括号，否则 OR 会绕过其它过滤条件。

@@ -42,6 +42,18 @@ export default function MyAuthorizationsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
+  // 6 个 scope 的可解释文案与后端 APP_SCOPE_LABELS 对齐；静态 t() 调用便于 i18n 缺键守卫覆盖。
+  // 未知 scope 保持原样回显，避免把新词表悄悄吞掉。
+  const scopeLabels: Readonly<Record<string, string>> = {
+    // i18next 默认 nsSeparator=':'，故词条键不直接带冒号，映射表以原始 scope 为索引。
+    'task:read': t('appAuthz.scope.taskRead'),
+    'task:trigger': t('appAuthz.scope.taskTrigger'),
+    'execution:read': t('appAuthz.scope.executionRead'),
+    'capability:read': t('appAuthz.scope.capabilityRead'),
+    'a2a:task:create': t('appAuthz.scope.a2aTaskCreate'),
+    'a2a:task:read': t('appAuthz.scope.a2aTaskRead'),
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     setList({ status: 'loading' });
@@ -120,7 +132,9 @@ export default function MyAuthorizationsPage() {
       render: (_: unknown, row: MyAuthorizationItem) => (
         <Space size={[4, 4]} wrap>
           {row.scopes.map((scope) => (
-            <Tag key={scope}>{scope}</Tag>
+            <Tag key={scope} title={scope}>
+              {scopeLabels[scope] ?? scope}
+            </Tag>
           ))}
         </Space>
       ),

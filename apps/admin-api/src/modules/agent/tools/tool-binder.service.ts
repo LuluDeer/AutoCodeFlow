@@ -798,10 +798,10 @@ export class ToolBinderService implements OnModuleInit {
         } as never,
         // 审批痕迹里的「提交者」：Agent 不是具名用户，但审批待办要能显示
         // 「谁发起的」。`id: null` = 无具名主体（`DeploymentApprovalActor`
-        // 的既有语义）⇒ DEP-04 的第二人规则按「不可判定」放行并 warn
-        // （审批人本就必然是位人，与机器提交者不构成同一人）；
-        // `name: "agent"` ⇒ 待办里显示「提交者：agent」，人一眼能看出
-        // 这行是机器发起的。
+        // 的既有语义）；`name: "agent"` ⇒ 待办里显示「提交者：agent」。
+        // R16 后第二人规则 fail-closed：这种无具名提交者的待审批行**只能由
+        // 具名管理员**（controller 按 JWT role 传 approverKind="admin"）按
+        // 第二人规则批准/驳回；设备属主不可放行（防无主体自批自）。
         { id: null, name: "agent" },
         // trigger 刻意不传：`DeploymentTriggerType` 只有 manual/upgrade/
         // rollback/approval 四个取值，没有「agent」——为它加一个枚举值会牵动

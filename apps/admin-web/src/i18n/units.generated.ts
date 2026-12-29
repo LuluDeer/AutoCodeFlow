@@ -78,6 +78,7 @@ export type I18nUnit =
   | 'executorList'
   | 'executorInstall'
   | 'executorDetail'
+  | 'executor'
   | 'users'
   | 'registry'
   | 'settings'
@@ -180,6 +181,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   executorList: () => import('../locales/groups/bundle/executorList'),
   executorInstall: () => import('../locales/groups/bundle/executorInstall'),
   executorDetail: () => import('../locales/groups/bundle/executorDetail'),
+  executor: () => import('../locales/groups/bundle/executor'),
   users: () => import('../locales/groups/bundle/users'),
   registry: () => import('../locales/groups/bundle/registry'),
   settings: () => import('../locales/groups/bundle/settings'),

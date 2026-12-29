@@ -29,6 +29,7 @@ import { manualResumeJobOptions } from "../agent/runtime/agent-job-options";
 import type { AgentSession } from "../agent/entities/agent-session.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { EmployeeGrantRequestService } from "../employee/employee-grant-request.service";
+import { AppDeploymentService } from "../application/app-deployment.service";
 import type { EffectiveDelegationRecord } from "../approval-delegation/approval-delegation.service";
 import {
   assertCanDecide,
@@ -114,6 +115,8 @@ export class ApprovalCenterService {
     private readonly eventBus?: DomainEventBus | null,
     @Optional()
     private readonly policySnapshots?: ApprovalPolicySnapshotService | null,
+    @Optional()
+    private readonly appDeploymentService?: AppDeploymentService | null,
   ) {}
 
   // ── 跨模块服务惰性解析 ────────────────────────────────────────────────────
@@ -133,6 +136,47 @@ export class ApprovalCenterService {
       this.moduleRef?.get(EmployeeGrantRequestService, { strict: false }) ??
       null
     );
+  }
+
+  /** 惰性解析部署审批服务（构造器注入优先，兼容单测的 ModuleRef 替身）。 */
+  private resolveAppDeployment(): AppDeploymentService | null {
+    return (
+      this.appDeploymentService ??
+      this.moduleRef?.get(AppDeploymentService, { strict: false }) ??
+      null
+    );
+  }
+
+  /**
+   * 部署审批的设备归属校验（与 `ExecutorOwnershipGuard` 同口径，fail-closed）：
+   * ADMIN 短路；其余主体必须有 `actor.id`、部署行有 `executorId`，且在
+   * `executor_user_bindings` 中存在绑定；否则一律拒绝（不泄露资源存在性）。
+   */
+  private async assertDeploymentOwner(
+    user: AuthUser,
+    id: string,
+  ): Promise<void> {
+    if (user.role === UserRole.ADMIN) return;
+    if (typeof user.id !== "number" || !Number.isFinite(user.id)) {
+      throw new AppError("BULK_OPS_ITEM_FORBIDDEN" as ErrorCode);
+    }
+    const rows = (await this.dataSource.query(
+      `SELECT "executorId" FROM app_deployments
+        WHERE id = $1 AND "approvalStatus" = 'pending_approval'`,
+      [id],
+    )) as Array<{ executorId?: string | null }>;
+    const executorId = rows?.[0]?.executorId;
+    if (!executorId) {
+      throw new AppError("EXECUTOR_NOT_FOUND" as ErrorCode);
+    }
+    const bound = await this.dataSource.query(
+      `SELECT 1 FROM executor_user_bindings
+        WHERE "executorId" = $1 AND "userId" = $2::int LIMIT 1`,
+      [executorId, user.id],
+    );
+    if (!Array.isArray(bound) || bound.length === 0) {
+      throw new AppError("BULK_OPS_ITEM_FORBIDDEN" as ErrorCode);
+    }
   }
 
   /** 惰性解析审批外出委托服务（W41 A-2；缺席按无委托 fail-closed）。 */
@@ -656,6 +700,36 @@ export class ApprovalCenterService {
           now: ctx.now,
         });
         return this.unsupported(source, id);
+      }
+
+      if (source === "app_deployment") {
+        const deploySvc = this.resolveAppDeployment();
+        if (!deploySvc) {
+          return this.unsupported(source, id);
+        }
+        // 设备属主 / ADMIN 校验；第二人规则与 CAS 幂等由 AppDeploymentService 兜底。
+        await this.assertDeploymentOwner(user, id);
+        const approverKind = user.role === UserRole.ADMIN ? "admin" : "owner";
+        const actor = { id: user.id ?? null, name: user.username ?? null };
+        if (decision === "approve") {
+          await deploySvc.approveDeployment(
+            id,
+            actor,
+            reason,
+            undefined,
+            approverKind,
+          );
+        } else {
+          await deploySvc.rejectDeployment(id, actor, reason, approverKind);
+        }
+        await this.recordDecisionAudit(user, {
+          source,
+          id,
+          decision,
+          basis: approverKind,
+          channel: ctx.channel,
+        });
+        return { ...base, ok: true, basis: approverKind };
       }
 
       throw new AppError(ErrorCode.APPROVAL_CENTER_INVALID_SOURCE, { source });

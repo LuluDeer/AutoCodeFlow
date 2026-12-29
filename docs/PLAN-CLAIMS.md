@@ -428,6 +428,7 @@
 | 1790000000450 | AddLlmCredentialPool | CredentialPoolModule | Wave 58 LLM Provider 凭据池与订阅配额路由：新建 `llm_provider_pool_keys` 表（AES-256-GCM 密文存储、指纹脱敏、权重/RPM-TPM/熔断冷却与优先级策略）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000451 | AddSopRecipeTemplates | SopRecipesModule | Wave 58 参数化 SOP 配方模板库：新建 `sop_recipe_templates` 表（唯一 `slug`、分类标签、参数 Schema 与 dry-run/实例草稿生成基础）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000452 | AddAutomationRules | AutomationRulesModule | Wave 58 事件驱动自动化规则引擎：新建 `automation_event_rules` 与 `automation_rule_evaluations` 两表（来源/模式匹配条件、冷却去重窗口、沙箱动作与求值审计流水）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000453`） |
+| 1790000000453 | AddApplicationShares | ApplicationModule | 应用成员分享表 `application_shares`（application_id/user_id 唯一、viewer/editor 角色、索引全在 DDL）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000454`） |
 
 ## 变更日志
 

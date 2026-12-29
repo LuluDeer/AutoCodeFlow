@@ -87,6 +87,7 @@ import artifacts from './groups/artifacts.zh';
 import executorList from './groups/executorList.zh';
 import executorInstall from './groups/executorInstall.zh';
 import executorDetail from './groups/executorDetail.zh';
+import executor from './groups/executor.zh';
 import users from './groups/users.zh';
 import registry from './groups/registry.zh';
 import settings from './groups/settings.zh';
@@ -128,6 +129,7 @@ export default {
   ...executorList,
   ...executorInstall,
   ...executorDetail,
+  ...executor,
   ...users,
   ...registry,
   ...settings,

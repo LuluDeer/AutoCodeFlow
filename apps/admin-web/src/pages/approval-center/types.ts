@@ -10,12 +10,14 @@
 export type ApprovalCenterSource =
   | 'agent_approval'
   | 'employee_grant_request'
-  | 'employee_decision';
+  | 'employee_decision'
+  | 'app_deployment';
 
 export const KNOWN_APPROVAL_SOURCES: ReadonlySet<string> = new Set([
   'agent_approval',
   'employee_grant_request',
   'employee_decision',
+  'app_deployment',
 ]);
 
 /** 安全解析待办来源标签，缺省或未知来源不渲染原始 i18n key（如 approvalCenter.source.undefined）。 */
@@ -36,6 +38,8 @@ export function resolveApprovalSourceLabel(
       return t('approvalCenter.source.employee_grant_request');
     case 'employee_decision':
       return t('approvalCenter.source.employee_decision');
+    case 'app_deployment':
+      return t('approvalCenter.source.app_deployment');
     default:
       return trimmed;
   }

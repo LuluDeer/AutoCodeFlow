@@ -49,6 +49,12 @@ import AppDeploymentPage from './AppDeploymentPage';
 // R150(F1)：「下发到设备」弹窗外提（本页体量顶格，零余量）——截断告警与
 // 真空态/截断态的区分都在新文件里，页面只留调用与状态。
 import DeployToDevicesModal from './application-detail/DeployToDevicesModal';
+import ApplicationShareModal, { ApplicationShareButton } from './application-detail/ApplicationShareModal';
+import {
+  APPLICATION_PROJECT_DEFAULT,
+  toApplicationProjectFormValue,
+  useApplicationProjectOptions,
+} from './application-detail/useApplicationProjectOptions';
 import TasksTab from './application-detail/TasksTab';
 import DeploymentEventsMobileList from './application-detail/DeploymentEventsMobileList';
 import ReleasesMobileList from './application-detail/ReleasesMobileList';
@@ -595,12 +601,14 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
   const isAdmin = useIsAdmin();
+  const { options: projectOptions, labelOf: projectLabelOf } = useApplicationProjectOptions();
 
   useEffect(() => {
     form.setFieldsValue({
       description: app.description, version: app.version,
       runtime: app.runtime, gitRepo: app.gitRepo, gitBranch: app.gitBranch,
       gitCommit: app.gitCommit, entrypoint: app.entrypoint,
+      projectId: toApplicationProjectFormValue(app.projectId),
     });
   }, [app, form]);
 
@@ -636,11 +644,24 @@ function SettingsTab({ app, onUpdated }: { app: Application; onUpdated: (a: Appl
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 620——设置 Tab 只有这一张卡片，宽屏右侧留白过大
     <Card title={t('appDetail.settings.edit')}>
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" initialValues={{ projectId: APPLICATION_PROJECT_DEFAULT }}>
         {/* name 为不可变标识（UpdateApplicationDto 不接受 name），只读展示 */}
         <Form.Item label={t('appDetail.field.name')} tooltip={t('appDetail.settings.nameTooltip')}>
           <Input value={app.name} disabled />
         </Form.Item>
+        {isAdmin ? (
+          <Form.Item
+            name="projectId"
+            label={t('appList.field.project')}
+            tooltip={t('appList.field.projectTooltip')}
+          >
+            <Select options={projectOptions} />
+          </Form.Item>
+        ) : (
+          <Form.Item label={t('appList.field.project')} tooltip={t('appList.field.projectTooltip')}>
+            <Input value={projectLabelOf(app.projectId)} disabled />
+          </Form.Item>
+        )}
         <Form.Item name="description" label={t('appDetail.field.description')}>
           <Input.TextArea rows={2} />
         </Form.Item>
@@ -1471,10 +1492,13 @@ export default function ApplicationDetailPage() {
   const nav = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
+  const isAdmin = useIsAdmin();
+  const me = useAuthStore((s) => s.user);
 
   const [app, setApp] = useState<Application | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   // UX-05（本轮体验审查）：此前任何错误（含 500 / 网络抖动 / 超时）都
   // `message.error` + `nav('/applications')` **强制跳走**——用户正在看的页面
   // 突然消失、回到列表且滚动位置丢失，而真正的原因只是一条几秒后消失的 toast。
@@ -1573,6 +1597,7 @@ export default function ApplicationDetailPage() {
     );
   }
   if (notFound || !app) return <Empty description={t('appDetail.notFound')} />;
+  const canShare = isAdmin || (me?.id != null && app.ownerUserId === me.id);
 
   return (
     <div className="cx-page cx-list-page cx-res-page">
@@ -1589,6 +1614,7 @@ export default function ApplicationDetailPage() {
             <Button icon={<FolderOpenOutlined />} onClick={() => nav(`/artifacts?applicationId=${app.id}`)}>
               {t('appDetail.viewAllArtifacts')}
             </Button>
+            {canShare && <ApplicationShareButton variant="default" onClick={() => setShareOpen(true)} />}
             {activeTab !== 'deployments' && (
               <Button type="primary" icon={<RocketOutlined />} onClick={() => setActiveTab('deployments')}>
                 {t('appDetail.newDeploy')}
@@ -1671,6 +1697,7 @@ export default function ApplicationDetailPage() {
           },
         ]}
       />
+      <ApplicationShareModal open={shareOpen} applicationId={app.id} applicationName={app.name} onClose={() => setShareOpen(false)} />
     </div>
   );
 }

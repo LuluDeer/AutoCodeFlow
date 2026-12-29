@@ -29,7 +29,7 @@ const obs = (
   over: Partial<{
     stalled: boolean;
     reason: string | null;
-    pendingJobs: number;
+    pendingJobs: unknown;
     degraded: boolean;
     degradedCounts: boolean;
     workersKnown: boolean;
@@ -166,5 +166,56 @@ describe('R205 · 队列停摆徽标', () => {
     await waitFor(() => expect(captured).toBeInstanceOf(AbortSignal));
     unmount();
     expect(captured?.aborted).toBe(true);
+  });
+
+  it('⑩ 非 ADMIN 缺 pendingJobs ⇒ 显示「—」，不冒充 0 / 不渲染 undefined/NaN', async () => {
+    // 后端对非 ADMIN 有意省略 pendingJobs（隐私口径）⇒ 未知，不是 0。
+    queueStall.mockResolvedValue({
+      stalled: true,
+      reason: "paused",
+      degraded: false,
+      degradedCounts: false,
+      workersKnown: true,
+    });
+    render(<QueueStallBadge />);
+
+    const jump = await screen.findByTestId("queue-stall-jump");
+    expect(jump.querySelector(".cx-stat-value")?.textContent).toBe("—");
+    expect(jump.textContent).not.toContain("undefined");
+    expect(jump.textContent).not.toContain("NaN");
+  });
+
+  it.each([
+    ["null", null],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["负数", -1],
+    ["字符串", "3"],
+  ])("⑪ pendingJobs=%s（非法）⇒ 按未知显示「—」", async (_label, pendingJobs) => {
+    queueStall.mockResolvedValue(obs({ stalled: true, reason: "no-worker", pendingJobs }));
+    render(<QueueStallBadge />);
+
+    const jump = await screen.findByTestId("queue-stall-jump");
+    expect(jump.querySelector(".cx-stat-value")?.textContent).toBe("—");
+    expect(jump.textContent).not.toContain("undefined");
+    expect(jump.textContent).not.toContain("NaN");
+  });
+
+  it.each([0, 3, 12])("⑫ ADMIN 合法 pendingJobs=%i ⇒ 原样显示数字（含 0 不当作未知）", async (n) => {
+    queueStall.mockResolvedValue(obs({ stalled: true, reason: "paused", pendingJobs: n }));
+    render(<QueueStallBadge />);
+
+    const jump = await screen.findByTestId("queue-stall-jump");
+    expect(jump.querySelector(".cx-stat-value")?.textContent).toBe(String(n));
+  });
+
+  it("⑬ 三处提示插值与徽标值统一走 `state.pendingJobs ?? \"—\"`（不渲染裸值）", () => {
+    const src = readFileSync(
+      join(__dirname, "..", "components", "QueueStallBadge.tsx"),
+      "utf8",
+    );
+    const interpolations = src.match(/pending:\s*state\.pendingJobs\s*\?\?\s*["']—["']/g) ?? [];
+    expect(interpolations).toHaveLength(3);
+    expect(src).toMatch(/>\{state\.pendingJobs \?\? ["']—["']\}</);
   });
 });

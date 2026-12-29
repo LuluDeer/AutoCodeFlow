@@ -16,6 +16,8 @@ import {
   EntityMetadata,
 } from "typeorm";
 import { Application, ApplicationStatus } from "./entities/application.entity";
+// ADR-013：应用成员分享（viewer / editor）——可见性与写面共用同一份表。
+import { ApplicationShare } from "./entities/application-share.entity";
 // NETOPT-8③: 删除应用时 best-effort 通知执行器清理 apps/<appId>
 import { AppDeployment } from "./entities/app-deployment.entity";
 // A-5: 删除应用前校验在途部署（status/审批状态枚举同源）
@@ -240,6 +242,11 @@ export class ApplicationService implements OnModuleInit {
     // 缺席时普通用户走 fail-closed（只看见无部署的公共应用）。
     @Optional()
     private readonly bindings?: ExecutorBindingService | null,
+    // ADR-013：share editor 写面放行（@Optional 保持既有位置装配兼容；
+    // 缺席时等价于旧判定，仅 ADMIN / owner / 项目 editor 可写）。
+    @Optional()
+    @InjectRepository(ApplicationShare)
+    private readonly shareRepo: Repository<ApplicationShare> | null = null,
   ) {}
 
   private _taskService: import("../task/task.service").TaskService | null =
@@ -304,6 +311,10 @@ export class ApplicationService implements OnModuleInit {
   private static readonly APP_DEPLOYMENT_SQL =
     'SELECT 1 FROM app_deployments d WHERE d."applicationId" = app.id';
 
+  /** ADR-013：被分享应用的可见性臂（与 scopeToBoundDevice 同一查询口径）。 */
+  private static readonly APPLICATION_SHARE_SQL =
+    "EXISTS (SELECT 1 FROM application_shares s WHERE s.application_id = app.id AND s.user_id = :__shareUserId)";
+
   /** R1：列表硬上限（同 executor.findAll 的 take 语义：按 createdAt DESC 截断）。 */
   private static readonly APPLICATION_LIST_LIMIT = 500;
 
@@ -324,22 +335,29 @@ export class ApplicationService implements OnModuleInit {
    * R1：把可见性判据挂到查询上（列表与详情共用同一份 SQL，避免两处判据漂移）。
    * `executorIds` 为空（一台都没绑定）时只留「无部署」单臂：TypeORM 1.x 把空
    * 数组展开成 `IN ()`（PG 语法错误），且单臂语义与旧实现一致。
+   * ADR-013：`shareUserId` 非空时追加第三臂——该用户在 application_shares
+   * 中有分享行的应用同样可见（与既有两臂取并集，仍在同一条有界查询内完成，
+   * 不改 500 上限与 keyset/排序语义）。
    */
   private scopeToBoundDevice(
     qb: SelectQueryBuilder<Application>,
     executorIds: string[],
+    shareUserId?: number,
   ): void {
     const sub = ApplicationService.APP_DEPLOYMENT_SQL;
     const arms = [`NOT EXISTS (${sub})`];
+    const params: Record<string, unknown> = {};
     if (executorIds.length > 0) {
       arms.push(`EXISTS (${sub} AND d."executorId" IN (:...executorIds))`);
+      params.executorIds = executorIds;
+    }
+    if (typeof shareUserId === "number") {
+      arms.push(ApplicationService.APPLICATION_SHARE_SQL);
+      params.__shareUserId = shareUserId;
     }
     // 括号不能省：本条件与 projectId 等 WHERE 是 AND 关系，任其裸接 OR 会让
     // 「自己的应用」绕过其它过滤条件。
-    qb.andWhere(
-      `(${arms.join(" OR ")})`,
-      executorIds.length > 0 ? { executorIds } : {},
-    );
+    qb.andWhere(`(${arms.join(" OR ")})`, params);
   }
 
   /**
@@ -415,7 +433,13 @@ export class ApplicationService implements OnModuleInit {
     } else if (projectId) {
       qb.where("app.projectId = :projectId", { projectId });
     }
-    if (executorIds !== null) this.scopeToBoundDevice(qb, executorIds);
+    if (executorIds !== null) {
+      this.scopeToBoundDevice(
+        qb,
+        executorIds,
+        typeof user?.id === "number" ? user.id : undefined,
+      );
+    }
     const { entities, raw } = await qb.getRawAndEntities();
     const truncated = entities.length > limit;
     const page = truncated ? entities.slice(0, limit) : entities;
@@ -450,21 +474,38 @@ export class ApplicationService implements OnModuleInit {
   async findById(id: string, user?: ReadFilterUser): Promise<Application> {
     const app = await this.repo.findOne({ where: { id } });
     if (!app) throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
-    const executorIds = await this.readFilterExecutorIds(user);
-    if (executorIds !== null) {
-      // R1：可见性并进一条**有界**查询（旧实现从 app_deployments 整表读再
-      // 在内存里判定）。非属主与不存在同形 404（同一错误码/状态），不泄漏
-      // 资源存在性。
-      const qb = this.repo
-        .createQueryBuilder("app")
-        .select("app.id")
-        .where("app.id = :id", { id });
-      this.scopeToBoundDevice(qb, executorIds);
-      if ((await qb.getCount()) === 0) {
-        throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
-      }
-    }
+    await this.assertApplicationVisible(id, user);
     return this.maskReadSurface(app);
+  }
+
+  /**
+   * 只读可见性判据（与 findById 共用同一实现，供应用子资源读端点复用）：
+   *   · user 为空或 ADMIN ⇒ 直接放行（内部调用与既有语义逐字节不变）；
+   *   · 非 ADMIN ⇒ 复用 readFilterExecutorIds + scopeToBoundDevice 的**唯一**
+   *     SQL 口径，不复制谓词；不可见时与详情同形抛 APPLICATION_NOT_FOUND
+   *     （404，不泄露资源存在性）。
+   */
+  async assertApplicationVisible(
+    id: string,
+    user?: ReadFilterUser,
+  ): Promise<void> {
+    const executorIds = await this.readFilterExecutorIds(user);
+    if (executorIds === null) return;
+    // R1：可见性并进一条**有界**查询（旧实现从 app_deployments 整表读再
+    // 在内存里判定）。非属主与不存在同形 404（同一错误码/状态），不泄漏
+    // 资源存在性。
+    const qb = this.repo
+      .createQueryBuilder("app")
+      .select("app.id")
+      .where("app.id = :id", { id });
+    this.scopeToBoundDevice(
+      qb,
+      executorIds,
+      typeof user?.id === "number" ? user.id : undefined,
+    );
+    if ((await qb.getCount()) === 0) {
+      throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+    }
   }
 
   /**
@@ -591,11 +632,12 @@ export class ApplicationService implements OnModuleInit {
   /**
    * AUTH-02: NF-03 属主守卫之上叠加项目角色放行（只增放行、不收紧）。
    * 项目 editor/admin 可改该项目内的应用（含他人创建行与无主存量行）；
-   * viewer/非成员维持属主守卫原判定。ProjectAccessService 缺席时与
-   * assertCanWrite 完全等价。
+   * ADR-013：再叠加 share editor 放行——`application_shares` 中 role='editor'
+   * 且 user_id=user.id 的成员可更新该应用。viewer/非成员维持属主守卫原判定。
+   * ProjectAccessService / shareRepo 缺席时与 assertCanWrite 完全等价。
    */
   async assertCanWriteProjectAware(
-    row: { ownerUserId: number | null; projectId?: string | null },
+    row: { id?: string; ownerUserId: number | null; projectId?: string | null },
     user: { id: number; role: UserRole } | null | undefined,
   ): Promise<void> {
     try {
@@ -603,14 +645,65 @@ export class ApplicationService implements OnModuleInit {
       return;
     } catch (e: unknown) {
       if (!(e instanceof ForbiddenException)) throw e;
-      if (!this._projectAccess || !user?.id) throw e;
-      const allowed = await this._projectAccess.hasProjectRole(
-        user.id,
-        row.projectId ?? null,
-        "editor",
-      );
-      if (!allowed) throw e;
+      if (!user?.id) throw e;
+      if (
+        this._projectAccess &&
+        (await this._projectAccess.hasProjectRole(
+          user.id,
+          row.projectId ?? null,
+          "editor",
+        ))
+      ) {
+        return;
+      }
+      if (this.shareRepo && row.id) {
+        const share = await this.shareRepo.findOne({
+          where: {
+            applicationId: row.id,
+            userId: user.id,
+            role: "editor",
+          },
+        });
+        if (share) return;
+      }
+      throw e;
     }
+  }
+
+  /**
+   * ADR-013：projectId 写面权限与规范化。
+   * 'default' 映射为 DEFAULT_PROJECT_ID；非 ADMIN 需对目标项目具备 editor 角色。
+   * 目标项目不存在时给 400（而非 FK 23503 → 500）。
+   */
+  private async resolveProjectIdForWrite(
+    projectId: string | null | undefined,
+    user: { id?: number; role?: UserRole } | null | undefined,
+  ): Promise<string | null | undefined> {
+    if (projectId === undefined) return undefined;
+    if (projectId === null) return null;
+    const resolved = projectId === "default" ? DEFAULT_PROJECT_ID : projectId;
+    if (typeof this.repo.manager?.query === "function") {
+      const rows = await this.repo.manager.query(
+        `SELECT 1 FROM "projects" WHERE "id" = $1 LIMIT 1`,
+        [resolved],
+      );
+      if (!rows[0]) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `project ${projectId} does not exist`,
+        });
+      }
+    }
+    if (user?.role === UserRole.ADMIN) return resolved;
+    const allowed =
+      Boolean(user?.id) &&
+      Boolean(this._projectAccess) &&
+      (await this._projectAccess!.hasProjectRole(
+        user!.id!,
+        resolved,
+        "editor",
+      ));
+    if (!allowed) throw new AppError(ErrorCode.APPLICATION_NOT_OWNER);
+    return resolved;
   }
 
   /**
@@ -887,7 +980,7 @@ export class ApplicationService implements OnModuleInit {
   async create(
     dto: CreateApplicationDto,
     // P2 溯源修复：user 结构放宽出 username（控制器传完整 AuthUser），审计随行。
-    user?: { id: number; username?: string } | null,
+    user?: { id: number; username?: string; role?: UserRole } | null,
     /**
      * R71：`packageUrl` 的**来源声明**。上传控制器用 `API_BASE_URL` 自己拼 URL
      * （开发环境常见 `http://localhost:3000`），那不是用户输入 ⇒ 由它显式声明
@@ -902,9 +995,12 @@ export class ApplicationService implements OnModuleInit {
     }
     // MUTEX-01：挂组前置校验（FK 只兜底 23503 → 500；前置给 400/404 更可读）。
     if (dto.mutexGroupId) await this.assertMutexGroupExists(dto.mutexGroupId);
+    // ADR-013：projectId 规范化 + 项目 editor 权限（ADMIN 放行）。
+    const projectId = await this.resolveProjectIdForWrite(dto.projectId, user);
 
     const app = this.repo.create({
       ...dto,
+      ...(projectId !== undefined ? { projectId } : {}),
       status: dto.gitRepo
         ? ApplicationStatus.DEPLOYING
         : ApplicationStatus.ACTIVE,
@@ -1034,6 +1130,10 @@ export class ApplicationService implements OnModuleInit {
       // AUTH-02: 项目 editor/admin 亦可改（只增放行）
       await this.assertCanWriteProjectAware(owned, user);
     }
+    // ADR-013：显式提供 projectId 时校验目标项目写权（ADMIN 放行）。
+    const projectId = opts?.systemBypass
+      ? undefined
+      : await this.resolveProjectIdForWrite(dto.projectId, user);
     // R1: load the RAW row, never the masked findById() result — saving a
     // masked entity back would persist '***' over the real secret env
     // values (webhook version bumps and upload upserts both flow through
@@ -1048,6 +1148,10 @@ export class ApplicationService implements OnModuleInit {
           env: this.mergeEnvPreservingMaskedEcho(app.env, dto.env),
         }
       : dto;
+    if (projectId !== undefined) {
+      (next as UpdateApplicationDto & { projectId?: string | null }).projectId =
+        projectId;
+    }
     // R61（ADR-026 规则 4）：只写本次 PATCH **真正带来的列**，不整行回写。
     //
     // `app` 是上面 findByIdRaw 的快照；整行 save 会把快照里的 status / manifest /
@@ -1096,13 +1200,17 @@ export class ApplicationService implements OnModuleInit {
    * ③ 是用户完全无从知晓的那一条，也是本接口存在的理由：让确认框能如实列出
    * "N 个任务将失去代码来源"。
    */
-  async describeRemovalImpact(id: string): Promise<{
+  async describeRemovalImpact(
+    id: string,
+    user?: { id: number; role: UserRole } | null,
+  ): Promise<{
     applicationName: string;
     tasksLosingSource: number;
     deploymentCount: number;
     packageFileWillBeDeleted: boolean;
   }> {
-    const app = await this.findById(id);
+    const app = await this.findById(id, user);
+    if (user) await this.assertCanWriteProjectAware(app, user);
     const deployments = await this.findDeploymentsForRemovalFanout(id);
     // 任务数走 TaskService（弱引用，无 ORM 关系可直接 count）；TaskService 未
     // 接线时保守返回 0 而不是抛错——预览失败不该让"删除"整条路走不通。

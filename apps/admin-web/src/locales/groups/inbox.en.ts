@@ -102,6 +102,10 @@ export default {
   'inbox.queueStall.degraded': 'Verdict incomplete',
   'inbox.queueStall.ok': 'Queue running normally',
   'inbox.queueStall.pendingJobs': '{{n}} job(s) waiting',
+  'inbox.queueStall.pausedHintNoCount':
+    'The queue is PAUSED while jobs are waiting — check whether it was paused by mistake; it only resumes consuming once unpaused.',
+  'inbox.queueStall.noWorkerHintNoCount':
+    'Jobs are queued but NO worker is registered (a worker heartbeat may have expired) — check whether the admin-api / worker processes are still alive.',
   'inbox.queueStall.stalled': 'Queue may be stalled',
   'inbox.queueStall.viewSessions': 'View sessions',
   'inbox.rejectConfirm.okText': 'Confirm reject',
@@ -115,6 +119,8 @@ export default {
   'inbox.section.agentWaiting': 'Waiting for input',
   'inbox.section.backlogged': 'Backlog',
   'inbox.section.deployments': 'Deployment approvals',
+  'inbox.deploymentApprovalHint':
+    'Only the bound device owner or an admin can approve/reject (second-approver rule: you cannot approve your own request)',
   'inbox.section.queueStall': 'Queue stall',
   'inbox.section.recentFailures': 'Recent failures',
   'inbox.section.sopBlocked': 'Blocked assignments',

@@ -35,7 +35,7 @@ import {
 import { deploymentsApi, AppDeployment, applicationsApi } from '../api/applications';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import DeployModeFields from '../components/DeployModeFields';
-import { executorsApi, ExecutorPickerItem, Executor } from '../api/executors';
+import { executorsApi, ExecutorPickerItem, Executor, BindableExecutor } from '../api/executors';
 import { useExecutorNames } from '../hooks/useExecutorNames';
 import { useIsMobile } from '../hooks/useIsMobile';
 // §8.3 工单 10：行 id 是阶段 3 的稳定身份（同址多行时「名字+地址」不再唯一）。
@@ -179,8 +179,10 @@ export default function AppDeploymentPage({
   // R2（部署模型评审 §4.4）：stopped 显式 opt-in（默认关——stopped 可能是人为
   const [rolloutIncludeStopped, setRolloutIncludeStopped] = useState(false); // 停用；仅 full 策略生效，canary 健康探测需要活进程不扩覆盖）。
   const [deployForm] = Form.useForm();
-  // R5 RBAC：安装向导为 ADMIN-only，普通用户隐藏入口
-  const isAdmin = useAuthStore((s) => s.user?.role === 'admin'); // W3：部署写面（deploy/stop/upgrade/upgrade-all）后端已 @Roles(ADMIN)，按钮级禁用
+  // 后端 deploy/upgrade/stop/delete 均 @Roles(USER,ADMIN) + ExecutorOwnershipGuard
+  // （ADMIN 短路，否则按 executor_user_bindings 判绑定设备属主）；仅 upgrade-all 为 ADMIN-only。
+  // 前端据此按设备属主开放行写面与新建部署，upgrade-all 仍保持仅管理员。
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const me = useAuthStore((s) => s.user);
   // DEP-04: 拒绝理由 Modal（拒绝建议留痕；approve/cancel 无需理由）。
   // Round14-B：弹窗本体与其表单/提交态外提到 pages/app-deployments/，页面只持有 target。
@@ -192,6 +194,19 @@ export default function AppDeploymentPage({
   const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
   const [applyMode, setApplyMode] = useState(false);
   const [applyDone, setApplyDone] = useState(false);
+  // executor-owner-picker：applyMode 的跨设备全量候选单独按需拉取；
+  // 正常部署只吃 pickerExecutors（非 ADMIN 来自 /executors/picker/mine）。
+  const [applyPickerExecutors, setApplyPickerExecutors] = useState<ExecutorPickerItem[]>([]);
+  // 自助绑定申请弹窗状态
+  const [bindModalOpen, setBindModalOpen] = useState(false);
+  const [bindableExecutors, setBindableExecutors] = useState<BindableExecutor[]>([]);
+  const [bindTargetId, setBindTargetId] = useState<string | undefined>();
+  const [bindReason, setBindReason] = useState('');
+  const [bindSubmitting, setBindSubmitting] = useState(false);
+  const [bindSubmitDone, setBindSubmitDone] = useState(false);
+  // DEP-04：全局待审批总数（后端 ?approvalStatus=pending_approval 响应的 total）。
+  const [pendingApprovalTotal, setPendingApprovalTotal] = useState<number | null>(null);
+  const [pendingCountRefresh, setPendingCountRefresh] = useState(0);
   // 用户报障（中台「执行器」列只有 IP:端口）：执行器可读名解析。
   // **复用 fetchAll 已拉的 pickerExecutors**（不传参即自拉——这里必须传，
   // 否则同一页面会重复请求 /executors，破坏 F-34 的「首屏拉一次、轮询拍不重拉」
@@ -236,12 +251,19 @@ export default function AppDeploymentPage({
     try {
       // 执行器 picker 只服务下拉候选/名字解析：单点失败降级为空候选，
       // 主列表（本页核心数据）必须照常渲染，绝不被这一路连带打成整页错误。
+      // 非 ADMIN 正常部署只取本人绑定设备；ADMIN 与旧 mock 兼容路径沿用 picker。
       const [deps, picker] = await Promise.all([
         deploymentsApi.list(applicationId, page),
-        Promise.resolve(executorsApi.picker()).catch((error: unknown) => {
+        Promise.resolve()
+          .then(() =>
+            !isAdmin && typeof executorsApi.pickerMine === 'function'
+              ? executorsApi.pickerMine()
+              : executorsApi.picker(),
+          )
+          .catch((error: unknown) => {
           pickerFailed = error;
           return { items: [], total: 0, truncated: false, limit: 0 } as Awaited<ReturnType<typeof executorsApi.picker>>;
-        }),
+          }),
       ]);
       if (seq !== fetchSeq.current) return; // 已有更新的请求/卸载，丢弃过期响应
       setDeployments(deps.items ?? deps.data ?? []);
@@ -259,7 +281,7 @@ export default function AppDeploymentPage({
       // 只由"最后一次 fetchAll"收 loading：轮询拍不得把它卡住（见 loadingSeq 注释）。
       if (loadSeq === loadingSeq.current) setLoading(false);
     }
-  }, [applicationId, page]);
+  }, [applicationId, page, isAdmin]);
 
   useEffect(() => {
     fetchAll();
@@ -268,7 +290,7 @@ export default function AppDeploymentPage({
   }, [fetchAll]);
 
   // Round5 DF：属主集合独立于部署列表加载——读失败按空集处理（fail-closed：
-  // 审批按钮退回禁用），不拖垮整页列表；身份切换后重新拉取。
+  // 审批与行写面按钮退回禁用），不拖垮整页列表；身份切换后重新拉取。
   useEffect(() => {
     let cancelled = false;
     const read = typeof executorsApi.mine === 'function' ? executorsApi.mine() : Promise.resolve([] as Executor[]);
@@ -331,6 +353,7 @@ export default function AppDeploymentPage({
       closeDeployModal();
       deployForm.resetFields();
       scheduleDelayedRefresh(1500);
+      setPendingCountRefresh((n) => n + 1);
     } catch (err: unknown) {
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.deployFail'));
@@ -360,6 +383,7 @@ export default function AppDeploymentPage({
       setApplyDone(true);
       message.success(t('appDeploy.msg.applyPendingOwner'));
       scheduleDelayedRefresh(1500);
+      setPendingCountRefresh((n) => n + 1);
     } catch (err: unknown) {
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.applyFail'));
@@ -385,6 +409,7 @@ export default function AppDeploymentPage({
       // （兄弟键）⇒ 必须另失效，否则「本页批完 → 切 Dashboard 仍显示待批」。
       invalidateInbox();
       fetchAll();
+      setPendingCountRefresh((n) => n + 1);
     } catch (err: unknown) {
       showApiError(err, t('appDeploy.msg.approveFail'));
     } finally {
@@ -398,6 +423,7 @@ export default function AppDeploymentPage({
       await deploymentsApi.cancel(id);
       message.success(t('appDeploy.msg.cancelSuccess'));
       fetchAll();
+      setPendingCountRefresh((n) => n + 1);
     } catch (err: unknown) {
       showApiError(err, t('appDeploy.msg.cancelFail'));
     } finally {
@@ -550,10 +576,32 @@ export default function AppDeploymentPage({
 
   // 下拉候选走 picker 轻读面（部署下拉、占用判断与名字解析共用同一份数据）
   const onlineExecutors = pickerExecutors.filter(e => e.status === 'online');
-  // DEP-04：待审批行数（审批待办 Alert 与状态徽标共用同一口径）
+  // 后端 ExecutorOwnershipGuard：ADMIN 短路，否则只有该执行器的绑定用户可写。
+  const canOperateRow = (r: AppDeployment) =>
+    isAdmin || (r.executorId != null && ownedExecutorIds.has(r.executorId));
+  // 新建部署由 picker 选设备：属主只要绑定了至少一台执行器即可打开弹窗。
+  const canCreateDeploy = isAdmin || ownedExecutorIds.size > 0;
+  // DEP-04：待审批行数（本页）+ 全局待审批总数（后端 ?approvalStatus=pending_approval
+  // 的 total；仅在本页出现待审批行时补拉，读失败退回本页计数并如实标注「本页」）。
   const pendingApprovalCount = deployments.filter(
     d => d.approvalStatus === 'pending_approval',
   ).length;
+  useEffect(() => {
+    if (pendingApprovalCount === 0) {
+      setPendingApprovalTotal(null);
+      return;
+    }
+    let cancelled = false;
+    void deploymentsApi.list(applicationId, 1, 1, 'pending_approval')
+      .then((res) => {
+        if (cancelled) return;
+        const n = res?.total;
+        setPendingApprovalTotal(typeof n === 'number' && n >= pendingApprovalCount ? n : null);
+      })
+      .catch(() => { if (!cancelled) setPendingApprovalTotal(null); });
+    return () => { cancelled = true; };
+  }, [applicationId, pendingApprovalCount, pendingCountRefresh]);
+  const pendingAlertCount = pendingApprovalTotal ?? pendingApprovalCount;
   // Executors already occupied by an active deployment of this application
   const occupiedExecutorIds = new Set(
     deployments
@@ -562,8 +610,9 @@ export default function AppDeploymentPage({
       .filter(Boolean) as string[]
   );
   const availableExecutors = onlineExecutors.filter(e => !occupiedExecutorIds.has(e.id));
-  // 申请模式展示全部已知设备（含被占用/他人设备）；正常部署仍只看可部署设备。
-  const selectableExecutors = applyMode ? pickerExecutors : availableExecutors;
+  // 申请模式展示按需拉取的全机队（含被占用/他人设备，并显式提示需审批）；
+  // 正常部署仅看本人绑定且在线、未被占用的可部署设备。
+  const selectableExecutors = applyMode ? applyPickerExecutors : availableExecutors;
 
   const openDeployModal = () => {
     deployForm.resetFields();
@@ -572,12 +621,53 @@ export default function AppDeploymentPage({
     setDeployModalOpen(true);
   };
 
-  const openApplyModal = () => {
+  const openApplyModal = async () => {
     deployForm.resetFields();
     setApplyMode(true);
     setApplyDone(false);
+    setApplyPickerExecutors([]);
     setDeployModalOpen(true);
+    // 跨设备申请按需拉全机队；正常部署首屏不触达该读面。
+    if (typeof executorsApi.picker === 'function') {
+      try {
+        const res = await executorsApi.picker();
+        setApplyPickerExecutors(res?.items ?? []);
+      } catch {
+        // 全量候选读失败时保留手填 executorId 路径
+      }
+    }
   };
+
+  const openBindModal = () => {
+    setBindTargetId(undefined);
+    setBindReason('');
+    setBindSubmitDone(false);
+    setBindableExecutors([]);
+    setBindModalOpen(true);
+    if (typeof executorsApi.bindable === 'function') {
+      void Promise.resolve(executorsApi.bindable())
+        .then((res) => setBindableExecutors(res?.items ?? []))
+        .catch(() => setBindableExecutors([]));
+    }
+  };
+
+  const handleBindSubmit = async () => {
+    if (bindSubmitting || !bindTargetId) return;
+    setBindSubmitting(true);
+    try {
+      await executorsApi.requestBinding(bindTargetId, bindReason.trim() || undefined);
+      setBindSubmitDone(true);
+      setBindableExecutors((rows) =>
+        rows.map((e) => (e.id === bindTargetId ? { ...e, pending: true } : e)),
+      );
+    } catch (err: unknown) {
+      showApiError(err, t('executor.ownerPicker.applyBindingFail'));
+    } finally {
+      setBindSubmitting(false);
+    }
+  };
+
+  const hasPendingBinding = bindSubmitDone || bindableExecutors.some((e) => e.pending);
 
   const columns: ColumnsType<AppDeployment> = [
     {
@@ -762,18 +852,21 @@ export default function AppDeploymentPage({
         return (
         <Space size={4} wrap>
           {r.status === 'running' && (
-            <Tooltip title={isAdmin ? undefined : t('appDeploy.op.adminOnlyUpgrade')}>
+            <Tooltip title={canOperateRow(r) ? undefined : t('appDeploy.op.ownerOrAdminOnlyUpgrade')}>
               {/* R171 体量压缩：属性行合并（等价；本文件基线只减不增）。 */}
-              <Popconfirm
-                title={t('appDeploy.op.upgradeOneTitle')}
-                // R188（P3-8）：单行「升级」此前**零确认**⇒ 用户以为「像 npm update 那样无感」，不知道
-                // **设备上的常驻实例会被 git pull + 重启**（业务中断）。同页「升级所有」已有 Modal + 后果说明。
-                description={t('appDeploy.op.upgradeAllDesc')}
-                onConfirm={() => void handleUpgrade(r.id)}
-                okText={t('appDeploy.action.upgrade')} okButtonProps={{ danger: true }}
-              >
-                <Button size="small" icon={<ReloadOutlined />} loading={actingId === r.id} disabled={!isAdmin || actingId !== null}>{t('appDeploy.action.upgrade')}</Button>
-              </Popconfirm>
+              <span>
+                <Popconfirm
+                  title={t('appDeploy.op.upgradeOneTitle')}
+                  // R188（P3-8）：单行「升级」此前**零确认**⇒ 用户以为「像 npm update 那样无感」，不知道
+                  // **设备上的常驻实例会被 git pull + 重启**（业务中断）。同页「升级所有」已有 Modal + 后果说明。
+                  description={t('appDeploy.op.upgradeAllDesc')}
+                  onConfirm={() => void handleUpgrade(r.id)}
+                  okText={t('appDeploy.action.upgrade')} okButtonProps={{ danger: true }}
+                  disabled={!canOperateRow(r) || actingId !== null}
+                >
+                  <Button size="small" icon={<ReloadOutlined />} loading={actingId === r.id} disabled={!canOperateRow(r) || actingId !== null}>{t('appDeploy.action.upgrade')}</Button>
+                </Popconfirm>
+              </span>
             </Tooltip>
           )}
           {(r.status === 'running' || r.status === 'deploying') && (
@@ -785,10 +878,12 @@ export default function AppDeploymentPage({
               description={<span style={{ fontSize: 12 }}>{t('appDeploy.op.stopConsequence')}</span>}
               onConfirm={() => void handleStop(r.id)}
               okText={t('appDeploy.action.stop')} okButtonProps={{ danger: true }}
-              disabled={!isAdmin || actingId !== null}
+              disabled={!canOperateRow(r) || actingId !== null}
             >
-              <Tooltip title={isAdmin ? undefined : t('appDeploy.op.adminOnlyStop')}>
-                <Button size="small" danger icon={<StopOutlined />} loading={actingId === r.id} disabled={!isAdmin || actingId !== null}>{t('appDeploy.action.stop')}</Button>
+              <Tooltip title={canOperateRow(r) ? undefined : t('appDeploy.op.ownerOrAdminOnlyStop')}>
+                <span>
+                  <Button size="small" danger icon={<StopOutlined />} loading={actingId === r.id} disabled={!canOperateRow(r) || actingId !== null}>{t('appDeploy.action.stop')}</Button>
+                </span>
               </Tooltip>
             </Popconfirm>
           )}
@@ -796,20 +891,22 @@ export default function AppDeploymentPage({
             <>
               <Tooltip
                 title={
-                  isAdmin
+                  canOperateRow(r)
                     ? t('appDeploy.redeploy.reuseHint')
-                    : t('appDeploy.op.adminOnlyDeploy')
+                    : t('appDeploy.op.ownerOrAdminOnlyDeploy')
                 }
               >
-                <Button
-                  size="small"
-                  type="primary"
-                  icon={<RocketOutlined />}
-                  onClick={() => { deployForm.setFieldValue('executorId', r.executorId); setDeployModalOpen(true); }}
-                  disabled={!isAdmin}
-                >
-                  {t('appDeploy.action.redeploy')}
-                </Button>
+                <span>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<RocketOutlined />}
+                    onClick={() => { deployForm.setFieldValue('executorId', r.executorId); setDeployModalOpen(true); }}
+                    disabled={!canOperateRow(r)}
+                  >
+                    {t('appDeploy.action.redeploy')}
+                  </Button>
+                </span>
               </Tooltip>
               {/* 用户报障：终态记录此前无任何删除出口，重试几次就叠几行。
                   仅终态行渲染（在途/运行中的行后端也会 409）。 */}
@@ -819,12 +916,14 @@ export default function AppDeploymentPage({
                 onConfirm={() => void handleDelete(r.id)}
                 okText={t('appDeploy.action.delete')}
                 okButtonProps={{ danger: true }}
-                disabled={!isAdmin || actingId !== null}
+                disabled={!canOperateRow(r) || actingId !== null}
               >
-                <Tooltip title={isAdmin ? t('appDeploy.op.deleteHint') : t('appDeploy.op.adminOnlyDelete')}>
-                  <Button size="small" danger icon={<DeleteOutlined />} loading={actingId === r.id} disabled={!isAdmin || actingId !== null}>
-                    {t('appDeploy.action.delete')}
-                  </Button>
+                <Tooltip title={canOperateRow(r) ? t('appDeploy.op.deleteHint') : t('appDeploy.op.ownerOrAdminOnlyDelete')}>
+                  <span>
+                    <Button size="small" danger icon={<DeleteOutlined />} loading={actingId === r.id} disabled={!canOperateRow(r) || actingId !== null}>
+                      {t('appDeploy.action.delete')}
+                    </Button>
+                  </span>
                 </Tooltip>
               </Popconfirm>
             </>
@@ -854,24 +953,28 @@ export default function AppDeploymentPage({
           {deployments.some((d) => d.status === 'running' || d.status === 'stopped') && (
             <Tooltip title={isAdmin ? undefined : t('appDeploy.op.adminOnlyUpgrade')}>
               {/* P1-9：灰度策略需 Radio 选择，Popconfirm 装不下——改开策略 Modal */}
-              <Button
-                icon={<UpCircleOutlined />}
-                disabled={!isAdmin}
-                onClick={() => { setRolloutStrategy('full'); setRolloutIncludeStopped(false); setRolloutModalOpen(true); }}
-              >
-                {t('appDeploy.action.upgradeAll')}
-              </Button>
+              <span>
+                <Button
+                  icon={<UpCircleOutlined />}
+                  disabled={!isAdmin}
+                  onClick={() => { setRolloutStrategy('full'); setRolloutIncludeStopped(false); setRolloutModalOpen(true); }}
+                >
+                  {t('appDeploy.action.upgradeAll')}
+                </Button>
+              </span>
             </Tooltip>
           )}
-          <Tooltip title={isAdmin ? undefined : t('appDeploy.op.adminOnlyDeploy')}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openDeployModal}
-              disabled={onlineExecutors.length === 0 || !isAdmin}
-            >
-              {t('appDeploy.action.create')}
-            </Button>
+          <Tooltip title={canCreateDeploy ? undefined : t('appDeploy.op.bindExecutorOrContactAdmin')}>
+            <span>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={openDeployModal}
+                disabled={onlineExecutors.length === 0 || !canCreateDeploy}
+              >
+                {t('appDeploy.action.create')}
+              </Button>
+            </span>
           </Tooltip>
           {/* Round5 DF：申请他人设备——不受在线执行器/ADMIN 限制，可手填 id。 */}
           <Button icon={<SendOutlined />} onClick={openApplyModal}>
@@ -888,19 +991,29 @@ export default function AppDeploymentPage({
           type="warning"
           title={t('appDeploy.alert.noExecutorTitle')}
           description={t('appDeploy.alert.noExecutorDesc')}
-          action={isAdmin ? <InstallExecutorButton label={t('appDeploy.action.installExecutor')} /> : undefined}
+          action={
+            isAdmin ? (
+              <InstallExecutorButton label={t('appDeploy.action.installExecutor')} />
+            ) : (
+              <Button icon={<PlusOutlined />} onClick={openBindModal}>
+                {t('executor.ownerPicker.applyBinding')}
+              </Button>
+            )
+          }
           style={{ marginBottom: 16 }}
         />
       )}
 
-      {/* DEP-04: 审批待办提示（管理员视角；普通用户只读可见请求在等待） */}
+      {/* DEP-04: 审批待办提示（目标设备属主或管理员可审批；提交者本人不能自批） */}
       {pendingApprovalCount > 0 ? (
         <Alert
           type="warning"
           showIcon
           title={
             isAdmin
-              ? t('appDeploy.alert.pendingApprovalAdmin', { count: pendingApprovalCount })
+              ? pendingApprovalTotal !== null
+                ? t('appDeploy.alert.pendingApprovalAdmin', { count: pendingAlertCount })
+                : t('appDeploy.alert.pendingApprovalAdminPage', { count: pendingAlertCount })
               : t('appDeploy.alert.pendingApprovalOwner')
           }
           style={{ marginBottom: 16 }}
@@ -935,15 +1048,17 @@ export default function AppDeploymentPage({
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={t('appDeploy.empty')}
         >
-          <Tooltip title={isAdmin ? undefined : t('appDeploy.op.adminOnlyDeploy')}>
-            <Button
-              type="primary"
-              icon={<RocketOutlined />}
-              onClick={openDeployModal}
-              disabled={onlineExecutors.length === 0 || !isAdmin}
-            >
-              {t('appDeploy.action.deployNow')}
-            </Button>
+          <Tooltip title={canCreateDeploy ? undefined : t('appDeploy.op.bindExecutorOrContactAdmin')}>
+            <span>
+              <Button
+                type="primary"
+                icon={<RocketOutlined />}
+                onClick={openDeployModal}
+                disabled={onlineExecutors.length === 0 || !canCreateDeploy}
+              >
+                {t('appDeploy.action.deployNow')}
+              </Button>
+            </span>
           </Tooltip>
         </Empty>
       ) : isMobile ? (
@@ -986,6 +1101,14 @@ export default function AppDeploymentPage({
           title={applyMode ? t('appDeploy.alert.applyIntro') : t('appDeploy.modal.smartScheduling')}
           style={{ marginBottom: 16 }}
         />
+        {applyMode && (
+          <Alert
+            type="warning"
+            showIcon
+            title={t('executor.ownerPicker.applyModeNotice')}
+            style={{ marginBottom: 16 }}
+          />
+        )}
         {applyDone && (
           <Alert type="success" showIcon title={t('appDeploy.msg.applyPendingOwner')} style={{ marginBottom: 16 }} />
         )}
@@ -1059,6 +1182,68 @@ export default function AppDeploymentPage({
               <Text type="secondary" style={{ fontSize: 12 }}>{t('appDeploy.executor.more', { count: availableExecutors.length - 4 })}</Text>
             )}
           </div>
+        )}
+      </Modal>
+
+      {/* executor-owner-picker：普通用户自助申请绑定无主设备 */}
+      <Modal
+        title={t('executor.ownerPicker.applyBindingTitle')}
+        open={bindModalOpen}
+        onCancel={() => setBindModalOpen(false)}
+        onOk={() => void handleBindSubmit()}
+        confirmLoading={bindSubmitting}
+        okText={t('executor.ownerPicker.submit')}
+        okButtonProps={{
+          disabled:
+            !bindTargetId ||
+            !!bindableExecutors.find((e) => e.id === bindTargetId)?.pending,
+        }}
+        width={480}
+      >
+        <Alert
+          type="info"
+          showIcon
+          title={t('executor.ownerPicker.applyBindingDesc')}
+          style={{ marginBottom: 16 }}
+        />
+        {hasPendingBinding && (
+          <Alert
+            type="success"
+            showIcon
+            title={t('executor.ownerPicker.submitted')}
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        <Form layout="vertical">
+          <Form.Item label={t('executor.ownerPicker.selectDevice')} required>
+            <Select
+              showSearch
+              placeholder={t('executor.ownerPicker.selectDevicePlaceholder')}
+              value={bindTargetId}
+              onChange={(v) => setBindTargetId(v)}
+              filterOption={(input, option) =>
+                String(option?.searchText ?? '').toLowerCase().includes(input.toLowerCase())
+              }
+            >
+              {bindableExecutors.map((e) => (
+                <Select.Option key={e.id} value={e.id} searchText={`${e.appName} ${e.address}`}>
+                  {e.appName} ({e.address}){e.pending ? ` · ${t('executor.ownerPicker.pendingTag')}` : ''}
+                </Select.Option>
+              ))}
+            </Select>
+          </Form.Item>
+          <Form.Item label={t('executor.ownerPicker.reason')}>
+            <Input.TextArea
+              rows={3}
+              maxLength={500}
+              value={bindReason}
+              onChange={(e) => setBindReason(e.target.value)}
+              placeholder={t('executor.ownerPicker.reasonPlaceholder')}
+            />
+          </Form.Item>
+        </Form>
+        {bindableExecutors.length === 0 && (
+          <Text type="secondary">{t('executor.ownerPicker.noBindable')}</Text>
         )}
       </Modal>
 

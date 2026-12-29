@@ -558,6 +558,7 @@ export default {
   'nav.knowledgeBase': 'Knowledge base',
   'nav.skillHub': 'Skill hub',
   'nav.myCredentials': 'My credentials',
+  'nav.myAuthorizations': 'My authorizations',
   'nav.employeeDigests': 'Employee digests',
   'nav.mcpServers': 'MCP servers',
   'nav.a2aCallbacks': 'A2A callbacks',
@@ -625,6 +626,8 @@ export default {
     'Discover, install, favorite and review skills',
   'palette.pageNav.myCredentialsDesc':
     'Personal credential vault and host allowlist grants',
+  'palette.pageNav.myAuthorizationsDesc':
+    'Review and revoke permissions granted to third-party apps',
   'palette.pageNav.employeeDigestsDesc':
     'Daily and weekly employee digests and subscriptions',
   'palette.pageNav.mcpServersDesc':

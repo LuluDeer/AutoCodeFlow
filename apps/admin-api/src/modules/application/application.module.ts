@@ -11,7 +11,10 @@ import { AppDeploymentEvent } from "./entities/app-deployment-event.entity";
 import { MutexGroup } from "./entities/mutex-group.entity";
 // SEC-3：应用发布 webhook 的投递幂等账本（(scope, deliveryKey) 唯一仲裁）。
 import { WebhookDelivery } from "./entities/webhook-delivery.entity";
+// ADR-013：应用成员分享（viewer / editor，迁移 1790000000453）。
+import { ApplicationShare } from "./entities/application-share.entity";
 import { ApplicationService } from "./application.service";
+import { ApplicationShareService } from "./application-share.service";
 // SEC-R3-4：CI 发布回调去重（每模块自带实例，与 task/notification 同款）
 import { RedisLockService } from "../../common/services/redis-lock.service";
 import { ApplicationController } from "./application.controller";
@@ -41,6 +44,7 @@ import { NotificationModule } from "../notification/notification.module";
       AppDeploymentEvent,
       WebhookDelivery,
       DeploymentRollout,
+      ApplicationShare,
     ]),
     forwardRef(() => TaskModule),
     ExecutorModule,
@@ -55,6 +59,7 @@ import { NotificationModule } from "../notification/notification.module";
   ],
   providers: [
     ApplicationService,
+    ApplicationShareService,
     AppDeploymentService,
     MutexGroupService,
     // SEC-3：controller 用它判断同一 delivery id 是否重复投递。
@@ -66,6 +71,11 @@ import { NotificationModule } from "../notification/notification.module";
   // MUTEX-01：MutexGroupService 一并导出——agent 侧 ToolBinderService 要把它
   // 绑成 list/create/update/delete_mutex_group 四个工具执行体（与
   // ApplicationService/AppDeploymentService 同一条注入路径）。
-  exports: [ApplicationService, AppDeploymentService, MutexGroupService],
+  exports: [
+    ApplicationService,
+    ApplicationShareService,
+    AppDeploymentService,
+    MutexGroupService,
+  ],
 })
 export class ApplicationModule {}

@@ -306,6 +306,32 @@ export const applicationsApi = {
   update: (id: string, data: Partial<Application>) =>
     client.put<Application>(`/applications/${id}`, data),
   delete: (id: string) => client.delete<void>(`/applications/${id}`),
+  /** 应用分享成员列表（ADMIN 或应用 ownerUserId 可读） */
+  listShares: (id: string, signal?: AbortSignal) =>
+    client.get<{
+      items: Array<{
+        userId: number;
+        username: string;
+        displayName: string | null;
+        role: 'viewer' | 'editor';
+        createdAt: string;
+      }>;
+      total: number;
+    }>(`/applications/${id}/shares`, signal ? { signal } : undefined),
+  /** 新增/变更分享成员（upsert）：POST /applications/:id/shares */
+  upsertShare: (id: string, userId: number, role: 'viewer' | 'editor') =>
+    client.post<{
+      item: {
+        userId: number;
+        username: string;
+        displayName: string | null;
+        role: 'viewer' | 'editor';
+        createdAt: string;
+      };
+    }>(`/applications/${id}/shares`, { userId, role }),
+  /** 撤销分享成员：DELETE /applications/:id/shares/:userId */
+  revokeShare: (id: string, userId: number) =>
+    client.delete<{ ok: true }>(`/applications/${id}/shares/${userId}`),
   /**
    * P0-3（UX-AUDIT-2026-09-21）：删除影响面预览。
    *

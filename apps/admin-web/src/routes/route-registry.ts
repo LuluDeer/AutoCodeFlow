@@ -161,6 +161,15 @@ export const ROUTES: readonly RouteDescriptor[] = [
     adminOnly: false,
   },
   {
+    // R39：我的第三方授权（员工自助查看/撤销本人授权，USER 与 ADMIN 均可访问）。
+    path: '/me/authorizations',
+    labelKey: 'nav.myAuthorizations',
+    descriptionKey: 'palette.pageNav.myAuthorizationsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+  },
+  {
     path: '/employee-digests',
     labelKey: 'nav.employeeDigests',
     descriptionKey: 'palette.pageNav.employeeDigestsDesc',

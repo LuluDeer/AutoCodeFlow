@@ -15,6 +15,7 @@ import {
 import {
   buildNonAdminVisibilityParams,
   resolveApprovalDecisionAuthz,
+  type ApprovalDecisionAuthzResult,
 } from "./approval-decide-authz.util";
 import type {
   ApprovalItemDto,
@@ -30,6 +31,8 @@ interface ApprovalItemRow {
   summary: string | null;
   requesterId: string | null;
   employeeId: string | null;
+  /** 仅 `app_deployment` 有值：对应 app_deployments.executorId，用于归属过滤。 */
+  executorId: string | null;
   createdAt: Date;
   expiresAt: Date | null;
   escalationCount: number | string | null;
@@ -47,10 +50,11 @@ const LIST_UNION_SQL = `
              a."id" AS "entityId",
              a."toolName" AS title,
              left(coalesce(a."reason", ''), 200) AS summary,
-             s."createdBy" AS "requesterId",
-             CAST(NULL AS varchar) AS "employeeId",
-             a."createdAt" AS "createdAt",
-             a."expiresAt" AS "expiresAt"
+              s."createdBy" AS "requesterId",
+              CAST(NULL AS varchar) AS "employeeId",
+              CAST(NULL AS varchar) AS "executorId",
+              a."createdAt" AS "createdAt",
+              a."expiresAt" AS "expiresAt"
       FROM agent_approvals a
       LEFT JOIN agent_sessions s ON s.id = a."sessionId"
       WHERE a.status = 'pending'
@@ -60,10 +64,11 @@ const LIST_UNION_SQL = `
              r.id,
              coalesce(e.name, r.employee_id::varchar),
              left(coalesce(r.reason, ''), 200),
-             u.username,
-             r.employee_id::varchar,
-             r.requested_at,
-             CAST(NULL AS timestamptz)
+              u.username,
+              r.employee_id::varchar,
+              CAST(NULL AS varchar) AS "executorId",
+              r.requested_at,
+              CAST(NULL AS timestamptz)
       FROM employee_grant_request r
       LEFT JOIN employee e ON e.id = r.employee_id
       LEFT JOIN users u ON u.id = r.user_id
@@ -74,13 +79,29 @@ const LIST_UNION_SQL = `
              d.id,
              coalesce(e.name, d.employee_id::varchar),
              left(coalesce(d.rationale, d.question, ''), 200),
-             CAST(NULL AS varchar),
-             d.employee_id::varchar,
-             d.created_at,
-             d.sla_at
+              CAST(NULL AS varchar),
+              d.employee_id::varchar,
+              CAST(NULL AS varchar) AS "executorId",
+              d.created_at,
+              d.sla_at
       FROM employee_decision d
       LEFT JOIN employee e ON e.id = d.employee_id
       WHERE d.status = 'proposed' AND d.needs_human = true
+      UNION ALL
+      SELECT 'app_deployment' AS source,
+             ad.id::varchar,
+             ad.id,
+             concat_ws(' · ', coalesce(app.name, ad."applicationId"::varchar),
+               nullif(ad."executorAddress", '')) AS title,
+             left(coalesce(ad."approvalMeta"->>'reason', ''), 200) AS summary,
+             coalesce(ad."approvalMeta"->>'requestedBy', ad.operator) AS "requesterId",
+             CAST(NULL AS varchar) AS "employeeId",
+             ad."executorId" AS "executorId",
+             ad."createdAt" AS "createdAt",
+             CAST(NULL AS timestamptz) AS "expiresAt"
+      FROM app_deployments ad
+      LEFT JOIN applications app ON app.id = ad."applicationId"
+      WHERE ad."approvalStatus" = 'pending_approval'
     `;
 
 export interface ListApprovalItemsOptions {
@@ -141,20 +162,28 @@ export async function listApprovalItemsPage(
   const isNonAdmin = Boolean(user && user.role !== UserRole.ADMIN);
   if (isNonAdmin && user) {
     const vis = buildNonAdminVisibilityParams(user, delegations, now);
+    const ownerUserId =
+      typeof user.id === "number" && Number.isFinite(user.id) ? user.id : null;
     where += `
         AND (
           (x.source = 'agent_approval' AND x."requesterId" = ANY($5::varchar[]))
           OR (x.source = ANY($6::varchar[]))
           OR (x.source = 'agent_approval' AND x."requesterId" = ANY($7::varchar[]))
+          OR (x.source = 'app_deployment' AND x."executorId" IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM executor_user_bindings b
+                 WHERE b."executorId"::varchar = x."executorId" AND b."userId" = $8::int
+              ))
         )
       `;
     whereParams.push(
       vis.ownerCandidates,
       vis.delegatedFullSources,
       vis.delegatedAgentOwnerCandidates,
+      ownerUserId,
     );
-    limitIdx = 8;
-    offsetIdx = 9;
+    limitIdx = 9;
+    offsetIdx = 10;
   }
 
   const countRows = await dataSource.query(
@@ -179,14 +208,17 @@ export async function listApprovalItemsPage(
 
   const items: ApprovalItemDto[] = rows.map((row) => {
     const source = row.source as ApprovalCenterSource;
-    const authz = user
-      ? resolveApprovalDecisionAuthz({
-          actor: user,
-          source,
-          sessionCreatedBy: row.requesterId,
-          delegations,
-          now,
-        })
+    const authz: ApprovalDecisionAuthzResult | null = user
+      ? source === "app_deployment" && user.role !== UserRole.ADMIN
+        ? // 已在 SQL 层按 executor_user_bindings 收窄，绑定设备属主可批/驳。
+          { basis: "owner" as const }
+        : resolveApprovalDecisionAuthz({
+            actor: user,
+            source,
+            sessionCreatedBy: row.requesterId,
+            delegations,
+            now,
+          })
       : null;
     return {
       source,

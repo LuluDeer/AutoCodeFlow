@@ -7,6 +7,7 @@ import {
   Body,
   Param,
   Query,
+  ParseIntPipe,
   UseGuards,
   UseInterceptors,
   UploadedFile,
@@ -37,6 +38,13 @@ import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ApplicationService } from "./application.service";
 import type { ApplicationListResult } from "./application.service";
+import { ApplicationShareService } from "./application-share.service";
+import {
+  ApplicationShareDeleteResponseDto,
+  ApplicationShareListResponseDto,
+  ApplicationShareUpsertResponseDto,
+  CreateApplicationShareDto,
+} from "./dto/application-share.dto";
 import { AppDeploymentService } from "./app-deployment.service";
 // ARCH-23 / N-12：响应体类型标注用**专用 DTO**而非实体——实体没有 @ApiProperty，
 // @nestjs/swagger 只会 emit 空壳 schema（properties:{}），前端生成出
@@ -100,7 +108,7 @@ import {
   assertZipFileSafe,
   resolveZipGuardLimits,
 } from "../../common/utils/zip-guard.util";
-// P1-11：从上传 zip 中读取 manifest.json（按需读中央目录 + 单个条目）
+// P1-11：从上传 zip 中读取 manifest（JSON / YAML，按需读中央目录 + 单个条目）
 import { readManifestFromZip } from "../../common/utils/zip-manifest.util";
 import {
   ClamdInfectionError,
@@ -157,6 +165,9 @@ export class ApplicationController {
     // 10 分钟 Redis 窗（同签名重放），本服务是 7 天 DB 账本（同 delivery id 重试）。
     @Optional()
     private readonly webhookDelivery?: WebhookDeliveryService | null,
+    // ADR-013：应用成员分享（@Optional 保持既有单测位置装配兼容）。
+    @Optional()
+    private readonly shareService?: ApplicationShareService | null,
   ) {
     // multer diskStorage resolves `destination` at request time; ensure the
     // staging dir exists at boot so a first upload never hits ENOENT.
@@ -287,6 +298,44 @@ export class ApplicationController {
     return rows;
   }
 
+  // ── ADR-013：应用成员分享（viewer / editor）─────────────────────────
+  // 路由挂在 :id/shares 下，比 @Get(":id") 多一段路径，不与详情路由冲突；
+  // 仍置于详情之前以便阅读顺序与匹配顺序一致。
+  @Get(":id/shares")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "列出应用分享成员（仅 ADMIN 或属主）" })
+  @ApiOkResponse({ type: ApplicationShareListResponseDto })
+  listShares(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.shareService!.listShares(id, user);
+  }
+
+  @Post(":id/shares")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "新增/更新应用分享成员（upsert，仅 ADMIN 或属主）" })
+  @ApiCreatedResponse({ type: ApplicationShareUpsertResponseDto })
+  upsertShare(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: CreateApplicationShareDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.shareService!.upsertShare(id, dto, user);
+  }
+
+  @Delete(":id/shares/:userId")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @ApiOperation({ summary: "撤销应用分享成员（幂等，仅 ADMIN 或属主）" })
+  @ApiOkResponse({ type: ApplicationShareDeleteResponseDto })
+  deleteShare(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("userId", ParseIntPipe) userId: number,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.shareService!.deleteShare(id, userId, user);
+  }
+
   @Get(":id")
   @ApiOperation({ summary: "获取应用详情" })
   @ApiResponse({
@@ -328,7 +377,7 @@ export class ApplicationController {
   }
 
   @Put(":id")
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "更新应用" })
   @ApiResponse({
     status: 200,
@@ -348,15 +397,15 @@ export class ApplicationController {
    * ADMIN-only，与 remove 同权限面——能看影响面的人就是能删的人。
    */
   @Get(":id/removal-impact")
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "预览删除该应用会破坏什么" })
   @ApiOkResponse({ type: RemovalImpactResponseDto })
-  removalImpact(@Param("id") id: string) {
-    return this.svc.describeRemovalImpact(id);
+  removalImpact(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.svc.describeRemovalImpact(id, user);
   }
 
   @Delete(":id")
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.USER)
   @ApiOperation({ summary: "删除应用" })
   // N-12: service 返回 void → envelope data 为 null，契约如实声明可空。
   @ApiOkResponse({
@@ -402,7 +451,7 @@ export class ApplicationController {
     if (!file) throw new AppError(ErrorCode.APP_UPLOAD_FILE_MISSING);
     // ARCH-003: name/runtime 经全局 ValidationPipe（whitelist + MaxLength）校验，
     // 不再用裸 @Body("name") 字符串绕过验证管道
-    const { name, runtime, version } = body;
+    const { name, runtime, version, projectId } = body;
     if (!name) throw new AppError(ErrorCode.APP_UPLOAD_NAME_REQUIRED);
 
     // diskStorage: the package is staged on disk, not in file.buffer.
@@ -528,13 +577,16 @@ export class ApplicationController {
       // 去重命中），URL 与字节内容绑定，天然可校验。
       const sha = await this.sha256File(tmpPath);
 
-      // P1-11：解析 zip 内 manifest.json，回填 manifest/entrypoint/runtime。
+      // P1-11：解析 zip 内 manifest（manifest.json / manifest.yaml / manifest.yml），
+      // 回填 manifest/entrypoint/runtime；YAML 分支由 readManifestFromZip 归一为
+      // 与 JSON 同形的文本，因此下方统一按 JSON 解析。
       // 与 git 部署路径（application.service.deployFromGit）对齐——此前 zip 上传
       // 完全不解析 manifest，entrypoint 只能靠人手填，填错就部署失败。
       // R5a：解析提前到建行/落盘之前——内容寻址路径嵌 <appId>，应用行必须先于
       // 文件存在，而 create 的回填字段需要 manifest 值，故 manifest 必须最先解
       // 析（此刻暂存文件必然存在，不存在历史上「rename 之后读 tmpPath」的时序）。
-      // 容错：找不到/损坏/非法 JSON 只 warn，不阻断上传（manifest 是增强不是闸门）。
+      // 容错：找不到/损坏/非法 JSON 或 YAML 复杂结构只 warn，不阻断上传
+      // （manifest 是增强不是闸门）。
       // 优先级：用户在表单显式选的 runtime > manifest.runtime > 既有值。
       let manifestParsed: Record<string, unknown> | undefined;
       let manifestEntrypoint: string | undefined;
@@ -558,13 +610,13 @@ export class ApplicationController {
               manifestRuntime = manifestParsed.runtime;
             }
             this.logger.log(
-              `Parsed manifest.json from uploaded package for ${firstLineOf(name)}: runtime=${firstLineOf(manifestRuntime ?? "-")} entrypoint=${firstLineOf(manifestEntrypoint ?? "-")}`,
+              `Parsed manifest from uploaded package for ${firstLineOf(name)}: runtime=${firstLineOf(manifestRuntime ?? "-")} entrypoint=${firstLineOf(manifestEntrypoint ?? "-")}`,
             );
           }
         }
       } catch (err: unknown) {
         this.logger.warn(
-          `zip manifest.json 解析失败（忽略，继续上传）: ${err instanceof Error ? err.message : String(err)}`,
+          `zip manifest 解析失败（忽略，继续上传）: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
 
@@ -583,6 +635,7 @@ export class ApplicationController {
             version: version || "1.0.0",
             ...(manifestParsed ? { manifest: manifestParsed } : {}),
             ...(manifestEntrypoint ? { entrypoint: manifestEntrypoint } : {}),
+            ...(projectId !== undefined ? { projectId } : {}),
           },
           user,
         );
@@ -633,6 +686,7 @@ export class ApplicationController {
             ...(version ? { version } : {}),
             ...(manifestParsed ? { manifest: manifestParsed } : {}),
             ...(manifestEntrypoint ? { entrypoint: manifestEntrypoint } : {}),
+            ...(projectId !== undefined ? { projectId } : {}),
           },
           user,
           // R71：上传流自拼的 URL（API_BASE_URL）不是用户输入 ⇒ 声明可信来源，
@@ -850,8 +904,13 @@ export class ApplicationController {
     summary: "获取应用版本历史",
   })
   @ApiOkResponse({ type: [ApplicationVersionHistoryRowDto] })
-  async getVersionHistory(@Param("id") id: string) {
-    await this.svc.findById(id);
+  async getVersionHistory(
+    @Param("id") id: string,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    // 与 GET /applications/:id 同一判据（findById 内部复用
+    // assertApplicationVisible）；无 user 时签名与行为逐字节不变。
+    await this.svc.findById(id, user);
     return this.deploymentSvc.getVersionHistory(id);
   }
 
@@ -873,7 +932,13 @@ export class ApplicationController {
     description:
       "裸四键信封（data/total/page/pageSize），非 paginate() 双键形态",
   })
-  listReleases(@Param("id") id: string, @Query() query: ListReleasesQueryDto) {
+  async listReleases(
+    @Param("id") id: string,
+    @Query() query: ListReleasesQueryDto,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    // 与列表/详情统一可见性判据；无 user（内部直调）时直接放行。
+    if (user) await this.svc.assertApplicationVisible(id, user);
     return this.deploymentSvc.getReleases(
       id,
       query.page ?? 1,

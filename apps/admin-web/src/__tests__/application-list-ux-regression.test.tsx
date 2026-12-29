@@ -118,10 +118,12 @@ describe('ApplicationListPage 新建弹窗防重复提交（UX 边界）', () =>
     const nameInput = await screen.findByPlaceholderText('my-autocodeflow-app');
     fireEvent.change(nameInput, { target: { value: 'app-x' } });
     fireEvent.change(screen.getByPlaceholderText('1.0.0'), { target: { value: '1.0.0' } });
-    // 「运行时」在列表筛选区也有同名占位——把范围收进弹窗，取弹窗内第一个 Select
-    // （antd v6：下拉经 mouseDown 在 .ant-select 根节点上展开）
+    // 「运行时」在列表筛选区也有同名占位，且弹窗内新增了「所属项目」Select——
+    // 按 Form.Item label 精确定位运行时下拉（antd v6：下拉经 mouseDown 在 .ant-select 根节点上展开）
     const modalRoot = document.body.querySelector('.ant-modal') as HTMLElement;
-    const runtimeSelect = modalRoot.querySelector('.ant-select') as HTMLElement;
+    const runtimeLabel = Array.from(modalRoot.querySelectorAll('.ant-form-item-label label'))
+      .find((el) => (el.textContent ?? '').replace(/\s/g, '') === '运行时');
+    const runtimeSelect = runtimeLabel?.closest('.ant-form-item')?.querySelector('.ant-select') as HTMLElement;
     fireEvent.mouseDown(runtimeSelect);
     fireEvent.click(await screen.findByText('Node.js', { selector: '.ant-select-item-option-content' }));
 

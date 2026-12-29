@@ -293,7 +293,8 @@ export const agentApi = {
     client.get('/agent/sessions/queue-stall', signal ? { signal } : undefined) as Promise<{
       stalled: boolean;
       reason: string | null;
-      pendingJobs: number;
+      /** 仅 ADMIN 返回；非 ADMIN 有意省略/可为 null（与 `QueueStallSnapshot` 对齐）。 */
+      pendingJobs?: number | null;
       /** ⚠️ R211：**可能误报**（结构性量读失败）⇒ 前端显示「未知」，既不敢报也不敢说正常。 */
       degraded: boolean;
       /** ⚠️ R211：**可能漏报**（计数类读失败）⇒ 不改变结论，只在已报停摆时补一句。 */

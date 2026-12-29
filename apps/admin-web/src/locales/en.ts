@@ -87,6 +87,7 @@ import artifacts from './groups/artifacts.en';
 import executorList from './groups/executorList.en';
 import executorInstall from './groups/executorInstall.en';
 import executorDetail from './groups/executorDetail.en';
+import executor from './groups/executor.en';
 import users from './groups/users.en';
 import registry from './groups/registry.en';
 import settings from './groups/settings.en';
@@ -128,6 +129,7 @@ export default {
   ...executorList,
   ...executorInstall,
   ...executorDetail,
+  ...executor,
   ...users,
   ...registry,
   ...settings,

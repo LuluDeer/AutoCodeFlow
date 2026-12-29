@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsBoolean,
   IsUUID,
+  isUUID,
   MaxLength,
   Validate,
   ValidatorConstraint,
@@ -160,6 +161,23 @@ export class ApplicationManifestControlCharFreeConstraint implements ValidatorCo
   }
 }
 
+/**
+ * ADR-013：projectId 写面校验——'default'（默认项目选择器的语义值）、合法 UUID
+ * 或 null/undefined 放行，其余字符串一律在 DTO 层 400，绝不让任意字符串进
+ * uuid 列触发 PG 22P02 → 500。
+ */
+@ValidatorConstraint({ name: "applicationProjectId", async: false })
+export class ApplicationProjectIdConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (value === null || value === undefined) return true;
+    return value === "default" || (typeof value === "string" && isUUID(value));
+  }
+
+  defaultMessage(): string {
+    return 'projectId 必须是 "default" 或合法 UUID';
+  }
+}
+
 export class CreateApplicationDto {
   @ApiProperty({
     maxLength: 100,
@@ -274,6 +292,20 @@ export class CreateApplicationDto {
   @IsOptional()
   @IsUUID()
   mutexGroupId?: string | null;
+
+  /**
+   * ADR-013：应用归属项目（'default' 或项目 UUID；null = 不分配）。
+   * 不能直接用 @IsUUID——前端项目选择器会把默认项目传成 'default'；
+   * 也不能裸收字符串——非 UUID 落 uuid 列会触发 PG 22P02 → 500。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "default",
+    description: "归属项目：'default' 或项目 UUID（null = 不分配）",
+  })
+  @IsOptional()
+  @Validate(ApplicationProjectIdConstraint)
+  projectId?: string | null;
 }
 
 // PK-02（DEEP_REVIEW 0ef3bbe）: 手写 Optional 字段改为 PartialType(CreateApplicationDto)。
@@ -342,4 +374,13 @@ export class UploadApplicationDto {
   @IsControlCharFree()
   @MaxLength(50)
   version?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "default",
+    description: "归属项目：'default' 或项目 UUID（null = 不分配）",
+  })
+  @IsOptional()
+  @Validate(ApplicationProjectIdConstraint)
+  projectId?: string | null;
 }

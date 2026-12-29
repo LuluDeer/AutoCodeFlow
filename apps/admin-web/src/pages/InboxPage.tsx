@@ -50,6 +50,7 @@ import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useAuthStore, isAdminUser } from '../store/auth';
+import { executorsApi } from '../api/executors';
 import { isAdminOnlyRoute } from '../routes/route-registry';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { isInboxSectionClear } from '../api/inbox-all-clear';
@@ -89,6 +90,27 @@ const SECTION_ORDER: InboxSectionKey[] = [
   'queueStall',
   'recentFailures',
 ];
+
+/**
+ * 收件箱内的 ADMIN 专属小节：`recentFailures` 的数据源 `GET /metrics/failures`
+ * 是全局读面（后端未按用户过滤），普通用户看到的是他人任务且详情会撞 403。
+ * 非 ADMIN 既不加载也不渲染；深链 `?sections=recentFailures` 按未知小节处理
+ * （过滤后为空 ⇒ 回落全量视图，与 `parseInboxSectionsParam` 的 fail-open 一致）。
+ */
+const ADMIN_ONLY_SECTIONS: ReadonlySet<InboxSectionKey> = new Set(['recentFailures']);
+
+function isSectionAvailable(key: InboxSectionKey, isAdmin: boolean): boolean {
+  return isAdmin || !ADMIN_ONLY_SECTIONS.has(key);
+}
+
+function filterSectionsForRole(
+  requested: ReadonlySet<InboxSectionKey> | null,
+  isAdmin: boolean,
+): ReadonlySet<InboxSectionKey> | null {
+  if (!requested) return null;
+  const allowed = new Set(Array.from(requested).filter((key) => isSectionAvailable(key, isAdmin)));
+  return allowed.size > 0 ? allowed : null;
+}
 
 
 /**
@@ -215,6 +237,8 @@ function canFollowDetailUrl(url: string | undefined, canWrite: boolean): boolean
 interface InboxRowActionsProps {
   item: InboxItem;
   canWrite: boolean;
+  /** 当前用户绑定的执行器 id（部署审批行的设备属主门控，仅非 ADMIN 使用）。 */
+  ownedExecutorIds: ReadonlySet<string>;
   actingId: string | null;
   actingAction?: InboxActingAction | null;
   userId: number | null | undefined;
@@ -228,6 +252,7 @@ interface InboxRowActionsProps {
 function InboxRowActions({
   item,
   canWrite,
+  ownedExecutorIds,
   actingId,
   actingAction,
   userId,
@@ -248,28 +273,37 @@ function InboxRowActions({
 
   const self = isSelfDeployment(item.deployment, userId ?? null);
   const rowActing = actingId === item.id;
-  const writeDisabled = !canWrite || self || rowActing;
 
   switch (item.section) {
-    case 'deployments':
+    case 'deployments': {
+      // 设备属主（绑定设备）或 ADMIN 可批/驳；非部署审批行保持原 ADMIN 口径。
+      const canWriteDeployment =
+        canWrite || (Boolean(item.executorId) && ownedExecutorIds.has(item.executorId!));
+      const deploymentDisabled = !canWriteDeployment || self || rowActing;
       return (
         <div className="qp-row-decisions">
-          <Tooltip title={self ? t('inbox.selfApprovalHint') : undefined}>
+          <Tooltip
+            title={self ? t('inbox.selfApprovalHint')
+              : canWriteDeployment ? undefined : t('inbox.deploymentApprovalHint')}
+          >
             <Button
               size="small"
               type="primary"
-              disabled={writeDisabled}
+              disabled={deploymentDisabled}
               loading={rowActing && actingAction === 'approve'}
               onClick={() => onApprove(item)}
             >
               {t('inbox.action.approve')}
             </Button>
           </Tooltip>
-          <Tooltip title={self ? t('inbox.selfApprovalHint') : undefined}>
+          <Tooltip
+            title={self ? t('inbox.selfApprovalHint')
+              : canWriteDeployment ? undefined : t('inbox.deploymentApprovalHint')}
+          >
             <Button
               size="small"
               danger
-              disabled={writeDisabled}
+              disabled={deploymentDisabled}
               loading={rowActing && actingAction === 'reject'}
               onClick={() => onReject(item)}
             >
@@ -283,6 +317,7 @@ function InboxRowActions({
           )}
         </div>
       );
+    }
     case 'agentApprovals': {
       // R396：卡点行（已批准但未生效）不能再「拒绝」——它已经是 granted。
       // 给的是事件时间线深链：让用户看「批了却没执行」的上下文，而不是再操作一次。
@@ -335,6 +370,7 @@ function InboxRowActions({
 interface InboxRowProps {
   item: InboxItem;
   canWrite: boolean;
+  ownedExecutorIds: ReadonlySet<string>;
   actingId: string | null;
   actingAction?: InboxActingAction | null;
   userId: number | null | undefined;
@@ -353,7 +389,7 @@ interface InboxRowProps {
  * 只剩 4 行，下一个加个小节的人会先撞墙再拆，那时改动面已经更大。
  * 外提的是**纯版式**：动作回调仍由页面注入，`InboxRowActions` 的权限/动作块一行未动。
  */
-function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, onReject, onGrant, onDeny, onResume }: InboxRowProps) {
+function InboxRow({ item, canWrite, ownedExecutorIds, actingId, actingAction, userId, onApprove, onReject, onGrant, onDeny, onResume }: InboxRowProps) {
   const { t } = useTranslation();
   const subtitle = inboxSubtitleText(item, t);
   const title = inboxTitleText(item, t);
@@ -439,6 +475,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
         <InboxRowActions
           item={item}
           canWrite={canWrite}
+          ownedExecutorIds={ownedExecutorIds}
           actingId={actingId}
           actingAction={actingAction}
           userId={userId}
@@ -452,25 +489,69 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   );
 }
 
+/**
+ * 队列小节的「已清空」必须由 `pendingJobs === 0` 证实。
+ * 普通用户视角后端有意省略该字段（隐私口径）⇒ 缺失只能视为「未知」，
+ * 不得据此折叠小节、隐藏告警或宣称整页已清空。
+ */
+function isQueueStallCountConfirmed(section: InboxSectionState): boolean {
+  if (section.key !== 'queueStall' || !section.snapshot) return true;
+  return section.snapshot.pendingJobs === 0;
+}
+
+function isSectionConfirmedClear(section: InboxSectionState): boolean {
+  return isInboxSectionClear(section) && isQueueStallCountConfirmed(section);
+}
+
 // 仅收起已确认空且无警告的类别。积压数缺字段时仍有告警；健康队列的一行是横幅，不是待办。
 function canFoldSection(section: InboxSectionState) {
-  return isInboxSectionClear(section) && !sectionNotices(section).length
-    && (section.key !== 'queueStall' || !section.snapshot || section.snapshot.pendingJobs === 0);
+  return isSectionConfirmedClear(section) && !sectionNotices(section).length;
 }
 
 function needsAttention(section: InboxSectionState) {
   return section.status !== 'ready' || sectionNotices(section).length > 0
-    || ((section.key === 'queueStall' || !section.items.length) && !isInboxSectionClear(section));
+    || ((section.key === 'queueStall' || !section.items.length) && !isSectionConfirmedClear(section));
+}
+
+/**
+ * 非 ADMIN 用户的绑定设备集合（GC / 卸载安全；读失败按空集合 fail-closed）。
+ * ADMIN 不发请求（后端短路放行），避免无谓的 /executors/mine 调用。
+ */
+function useOwnedExecutorIds(isAdmin: boolean, userId: number | undefined): ReadonlySet<string> {
+  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (isAdmin || userId == null) {
+      setIds(new Set());
+      return;
+    }
+    const controller = new AbortController();
+    executorsApi.mine(controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted) {
+          setIds(new Set(Array.isArray(rows) ? rows.map((e) => e.id).filter(Boolean) : []));
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) setIds(new Set());
+      },
+    );
+    return () => controller.abort();
+  }, [isAdmin, userId]);
+  return ids;
 }
 
 export default function InboxPage() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const canWrite = isAdminUser(user);
+  const ownedExecutorIds = useOwnedExecutorIds(canWrite, user?.id);
   // R259：Dashboard「卡住与积压」行动行用 `?sections=stalled,backlogged,queueStall`
   // 深链过来；只渲染指定小节。未知/空值 ⇒ null（全量视图，不制造假空页）。
   const [searchParams, setSearchParams] = useSearchParams();
-  const sectionFilter = parseInboxSectionsParam(searchParams.get('sections'));
+  const sectionFilter = filterSectionsForRole(
+    parseInboxSectionsParam(searchParams.get('sections')),
+    canWrite,
+  );
 
   const [sections, setSections] = useState<InboxSections | null>(null);
   const [loading, setLoading] = useState(true);
@@ -501,7 +582,7 @@ export default function InboxPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const next = await loadInbox(controller.signal);
+      const next = await loadInbox(controller.signal, { isAdmin: canWrite });
       if (!guard.isLatest(seq)) return;
       setLoadError(null);
       setSections(next);
@@ -513,7 +594,7 @@ export default function InboxPage() {
     } finally {
       if (guard.isLatest(seq)) setLoading(false);
     }
-  }, [guard]);
+  }, [guard, canWrite]);
 
   useEffect(() => {
     void reload();
@@ -541,18 +622,23 @@ export default function InboxPage() {
 
   // ── 渲染 ────────────────────────────────────────────────────────────────────
 
-  const anyError = sections ? SECTION_ORDER.some((key) => sections[key].status === 'error') : false;
+  const anyError = sections
+    ? SECTION_ORDER.some((key) => isSectionAvailable(key, canWrite) && sections[key].status === 'error')
+    : false;
   // R278/D3 + R279：「清零」必须是被证实的事实。四条判据（全 ready / 计数已知 /
   // 队列未停摆 / 没有「只计入总数却没行」的待办）收在 api/inbox.isInboxAllClear
   // 里——页面只读一个布尔，判定不再散落在组件体里（check:size-caps 是结构闸）。
-  const allClear = sections ? isInboxAllClear(sections) : false;
+  const allClear = sections
+    ? isInboxAllClear(sections) && isSectionConfirmedClear(sections.queueStall)
+    : false;
   const { containerRef, searchInputRef, kbdHint } = useInboxKeyboardNav({ enabled: !loading && !allClear && !rejectTarget });
   const queueStall = sections?.queueStall.snapshot;
   // 分组标题、实际小节和筛选空态共享同一份交集。计数未知或读取失败的小节仍可见。
   const visibleGroups = sections ? INBOX_GROUPS.map((group) => ({
     ...group,
     sections: group.sections.map((key) => sections[key]).filter((section) =>
-      isSectionVisible(section)
+      isSectionAvailable(section.key, canWrite)
+      && isSectionVisible(section)
       && (!sectionFilter || sectionFilter.has(section.key))
       && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(section.key)),
     ),
@@ -582,6 +668,7 @@ export default function InboxPage() {
       key={item.id}
       item={item}
       canWrite={canWrite}
+      ownedExecutorIds={ownedExecutorIds}
       actingId={actingId}
       actingAction={actingAction}
       userId={user?.id}

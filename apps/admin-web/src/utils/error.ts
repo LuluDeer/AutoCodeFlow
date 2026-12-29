@@ -161,6 +161,100 @@ export function translateByErrorCode(data: {
 }
 
 /**
+ * 框架样板英文串判据（唯一事实源，client.ts 兼容重导出）。
+ *
+ * 判定口径：只认**框架自己生成**的样板串（状态名 / 异常类名前缀），其余一律当
+ * 业务文案原样透出（后端大量业务错误是中文描述，必须保留）。列表故意保守——
+ * 宁可漏判（回落旧行为、显示后端原文）也不误判（吃掉业务文案）。不在表内的
+ * 文案行为与改动前逐位一致，不会更坏。
+ *
+ * 放在 utils/error.ts 而非 api/client.ts：StateError 等组件要用它把 403
+ * 的 `Forbidden resource` 本地化，而大量 spec 会 `vi.mock('../api/client')`；
+ * 让判据住在不被 mock 的纯工具层，避免组件因测试替身缺导出而整体渲染失败。
+ */
+export const FRAMEWORK_BOILERPLATE_MESSAGES = new Set([
+  // @nestjs/common 内置 HttpException 的状态名（initMessage 生成）
+  'Bad Request',
+  'Unauthorized',
+  'Forbidden',
+  'Not Found',
+  'Conflict',
+  'Internal Server Error',
+  'Service Unavailable',
+  'Too Many Requests',
+  // 本仓守卫/过滤器的固定英文文案（roles.guard / http-exception.filter）
+  'Forbidden resource',
+  'Internal server error',
+  'Resource already exists',
+  'Related resource not found',
+]);
+
+export function isFrameworkBoilerplateMessage(msg: string): boolean {
+  if (FRAMEWORK_BOILERPLATE_MESSAGES.has(msg)) return true;
+  // 形如 `ThrottlerException: Too Many Requests`——任何 NestJS 异常类的
+  // `${name}: ${message}` 形态（UnauthorizedException…）都是框架产物，
+  // 不是业务语义。
+  return /^[A-Za-z]+Exception: /.test(msg);
+}
+
+/** `http.error.*` 词条里已定义的状态码（与 client.ts 拦截器同口径）。 */
+const HTTP_ERROR_STATUS_KEYS: Record<number, string> = {
+  403: 'http.error.403',
+  404: 'http.error.404',
+  409: 'http.error.409',
+  429: 'http.error.429',
+  500: 'http.error.500',
+  503: 'http.error.503',
+};
+
+function asHttpStatus(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^\d{3}$/.test(value.trim())) return Number(value.trim());
+  return null;
+}
+
+/**
+ * 从多种错误形态里取 HTTP 状态码：
+ * `{statusCode}` / `{__status}`（client 拦截器打在 reject 值上）/
+ * `Error` 带 `response.data`（statusCode / __status / status）或 `response.status`。
+ */
+export function extractHttpStatus(error: unknown): number | null {
+  if (error === null || typeof error !== 'object') return null;
+  const e = error as {
+    statusCode?: unknown;
+    __status?: unknown;
+    status?: unknown;
+    response?: { status?: unknown; data?: unknown };
+  };
+  const responseData = e.response?.data;
+  const data = responseData !== null && typeof responseData === 'object'
+    ? (responseData as Record<string, unknown>)
+    : null;
+  for (const candidate of [
+    data?.['statusCode'],
+    data?.['__status'],
+    data?.['status'],
+    e.statusCode,
+    e.__status,
+    e.status,
+    e.response?.status,
+  ]) {
+    const status = asHttpStatus(candidate);
+    if (status !== null) return status;
+  }
+  return null;
+}
+
+/** 按 HTTP 状态码取 `http.error.<code>`；无对应词条返回 null（由调用方兜底）。 */
+export function translateByHttpStatus(status: unknown): string | null {
+  const code = asHttpStatus(status);
+  if (code === null) return null;
+  const key = HTTP_ERROR_STATUS_KEYS[code];
+  if (!key || !i18n.exists(key)) return null;
+  return i18n.t(key);
+}
+
+/**
  * v2 §2.2 B-3：员工配额越界的**业务化文案**。
  *
  * 后端 `err.EMPLOYEE_QUOTA_EXCEEDED` 的 zh/en 词条含 `{{employeeId}}` 与

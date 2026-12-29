@@ -11,8 +11,17 @@ import {
  * 全部按它收口，杜绝三处清单漂移。
  */
 
-/** 已接入统一聚合与 SLA 催办的待办来源。 */
-export const APPROVAL_CENTER_SOURCES = APPROVAL_SOURCES;
+/**
+ * 已接入统一聚合与 SLA 催办的待办来源。
+ *
+ * 在委托来源白名单（`APPROVAL_SOURCES`，受 DB CHECK 约束）之外追加第 4 源
+ * `app_deployment`：部署审批的决策走设备属主 / ADMIN 绑定校验，不通过外出委托
+ * 授权（因此不进 `APPROVAL_DELEGATION_SOURCES`）。
+ */
+export const APPROVAL_CENTER_SOURCES = [
+  ...APPROVAL_SOURCES,
+  "app_deployment",
+] as const;
 
 export type ApprovalCenterSource = (typeof APPROVAL_CENTER_SOURCES)[number];
 
@@ -47,4 +56,5 @@ export const SOURCE_ORIGIN_PATH: Record<ApprovalCenterSource, string> = {
   agent_approval: "/agent-sessions",
   employee_grant_request: "/employees",
   employee_decision: "/employee-decisions",
+  app_deployment: "/inbox?sections=deployments",
 };

@@ -193,13 +193,24 @@ export class ApplicationApprovalCollaborator {
    *  （requestedBy=null 或 actor.id=null）一律 fail-closed 拒绝——旧实现
    *  warn 后放行，使「无主体/API-key 提交的 requestedBy=null 行」可被任一
    *  主体自批自。错误码沿用 SECOND_PERSON_REQUIRED（403），语义一致：
-   *  无法证明审批者是独立的第二人。 */
+   *  无法证明审批者是独立的第二人。
+   *
+   *  Agent 发起的待审批行（requestedBy=null, requestedByName="agent"）例外：
+   *  仅当 controller 按 JWT role 明确传入 `approverKind="admin"` 且
+   *  `actor.id != null`（具名管理员）时放行——管理员是独立于机器提交者的
+   *  第二人；设备属主（owner）或未传 approverKind 的内部直调仍 403，
+   *  防止 R16 的无主体自批自。requestedBy 非 null 的常规规则逐字不变。 */
   private assertSecondPerson(
     deployment: AppDeployment,
     actor: DeploymentApprovalActor,
+    approverKind?: "owner" | "admin",
   ): void {
     const requestedBy = deployment.approvalMeta?.requestedBy ?? null;
-    if (requestedBy == null || actor.id == null) {
+    if (requestedBy == null) {
+      if (approverKind === "admin" && actor.id != null) return;
+      throw new AppError(ErrorCode.APP_DEPLOYMENT_SECOND_PERSON_REQUIRED);
+    }
+    if (actor.id == null) {
       throw new AppError(ErrorCode.APP_DEPLOYMENT_SECOND_PERSON_REQUIRED);
     }
     if (requestedBy === actor.id) {
@@ -282,9 +293,11 @@ export class ApplicationApprovalCollaborator {
     actor: DeploymentApprovalActor,
     reason?: string,
     trigger?: DeploymentTriggerContext,
+    // controller 按 JWT role 传 owner/admin；Agent 发起行仅 admin 可放行。
+    approverKind?: "owner" | "admin",
   ): Promise<AppDeployment> {
     const deployment = await this.findPendingApproval(deploymentId);
-    this.assertSecondPerson(deployment, actor);
+    this.assertSecondPerson(deployment, actor, approverKind);
 
     const actedAt = new Date().toISOString();
     const nextMeta: Record<string, any> = {
@@ -293,6 +306,9 @@ export class ApplicationApprovalCollaborator {
       actedByName: actor.name ?? null,
       actedAt,
     };
+    if (deployment.approvalMeta?.requestedBy == null) {
+      nextMeta.agentInitiated = true;
+    }
     if (reason) nextMeta.reason = reason;
     const claimed = await this.repo.update(
       {
@@ -352,9 +368,10 @@ export class ApplicationApprovalCollaborator {
     deploymentId: string,
     actor: DeploymentApprovalActor,
     reason?: string,
+    approverKind?: "owner" | "admin",
   ): Promise<AppDeployment> {
     const deployment = await this.findPendingApproval(deploymentId);
-    this.assertSecondPerson(deployment, actor);
+    this.assertSecondPerson(deployment, actor, approverKind);
 
     const actedAt = new Date().toISOString();
     const nextMeta: Record<string, any> = {
@@ -364,6 +381,9 @@ export class ApplicationApprovalCollaborator {
       actedAt,
       reason: reason ?? null,
     };
+    if (deployment.approvalMeta?.requestedBy == null) {
+      nextMeta.agentInitiated = true;
+    }
     const claimed = await this.repo.update(
       {
         id: deploymentId,

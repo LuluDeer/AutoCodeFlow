@@ -319,7 +319,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'applications/:id',
-          element: gatedPage(['applicationDetail'], () => import('./pages/ApplicationDetailPage')),
+          element: gatedPage(['applicationDetail', 'executor'], () => import('./pages/ApplicationDetailPage')),
         },
         {
           path: 'executor-packages',

@@ -14,6 +14,7 @@ import {
   LessThan,
   MoreThan,
   In,
+  Not,
   Brackets,
   QueryFailedError,
   // ADR-017 阶段 3：存量执行行没有 executorId，回落地址匹配时需限定
@@ -4872,7 +4873,13 @@ export class ExecutorService implements OnModuleInit {
    * 结论同样适用本端点——任务 CRUD 对普通用户开放，且本读面是 list 的**严格
    * 子集**（不新增任何字段暴露），单独收紧既挡不住信息又会打断部署下拉。
    */
-  async findPickerOptions(): Promise<{
+  /**
+   * executor-owner-picker：可选 `visibleIds` 归属收口（与 GET /executors 同口径）。
+   * - null/undefined ⇒ 旧行为不改（ADMIN 全量、applyMode 跨设备申请）；
+   * - string[] ⇒ 仅在该集合内查询（空数组 fail-closed，零 DB 查询）；
+   * count 与 find 共用同一 where，6 列 select / 显式 truncated 契约逐字节不变。
+   */
+  async findPickerOptions(visibleIds?: readonly string[] | null): Promise<{
     items: Array<{
       id: string;
       appName: string;
@@ -4885,11 +4892,24 @@ export class ExecutorService implements OnModuleInit {
     truncated: boolean;
     limit: number;
   }> {
+    if (visibleIds !== null && visibleIds !== undefined && !visibleIds.length) {
+      return {
+        items: [],
+        total: 0,
+        truncated: false,
+        limit: EXECUTOR_PICKER_LIMIT,
+      };
+    }
+    const where =
+      visibleIds === null || visibleIds === undefined
+        ? undefined
+        : { id: In([...visibleIds]) };
     const [total, rows] = await Promise.all([
-      this.repo.count(),
+      this.repo.count(where ? { where } : {}),
       // select 收窄是载荷护栏的主体：runningExecutionIds（≤10000 条/行）等重列
       // 不出库。列清单必须与上方返回类型逐一对应，多列即读面漂移。
       this.repo.find({
+        ...(where ? { where } : {}),
         order: { createdAt: "DESC" },
         take: EXECUTOR_PICKER_LIMIT,
         select: {
@@ -4914,6 +4934,50 @@ export class ExecutorService implements OnModuleInit {
       total,
       truncated: total > rows.length,
       limit: EXECUTOR_PICKER_LIMIT,
+    };
+  }
+
+  /**
+   * executor-owner-picker：自助绑定申请的可选设备读面（GET /executors/bindable）。
+   * 仅投影 id/appName/address/status 四列，排除已被任意用户绑定的执行器；
+   * 不含 token / runningExecutionIds / 元数据等敏感或重载列。pending 标记由
+   * controller 按当前用户的审批单叠加，service 不接触用户身份。
+   */
+  async findBindableOptions(
+    boundIds: readonly string[],
+    limit = 50,
+  ): Promise<{
+    items: Array<{
+      id: string;
+      appName: string;
+      address: string;
+      status: ExecutorStatus;
+    }>;
+    total: number;
+    truncated: boolean;
+    limit: number;
+  }> {
+    const cap = Math.min(Math.max(1, limit), 50);
+    const where = boundIds.length ? { id: Not(In([...boundIds])) } : undefined;
+    const [total, rows] = await Promise.all([
+      this.repo.count(where ? { where } : {}),
+      this.repo.find({
+        ...(where ? { where } : {}),
+        order: { status: "ASC" as const, createdAt: "DESC" as const },
+        take: cap,
+        select: { id: true, appName: true, address: true, status: true },
+      }),
+    ]);
+    return {
+      items: rows.map((e) => ({
+        id: e.id,
+        appName: e.appName,
+        address: e.address,
+        status: e.status,
+      })),
+      total,
+      truncated: total > rows.length,
+      limit: cap,
     };
   }
 

@@ -98,6 +98,10 @@ export default {
   'inbox.queueStall.degraded': '判定不完整',
   'inbox.queueStall.ok': '队列运行正常',
   'inbox.queueStall.pendingJobs': '等待任务 {{n}} 个',
+  'inbox.queueStall.pausedHintNoCount':
+    '队列被暂停了，且有任务在等 —— 去确认是否误暂停，恢复后队列才会继续消费。',
+  'inbox.queueStall.noWorkerHintNoCount':
+    '有任务在排队，但没有 worker 注册（worker 心跳可能已失效）—— 请检查 admin-api / Worker 进程是否还活着。',
   'inbox.queueStall.stalled': '队列可能已停摆',
   'inbox.queueStall.viewSessions': '查看会话',
   'inbox.rejectConfirm.okText': '确认拒绝',
@@ -110,6 +114,7 @@ export default {
   'inbox.section.agentWaiting': '等待人工输入',
   'inbox.section.backlogged': '调度积压',
   'inbox.section.deployments': '部署审批',
+  'inbox.deploymentApprovalHint': '设备属主或管理员可批/驳（第二人规则：不能审批自己提交的请求）',
   'inbox.section.queueStall': '队列停摆',
   'inbox.section.recentFailures': '最近失败',
   'inbox.section.sopBlocked': '阻塞工单',

@@ -12,6 +12,7 @@ import { SchedulerService } from "../scheduler/scheduler.service";
 import { NotificationService } from "../notification/notification.service";
 import { UserNotificationService } from "../user-notification/user-notification.service";
 import { ApprovalDelegationService } from "../approval-delegation/approval-delegation.service";
+import type { ApprovalDelegationSource } from "../approval-delegation/entities/approval-delegation.entity";
 import {
   APPROVAL_CENTER_SOURCES,
   type ApprovalCenterSource,
@@ -36,10 +37,15 @@ const ESCALATION_SCAN_LIMIT = 100;
 const ESCALATION_BROADCAST_MIN_BUCKET = 1;
 
 /** 来源 → 通知内可读标签。 */
-const SOURCE_LABELS: Record<ApprovalCenterSource, string> = {
+const SOURCE_LABELS: Record<
+  ApprovalDelegationSource | ApprovalCenterSource,
+  string
+> = {
+  all: "全部审批",
   agent_approval: "Agent 工具审批",
   employee_grant_request: "员工授权申请",
   employee_decision: "员工裁决请示",
+  app_deployment: "应用部署审批",
 };
 
 /** scanPending 统一返回行（额外字段仅用于责任人解析）。 */
@@ -103,6 +109,10 @@ export class ApprovalEscalationService {
           ? [...APPROVAL_CENTER_SOURCES]
           : ([rule.source] as ApprovalCenterSource[]);
       for (const source of sources) {
+        // 部署审批虽已进入统一待办聚合，但催办账本与通知契约的 source 受
+        // approval_escalation_events / user_notification 的 DB CHECK 约束
+        // （仅 3 个委托来源），故 SLA 扫描暂不覆盖该源，避免 23514 写穿。
+        if (source === "app_deployment") continue;
         await this.escalateSource(rule, source, now);
       }
     }
@@ -134,7 +144,8 @@ export class ApprovalEscalationService {
       });
       if (!inserted) continue;
 
-      await this.notify(rule, source, {
+      // runEscalation 已跳过 app_deployment；账本与通知口径只含委托来源。
+      await this.notify(rule, source as ApprovalDelegationSource, {
         targetId: row.targetId,
         title: row.title,
         summary: row.summary,
@@ -201,6 +212,9 @@ export class ApprovalEscalationService {
           );
           return rows as EscalationCandidateRow[];
         });
+      case "app_deployment":
+        // 见 runEscalation：账本 CHECK 约束未含本源，穷举分支返回空桶。
+        return [];
       default: {
         const unsupported: never = source;
         throw new AppError(ErrorCode.APPROVAL_CENTER_INVALID_SOURCE, {
@@ -267,7 +281,7 @@ export class ApprovalEscalationService {
    */
   private async notify(
     rule: ApprovalSlaRule,
-    source: ApprovalCenterSource,
+    source: ApprovalDelegationSource,
     payload: {
       targetId: string;
       title: string;
@@ -324,7 +338,7 @@ export class ApprovalEscalationService {
    */
   private async deliverInboxNotifications(
     rule: ApprovalSlaRule,
-    source: ApprovalCenterSource,
+    source: ApprovalDelegationSource,
     payload: {
       targetId: string;
       title: string;

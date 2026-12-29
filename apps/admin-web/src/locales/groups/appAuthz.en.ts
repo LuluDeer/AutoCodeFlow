@@ -46,4 +46,11 @@ export default {
   'appAuthz.mine.revokeConfirmBody': 'The app immediately loses the permissions you granted and must be authorized again to regain access.',
   'appAuthz.mine.revokeDone': 'Authorization revoked',
   'appAuthz.mine.revokeFail': 'Failed to revoke the authorization',
+  // Mirrors APP_SCOPE_LABELS in app-scope.util.ts for the "my authorizations" list.
+  'appAuthz.scope.taskRead': 'Read my tasks',
+  'appAuthz.scope.taskTrigger': 'Trigger my tasks',
+  'appAuthz.scope.executionRead': 'Read my execution logs',
+  'appAuthz.scope.capabilityRead': 'Read the skill catalog visible to me',
+  'appAuthz.scope.a2aTaskCreate': 'Assign work to digital employees on my behalf',
+  'appAuthz.scope.a2aTaskRead': 'Read work I assigned to digital employees',
 } as const;

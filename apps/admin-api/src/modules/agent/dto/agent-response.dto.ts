@@ -502,11 +502,12 @@ export class AgentQueueStallResponseDto {
   })
   reason: string | null;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    nullable: true,
     description:
-      "在排队等消费的 job 数（waiting + delayed + prioritized，不含 active）",
+      "在排队等消费的 job 数（waiting + delayed + prioritized，不含 active）。仅全量视角（ADMIN）返回；普通用户视角有意省略（隐私口径，见 stallForViewer）",
   })
-  pendingJobs: number;
+  pendingJobs?: number | null;
 
   @ApiProperty({
     description:

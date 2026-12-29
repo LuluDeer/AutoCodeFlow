@@ -138,6 +138,12 @@ export function resolveApprovalDecisionAuthz(
     return { basis: "admin" };
   }
 
+  // 部署审批的授权依据是 executor_user_bindings 设备归属，不能由委托代办绕过；
+  // 列表的 owner 依据由 listApprovalItemsPage 在 SQL 归属过滤后单独标注。
+  if (source === "app_deployment") {
+    return null;
+  }
+
   if (
     source === "agent_approval" &&
     matchesSessionOwner(sessionCreatedBy, actor.id, actor.username)
@@ -223,7 +229,10 @@ export function buildNonAdminVisibilityParams(
       d.delegatorRole == null || d.delegatorRole === UserRole.ADMIN;
     if (isAdminBacked) {
       if (d.sourceScope === "all") {
-        for (const src of APPROVAL_CENTER_SOURCES) fullSources.add(src);
+        for (const src of APPROVAL_CENTER_SOURCES) {
+          // 部署审批仅按绑定设备放行，整来源委托不得扩大其可见范围。
+          if (src !== "app_deployment") fullSources.add(src);
+        }
       } else if (
         APPROVAL_CENTER_SOURCES.includes(d.sourceScope as ApprovalCenterSource)
       ) {

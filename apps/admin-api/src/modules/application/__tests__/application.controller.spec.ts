@@ -638,6 +638,51 @@ describe("ApplicationController upload — APP-002", () => {
     });
   });
 
+  // manifest.yaml（executor-python 渠道）上传同样回填 runtime/entrypoint。
+  it("P1-11: 从上传 zip 的 manifest.yaml 回填 runtime/entrypoint", async () => {
+    process.env.API_BASE_URL = "https://api.example.com";
+    const manifest = [
+      "name: my-app",
+      "entrypoint: 'main.py' # 入口",
+      'runtime: "python"',
+      "requirements:",
+      "  - requests>=2.31",
+    ].join("\n");
+    fs.writeFileSync(
+      stagedPath,
+      buildZip([
+        { name: "manifest.yaml", data: Buffer.from(manifest) },
+        { name: "main.py", data: Buffer.from("print('hi')") },
+      ]),
+    );
+    rename.mockImplementation(async (from: any, to: any) => {
+      realMkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+    });
+    const sha = shaOfStaged();
+
+    const app = await controller.upload(
+      { originalname: "app.zip", path: stagedPath } as Express.Multer.File,
+      { name: "my-app" } as any,
+      adminUser,
+    );
+
+    expect(svc.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtime: "python",
+        entrypoint: "main.py",
+      }),
+      adminUser,
+    );
+    expect(app.runtime).toBe("python");
+    expect(app.entrypoint).toBe("main.py");
+
+    fs.rmSync(path.dirname(landedPathFor(sha)), {
+      recursive: true,
+      force: true,
+    });
+  });
+
   // LOG-INJ: zip 内 manifest.json 的 runtime/entrypoint 来自文件内容、不经过 DTO
   // 校验，旧实现原样拼进日志可伪造整行（如 runtime="node\n2026-01-01 [fake]..."）。
   it("LOG-INJ: manifest 回填日志不因 runtime/entrypoint 的控制字符伪造行", async () => {
@@ -670,7 +715,7 @@ describe("ApplicationController upload — APP-002", () => {
 
     const parsed = logSpy.mock.calls
       .map((c) => String(c[0]))
-      .filter((m) => m.includes("Parsed manifest.json"));
+      .filter((m) => m.includes("Parsed manifest"));
     expect(parsed.length).toBeGreaterThan(0);
     for (const m of parsed) {
       expect(m).not.toMatch(/[\r\n]/);
@@ -893,11 +938,9 @@ describe("ApplicationController RBAC (R1)", () => {
       switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
     }) as unknown as ExecutionContext;
 
-  it("declares @Roles(ADMIN) on every mutation route", () => {
+  it("ADR-013: declares @Roles(ADMIN) on cluster mutations, @Roles(ADMIN, USER) on owner/share-editor writes", () => {
     const adminRoutes = [
       "create",
-      "update",
-      "remove",
       "upload",
       "upgradeAll",
       "syncTasks",
@@ -911,6 +954,18 @@ describe("ApplicationController RBAC (R1)", () => {
       expect(
         Reflect.getMetadata(ROLES_KEY, ApplicationController.prototype[name]),
       ).toEqual([UserRole.ADMIN]);
+    }
+    for (const name of [
+      "update",
+      "remove",
+      "removalImpact",
+      "listShares",
+      "upsertShare",
+      "deleteShare",
+    ]) {
+      expect(
+        Reflect.getMetadata(ROLES_KEY, ApplicationController.prototype[name]),
+      ).toEqual([UserRole.ADMIN, UserRole.USER]);
     }
   });
 
@@ -929,22 +984,26 @@ describe("ApplicationController RBAC (R1)", () => {
     ).toBeUndefined();
   });
 
-  it("plain user is denied (RolesGuard → 403) on every mutation route", () => {
+  it("plain user is denied (RolesGuard → 403) on ADMIN-only mutations, allowed through on owner/share-editor routes", () => {
     expect(
       guard.canActivate(
         ctxWith(ApplicationController.prototype.create, UserRole.USER),
       ),
     ).toBe(false);
-    expect(
-      guard.canActivate(
-        ctxWith(ApplicationController.prototype.update, UserRole.USER),
-      ),
-    ).toBe(false);
-    expect(
-      guard.canActivate(
-        ctxWith(ApplicationController.prototype.remove, UserRole.USER),
-      ),
-    ).toBe(false);
+    for (const name of [
+      "update",
+      "remove",
+      "removalImpact",
+      "listShares",
+      "upsertShare",
+      "deleteShare",
+    ]) {
+      expect(
+        guard.canActivate(
+          ctxWith(ApplicationController.prototype[name], UserRole.USER),
+        ),
+      ).toBe(true);
+    }
     expect(
       guard.canActivate(
         ctxWith(ApplicationController.prototype.upload, UserRole.USER),

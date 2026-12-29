@@ -45,4 +45,12 @@ export default {
   'appAuthz.mine.revokeConfirmBody': '撤销后该应用立即失去你已授予的权限，需要你重新授权才能再次访问。',
   'appAuthz.mine.revokeDone': '已撤销该应用的授权',
   'appAuthz.mine.revokeFail': '撤销授权失败',
+  // 与后端 app-scope.util.ts APP_SCOPE_LABELS 逐字对齐（同意页直接取后端 label，
+  // 我的授权列表在前端按同一文案本地化，未知 scope 原样回显）。
+  'appAuthz.scope.taskRead': '读我的任务',
+  'appAuthz.scope.taskTrigger': '触发我的任务',
+  'appAuthz.scope.executionRead': '读我的执行日志',
+  'appAuthz.scope.capabilityRead': '读我可见的技能目录',
+  'appAuthz.scope.a2aTaskCreate': '以我的名义派活给数字员工',
+  'appAuthz.scope.a2aTaskRead': '读我派的活',
 } as const;

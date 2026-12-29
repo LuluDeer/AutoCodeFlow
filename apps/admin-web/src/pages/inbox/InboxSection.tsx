@@ -171,6 +171,9 @@ export default function InboxSection({
   // 结构观测失败时，服务仍可能按已读到的暂停状态返回 stalled:true。
   const queueVerdictIncomplete = queueStall?.degraded || queueStall?.workersKnown === false;
   const queueStalled = !queueVerdictIncomplete && queueStall?.stalled;
+  // 普通用户视角后端有意省略 pendingJobs（隐私口径）：null ⇒ 不渲染数字句，
+  // 停摆提示改用不依赖数字的文案。
+  const queueStallPending = queueStall ? queueStallPendingLabel(queueStall) : null;
 
   // 这是**版式**判定（要不要压成一行），不是口径判定：口径仍由 emptySectionText 决定。
   const isEmpty = section.status === 'ready'
@@ -222,14 +225,20 @@ export default function InboxSection({
                 {queueStalled && (
                   <Paragraph style={{ margin: '4px 0' }}>
                     {queueStall.reason === 'paused'
-                      ? t('agents.queueStall.pausedHint', { pending: queueStallPendingLabel(queueStall) })
-                      : t('agents.queueStall.noWorkerHint', { pending: queueStallPendingLabel(queueStall) })}
+                      ? queueStallPending === null
+                        ? t('inbox.queueStall.pausedHintNoCount')
+                        : t('agents.queueStall.pausedHint', { pending: queueStallPending })
+                      : queueStallPending === null
+                        ? t('inbox.queueStall.noWorkerHintNoCount')
+                        : t('agents.queueStall.noWorkerHint', { pending: queueStallPending })}
                   </Paragraph>
                 )}
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('inbox.queueStall.pendingJobs', { n: queueStallPendingLabel(queueStall) })}
-                  {queueStall.degradedCounts ? ` · ${t('agents.queueStall.countsPartialHint')}` : ''}
-                </Text>
+                {queueStallPending !== null && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('inbox.queueStall.pendingJobs', { n: queueStallPending })}
+                    {queueStall.degradedCounts ? ` · ${t('agents.queueStall.countsPartialHint')}` : ''}
+                  </Text>
+                )}
                 {/* WEBUX：/agent-sessions 是 ADMIN-only 路由；业务用户看到链接只会撞 403。 */}
                 {canFollowSessions && (
                   <div style={{ marginTop: 8 }}>

@@ -424,6 +424,22 @@ export interface ExecutorPickerResult {
   limit: number;
 }
 
+/** GET /executors/bindable 的单项：最小只读投影 + 本人 pending 标记。 */
+export interface BindableExecutor {
+  id: string;
+  appName: string;
+  address: string;
+  status: string;
+  pending: boolean;
+}
+
+export interface BindableExecutorResult {
+  items: BindableExecutor[];
+  total: number;
+  truncated: boolean;
+  limit: number;
+}
+
 export const executorsApi = {
   getSharedToken: () =>
     client.get('/config/executor-shared-token') as Promise<SharedTokenResult>,
@@ -454,6 +470,26 @@ export const executorsApi = {
     signal
       ? client.get('/executors/picker', { signal }) as Promise<ExecutorPickerResult>
       : client.get('/executors/picker') as Promise<ExecutorPickerResult>,
+  /**
+   * GET /executors/picker/mine：仅当前用户绑定设备（ADMIN 全量、ApiKey 空），
+   * 正常部署弹窗使用；原 picker 继续服务 applyMode 的跨设备申请读面。
+   */
+  pickerMine: (signal?: AbortSignal) =>
+    signal
+      ? client.get('/executors/picker/mine', { signal }) as Promise<ExecutorPickerResult>
+      : client.get('/executors/picker/mine') as Promise<ExecutorPickerResult>,
+  /** GET /executors/bindable：可自助申请绑定的无主设备（4 列 + 本人 pending）。 */
+  bindable: (signal?: AbortSignal) =>
+    signal
+      ? client.get('/executors/bindable', { signal }) as Promise<BindableExecutorResult>
+      : client.get('/executors/bindable') as Promise<BindableExecutorResult>,
+  /** POST /executors/:id/binding-request：申请关联无主设备（走管理员审批）。 */
+  requestBinding: (id: string, reason?: string) =>
+    client.post(`/executors/${String(id).replace(/[^a-zA-Z0-9-]/g, '')}/binding-request`, reason ? { reason } : {}) as Promise<{
+      approvalKey: string;
+      status: string;
+      repeat?: boolean;
+    }>,
   get: (id: string, signal?: AbortSignal) =>
     signal
       ? client.get(`/executors/${id}`, { signal }) as Promise<Executor>

@@ -172,6 +172,83 @@ describe("ApplicationApprovalCollaborator — 审批决策（独立构造）", (
       expect(h.updates).toHaveLength(1);
     });
 
+    it("**Agent 发起**（requestedBy=null, name='agent'）：admin 按 approverKind='admin' 放行并留痕 agentInitiated", async () => {
+      const h = makeDeps();
+      h.setRow(
+        makePendingDeployment({ approvalMeta: { requestedByName: "agent" } }),
+      );
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      const out = await c.approveDeployment(
+        "dep-1",
+        { id: 2, name: "admin" },
+        undefined,
+        undefined,
+        "admin",
+      );
+      expect(out.approvalStatus).toBe(DeploymentApprovalStatus.APPROVED);
+      expect(h.updates).toHaveLength(1);
+      expect(
+        (h.updates[0].values as Record<string, unknown>).approvalMeta,
+      ).toEqual(
+        expect.objectContaining({
+          agentInitiated: true,
+          actedBy: 2,
+          actedByName: "admin",
+        }),
+      );
+    });
+
+    it("**Agent 发起**（requestedBy=null）：设备属主 approverKind='owner' 仍 403，零写入", async () => {
+      const h = makeDeps();
+      h.setRow(
+        makePendingDeployment({ approvalMeta: { requestedByName: "agent" } }),
+      );
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      await expect(
+        c.approveDeployment(
+          "dep-1",
+          { id: 2, name: "owner" },
+          undefined,
+          undefined,
+          "owner",
+        ),
+      ).rejects.toThrow(/第二人规则|second-person rule/i);
+      expect(h.updates).toHaveLength(0);
+    });
+
+    it("**Agent 发起**：approverKind='admin' 但 actor.id=null ⇒ 仍 403（R16 fail-closed 保留）", async () => {
+      const h = makeDeps();
+      h.setRow(
+        makePendingDeployment({ approvalMeta: { requestedByName: "agent" } }),
+      );
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      await expect(
+        c.approveDeployment(
+          "dep-1",
+          { id: null, name: "admin" },
+          undefined,
+          undefined,
+          "admin",
+        ),
+      ).rejects.toThrow(/第二人规则|second-person rule/i);
+      expect(h.updates).toHaveLength(0);
+    });
+
+    it("**常规两人规则不变**：requestedBy 非 null 时 approverKind='admin' 也不得自批", async () => {
+      const h = makeDeps();
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      await expect(
+        c.approveDeployment(
+          "dep-1",
+          { id: 1, name: "requester" },
+          undefined,
+          undefined,
+          "admin",
+        ),
+      ).rejects.toThrow(/第二人规则|second-person rule/i);
+      expect(h.updates).toHaveLength(0);
+    });
+
     it("affected=0（已被他人处理）⇒ 抛 APP_DEPLOYMENT_ALREADY_HANDLED", async () => {
       const h = makeDeps();
       h.setAffected(0);
@@ -345,6 +422,38 @@ describe("ApplicationApprovalCollaborator — 审批决策（独立构造）", (
       const c = new ApplicationApprovalCollaborator(h.deps);
       await expect(
         c.rejectDeployment("dep-1", { id: null, name: null }),
+      ).rejects.toThrow(/第二人规则|second-person rule/i);
+      expect(h.updates).toHaveLength(0);
+    });
+
+    it("**Agent 发起**（requestedBy=null）：admin 可驳回并留痕 agentInitiated", async () => {
+      const h = makeDeps();
+      h.setRow(
+        makePendingDeployment({ approvalMeta: { requestedByName: "agent" } }),
+      );
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      const out = await c.rejectDeployment(
+        "dep-1",
+        { id: 2, name: "admin" },
+        "unsafe",
+        "admin",
+      );
+      expect(out.approvalStatus).toBe(DeploymentApprovalStatus.REJECTED);
+      expect(out.status).toBe(DeploymentStatus.FAILED);
+      expect(h.updates).toHaveLength(1);
+      expect(
+        (h.updates[0].values as Record<string, unknown>).approvalMeta,
+      ).toEqual(expect.objectContaining({ agentInitiated: true, actedBy: 2 }));
+    });
+
+    it("**Agent 发起**（requestedBy=null）：设备属主 approverKind='owner' 驳回仍 403", async () => {
+      const h = makeDeps();
+      h.setRow(
+        makePendingDeployment({ approvalMeta: { requestedByName: "agent" } }),
+      );
+      const c = new ApplicationApprovalCollaborator(h.deps);
+      await expect(
+        c.rejectDeployment("dep-1", { id: 2, name: "owner" }, "no", "owner"),
       ).rejects.toThrow(/第二人规则|second-person rule/i);
       expect(h.updates).toHaveLength(0);
     });

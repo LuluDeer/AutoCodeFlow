@@ -39,6 +39,8 @@ import request from "supertest";
 import { AppDeploymentController } from "../app-deployment.controller";
 import { AppDeploymentService } from "../app-deployment.service";
 import { ApplicationService } from "../application.service";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
 import {
   AppDeployment,
   DeploymentStatus,
@@ -206,6 +208,13 @@ describe("AppDeploymentController GET /app-deployments/stats — routing & RBAC"
         failed: 0,
         lastDeployedAt: "2026-10-13T06:26:51.000Z",
       },
+      {
+        applicationId: "app-2",
+        total: 9,
+        running: 8,
+        failed: 1,
+        lastDeployedAt: "2026-10-14T06:26:51.000Z",
+      },
     ]),
     findAll: jest.fn().mockResolvedValue({ data: [], total: 0 }),
     findById: jest.fn(),
@@ -226,6 +235,17 @@ describe("AppDeploymentController GET /app-deployments/stats — routing & RBAC"
       controllers: [AppDeploymentController],
       providers: [
         { provide: AppDeploymentService, useValue: makeSvc() },
+        // 与 GET /applications/:id 同口径：app-1 可见，app-2 属他人设备。
+        {
+          provide: ApplicationService,
+          useValue: {
+            assertApplicationVisible: jest.fn(async (id: string) => {
+              if (id !== "app-1") {
+                throw new AppError(ErrorCode.APPLICATION_NOT_FOUND, { id });
+              }
+            }),
+          },
+        },
         {
           provide: ExecutorService,
           useValue: { validateExecutorToken: jest.fn() },
@@ -264,7 +284,7 @@ describe("AppDeploymentController GET /app-deployments/stats — routing & RBAC"
     expect(svcOf().findById).not.toHaveBeenCalled();
   });
 
-  it("登录用户可读——与 GET /app-deployments 同姿态（不额外收紧）", async () => {
+  it("登录用户只读可见应用的统计行（不泄露全平台聚合）", async () => {
     const res = await request(app.getHttpServer())
       .get("/app-deployments/stats")
       .set("x-test-role", UserRole.USER)
@@ -278,6 +298,13 @@ describe("AppDeploymentController GET /app-deployments/stats — routing & RBAC"
         lastDeployedAt: "2026-10-13T06:26:51.000Z",
       },
     ]);
+
+    // ADMIN 仍拿全平台聚合
+    const admin = await request(app.getHttpServer())
+      .get("/app-deployments/stats")
+      .set("x-test-role", UserRole.ADMIN)
+      .expect(200);
+    expect(admin.body).toHaveLength(2);
   });
 
   it("未登录 401——service 不被触达", async () => {

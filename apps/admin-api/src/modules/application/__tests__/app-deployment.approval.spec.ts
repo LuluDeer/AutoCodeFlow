@@ -434,4 +434,80 @@ describe("AppDeploymentService — DEP-04 审批流", () => {
       expect(repo.update).not.toHaveBeenCalled();
     });
   });
+
+  describe("Agent 发起的待审批行（approverKind 透传）", () => {
+    const agentRow = () =>
+      makePendingRow({
+        approvalMeta: { requestedBy: null, requestedByName: "agent" },
+      });
+
+    it("controller 传 approverKind='admin' ⇒ approve 成功，落 agentInitiated 留痕", async () => {
+      repo.findOne.mockResolvedValue(agentRow());
+
+      const result = await service.approveDeployment(
+        "deploy-1",
+        approver,
+        undefined,
+        undefined,
+        "admin",
+      );
+      await flush();
+
+      expect(result.approvalStatus).toBe(DeploymentApprovalStatus.APPROVED);
+      expect(result.approvalMeta.agentInitiated).toBe(true);
+      expect(result.approvalMeta.approverKind).toBe("admin");
+      expect(repo.update).toHaveBeenCalledWith(
+        {
+          id: "deploy-1",
+          approvalStatus: DeploymentApprovalStatus.PENDING_APPROVAL,
+        },
+        expect.objectContaining({
+          approvalStatus: DeploymentApprovalStatus.APPROVED,
+          approvalMeta: expect.objectContaining({ agentInitiated: true }),
+        }),
+      );
+    });
+
+    it("设备属主 approverKind='owner' 审批 Agent 行 ⇒ 403（无主体不可自批自）", async () => {
+      repo.findOne.mockResolvedValue(agentRow());
+
+      await expect(
+        service.approveDeployment(
+          "deploy-1",
+          approver,
+          undefined,
+          undefined,
+          "owner",
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("不传 approverKind（内部直调）⇒ 仍 403（R16 fail-closed 保留）", async () => {
+      repo.findOne.mockResolvedValue(agentRow());
+
+      await expect(
+        service.approveDeployment("deploy-1", approver),
+      ).rejects.toThrow(ForbiddenException);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("approverKind='admin' ⇒ reject 成功；'owner' ⇒ 403", async () => {
+      repo.findOne.mockResolvedValue(agentRow());
+      const rejected = await service.rejectDeployment(
+        "deploy-1",
+        approver,
+        "agent mistake",
+        "admin",
+      );
+      expect(rejected.approvalStatus).toBe(DeploymentApprovalStatus.REJECTED);
+      expect(rejected.approvalMeta.agentInitiated).toBe(true);
+      expect(rejected.approvalMeta.approverKind).toBe("admin");
+
+      repo.findOne.mockResolvedValue(agentRow());
+      await expect(
+        service.rejectDeployment("deploy-1", approver, "no", "owner"),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });

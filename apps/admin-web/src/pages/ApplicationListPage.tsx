@@ -50,6 +50,7 @@ import { useProjectFilter } from '../hooks/useProjectFilter';
 import StateError from '../components/StateError';
 // 新建/编辑弹窗外提（本页 ceiling 双顶格；弹窗是纯 Form 声明，数据流仍在本页）
 import ApplicationFormModal, { runtimeOptions } from './application-list/ApplicationFormModal';
+import ApplicationShareModal, { ApplicationShareButton } from './application-detail/ApplicationShareModal';
 import DeployModeFields from '../components/DeployModeFields';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
@@ -93,14 +94,19 @@ async function loadApplicationList(projectId?: string): Promise<{
 }
 
 /**
- * W3 RBAC（对齐 settings 页先例）：应用写面（创建/上传/编辑/删除/快速部署）
- * 后端已全链 @Roles(ADMIN)，读面（列表/详情）登录即可。
+ * W3 RBAC：创建/上传/编辑/删除后端为 @Roles(ADMIN)；快速部署（deploy）
+ * 后端为 @Roles(USER,ADMIN) + ExecutorOwnershipGuard，执行器绑定属主也可部署。
+ * 读面（列表/详情）登录即可。
  * 普通用户：写按钮禁用并给出提示（读面保持可见），不发起会 403 的请求。
  */
 function useIsAdmin() {
   const user = useAuthStore((s) => s.user);
   return isAdminUser(user);
 }
+
+/** 应用分享门槛：ADMIN 或应用属主（ownerUserId 在 ApplicationResponseDto 中已投影）。 */
+const canShareApp = (app: Application, isAdmin: boolean, meId?: number) =>
+  isAdmin || (meId !== undefined && app.ownerUserId === meId);
 
 
 // F-2 + P1-12：整包 zip 上传体积上限。大包直传容易超时且无进度条，先在前端拦截并提示。
@@ -131,6 +137,21 @@ export default function ApplicationListPage() {
   const nav = useNavigate();
   const { t } = useTranslation();
   const isAdmin = useIsAdmin();
+  const me = useAuthStore((s) => s.user);
+  // 与 AppDeploymentPage 同源：executorsApi.mine() 给出当前用户绑定设备集合；
+  // 读失败按空集处理（fail-closed），不拖垮列表页。
+  const [ownedExecutorIds, setOwnedExecutorIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    const read = typeof executorsApi.mine === 'function' ? executorsApi.mine() : Promise.resolve([]);
+    void Promise.resolve(read)
+      .then((rows) => {
+        if (!cancelled) setOwnedExecutorIds(new Set((rows ?? []).map((e) => e.id).filter(Boolean)));
+      })
+      .catch(() => { if (!cancelled) setOwnedExecutorIds(new Set()); });
+    return () => { cancelled = true; };
+  }, [me?.id]);
+  const canDeploy = isAdmin || ownedExecutorIds.size > 0;
   // P1-8：主列表（rawApps）与辅助统计（statsRows）两条独立链路。统计失败不再
   // 拖垮主列表——statsRows 置 null，合并结果的 statsAvailable=false，统计列显示
   // 「暂不可用 + 重试」；主列表自身失败才进入整页错误态（loadError）。
@@ -150,7 +171,6 @@ export default function ApplicationListPage() {
   const [statsLoading, setStatsLoading] = useState(false);
   // P3-06 同源：技术详情（URL/状态码/原始消息）默认折叠，展开后才可见。
   const [statsDetailOpen, setStatsDetailOpen] = useState(false);
-
   const apps = useMemo(
     () => mergeAppsWithStats(rawApps, statsRows),
     [rawApps, statsRows],
@@ -158,6 +178,7 @@ export default function ApplicationListPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<Application | null>(null);
+  const [shareApp, setShareApp] = useState<Application | null>(null);
   const [form] = Form.useForm();
   const [uploadForm] = Form.useForm();
   const [searchText, setSearchText] = useState('');
@@ -193,7 +214,6 @@ export default function ApplicationListPage() {
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [groupForm] = Form.useForm();
   const [groupSaving, setGroupSaving] = useState(false);
-
   const fetchMutexGroups = useCallback(async () => {
     try {
       setMutexGroups(await mutexGroupsApi.list());
@@ -204,7 +224,6 @@ export default function ApplicationListPage() {
       setMutexGroupsLoadError(err);
     }
   }, []);
-
   // 统计口径（2026-10-13 生产报障重做）：聚合端点 GET /app-deployments/stats，
   // 服务端 GROUP BY——无论多少应用只发 1 个请求（旧实现逐应用扇出 26 个请求，
   // 共享同一个 60/min 限流桶 → 整页 429）。字段口径见后端 findStats 注释与
@@ -748,20 +767,23 @@ export default function ApplicationListPage() {
           >
             {t('appList.action.detail')}
           </Button>
-          <Tooltip title={isAdmin ? t('appList.deployHint') : t('appList.deployDisableHint')}>
-            <Button
-              type="link"
-              size="small"
-              icon={!isCompactTable && <RocketOutlined />}
-              onClick={() => openQuickDeploy(record.id)}
-              disabled={!isAdmin}
-            >
-              {t('appList.action.deploy')}
-            </Button>
+          <Tooltip title={canDeploy ? t('appList.deployHint') : t('appList.deployDisableHint')}>
+            <span>
+              <Button
+                type="link"
+                size="small"
+                icon={!isCompactTable && <RocketOutlined />}
+                onClick={() => openQuickDeploy(record.id)}
+                disabled={!canDeploy}
+              >
+                {t('appList.action.deploy')}
+              </Button>
+            </span>
           </Tooltip>
           <Tooltip title={isAdmin ? t('appList.editHint') : t('appList.editDisableHint')}>
             <Button type="link" size="small" onClick={() => handleEdit(record)} disabled={!isAdmin}>{t('appList.action.edit')}</Button>
           </Tooltip>
+          {canShareApp(record, isAdmin, me?.id) && <ApplicationShareButton hideIcon={isCompactTable} onClick={() => setShareApp(record)} />}
           <Tooltip title={isAdmin ? t('appList.deleteHint') : t('appList.deleteDisableHint')}>
             {/* P0-3：改为先取影响面再弹 Modal（Popconfirm 装不下逐条后果） */}
             <Button
@@ -1018,14 +1040,17 @@ export default function ApplicationListPage() {
                   <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => nav(`/applications/${record.id}`)}>
                     {t('appList.action.detail')}
                   </Button>
-                  <Tooltip title={isAdmin ? t('appList.deployHint') : t('appList.deployDisableHint')}>
-                    <Button type="link" size="small" icon={<RocketOutlined />} onClick={() => openQuickDeploy(record.id)} disabled={!isAdmin}>
-                      {t('appList.action.deploy')}
-                    </Button>
+                  <Tooltip title={canDeploy ? t('appList.deployHint') : t('appList.deployDisableHint')}>
+                    <span>
+                      <Button type="link" size="small" icon={<RocketOutlined />} onClick={() => openQuickDeploy(record.id)} disabled={!canDeploy}>
+                        {t('appList.action.deploy')}
+                      </Button>
+                    </span>
                   </Tooltip>
                   <Tooltip title={isAdmin ? t('appList.editHint') : t('appList.editDisableHint')}>
                     <Button type="link" size="small" onClick={() => handleEdit(record)} disabled={!isAdmin}>{t('appList.action.edit')}</Button>
                   </Tooltip>
+                  {canShareApp(record, isAdmin, me?.id) && <ApplicationShareButton onClick={() => setShareApp(record)} />}
                   <Tooltip title={isAdmin ? t('appList.deleteHint') : t('appList.deleteDisableHint')}>
                     <Button type="link" size="small" danger disabled={!isAdmin || deletingId === record.id} loading={deletingId === record.id} onClick={() => void handleDeleteClick(record)}>
                       {t('appList.action.delete')}
@@ -1106,6 +1131,7 @@ export default function ApplicationListPage() {
         mutexGroups={mutexGroups}
         mutexGroupsLoadError={mutexGroupsLoadError}
         canCreateGroup={isAdmin}
+        canEditProject={isAdmin}
         onOk={handleSubmit}
         onCancel={() => setModalOpen(false)}
         onRetryMutexGroups={() => void fetchMutexGroups()}
@@ -1284,6 +1310,7 @@ export default function ApplicationListPage() {
           <DeployModeFields buttonStyle="outline" />
         </Form>
       </Modal>
+      <ApplicationShareModal open={shareApp !== null} applicationId={shareApp?.id ?? ''} applicationName={shareApp?.name ?? ''} onClose={() => setShareApp(null)} />
     </div>
   );
 }

@@ -47,9 +47,19 @@ interface State {
   workersKnown: boolean;
   /** 成因（`paused` / `no-worker`）。 */
   reason: string | null;
-  /** 在排队的 job 数。 */
-  pendingJobs: number;
+  /** 在排队的 job 数；`null` = 未知（非 ADMIN 后端有意省略，或非法值）。 */
+  pendingJobs: number | null;
   error: unknown;
+}
+
+/**
+ * 计数归一化：仅有限非负数视为已知。
+ * 缺省/`null`/`NaN`/`Infinity`/负数/非数字一律按「未知」处理，绝不用 0 冒充。
+ */
+function normalizePendingJobs(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
 }
 
 export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStallBadgeProps) {
@@ -60,7 +70,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
     degradedCounts: false,
     workersKnown: true,
     reason: null,
-    pendingJobs: 0,
+    pendingJobs: null,
     error: null,
   });
 
@@ -81,7 +91,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
         degradedCounts: r.degradedCounts === true,
         workersKnown: r.workersKnown !== false,
         reason: r.reason,
-        pendingJobs: r.pendingJobs,
+        pendingJobs: normalizePendingJobs(r.pendingJobs),
         error: null,
       });
     } catch (err: unknown) {
@@ -92,7 +102,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
         degradedCounts: false,
         workersKnown: false,
         reason: null,
-        pendingJobs: 0,
+        pendingJobs: null,
         error: err,
       });
     }
@@ -147,13 +157,13 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
     <Tooltip
       title={[
         state.reason === "paused"
-          ? t("agents.queueStall.pausedHint", { pending: state.pendingJobs })
+          ? t("agents.queueStall.pausedHint", { pending: state.pendingJobs ?? "—" })
           : // ⚠️ R211：`workers === 0` **只有在 `workersKnown` 时才是事实**。
             //   不是事实时**不得**说「没有 worker」（那是把回落值当观测结论），
             //   改成「观测不到 worker」—— 措辞差异就是「确有其事」与「不知道」的差异。
             state.workersKnown
-            ? t("agents.queueStall.noWorkerHint", { pending: state.pendingJobs })
-            : t("agents.queueStall.workerUnknownHint", { pending: state.pendingJobs }),
+            ? t("agents.queueStall.noWorkerHint", { pending: state.pendingJobs ?? "—" })
+            : t("agents.queueStall.workerUnknownHint", { pending: state.pendingJobs ?? "—" }),
         // R211：计数类读失败 ⇒ 在排队数**可能更大**（这是「下界」，不是全部）。
         state.degradedCounts ? t("agents.queueStall.countsPartialHint") : null,
       ]
@@ -167,7 +177,7 @@ export default function QueueStallBadge({ onJump, refreshToken = 0 }: QueueStall
         data-testid="queue-stall-jump"
       >
         <span className="cx-stat-label">{t("agents.queueStall.label")}</span>
-        <span className="cx-stat-value cx-stat-value--danger">{state.pendingJobs}</span>
+        <span className="cx-stat-value cx-stat-value--danger">{state.pendingJobs ?? "—"}</span>
       </button>
     </Tooltip>
   );

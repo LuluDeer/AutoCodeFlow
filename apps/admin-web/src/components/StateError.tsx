@@ -6,7 +6,13 @@ import { useThemeStore, selectResolvedTheme } from '../theme/store';
 import { LIGHT_TOKENS, DARK_TOKENS } from '../theme/tokens';
 import { copyText } from '../utils/clipboard';
 // R82：与 toast 走同一条「错误码 → 本地化文案」链路（见下方 msg 的三级降级）。
-import { buildErrorCopyText, translateByErrorCode } from '../utils/error';
+import {
+  buildErrorCopyText,
+  extractHttpStatus,
+  isFrameworkBoilerplateMessage,
+  translateByErrorCode,
+  translateByHttpStatus,
+} from '../utils/error';
 import '../i18n';
 
 const { Text } = Typography;
@@ -68,13 +74,12 @@ export default function StateError({
       : translateByErrorCode(
           error as { errorCode?: unknown; params?: unknown } | null | undefined,
         );
-  const msg =
-    localizedMsg ??
-    (error instanceof Error
+  const fallbackMsg =
+    error instanceof Error
       ? error.message
       : typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string'
         ? (error as { message: string }).message
-        : t('stateError.requestFailed'));
+        : null;
 
   /**
    * R83：复制的**原文**与**错误码**。
@@ -95,6 +100,24 @@ export default function StateError({
   const rawMessage = rawMessageOf();
   const errorCode =
     typeof errorData?.['errorCode'] === 'string' ? (errorData['errorCode'] as string) : null;
+  // 缺陷 B：框架样板英文（如 @Roles 守卫的 `Forbidden resource`）不是业务文案，
+  // 不能直接展示给用户。命中既有判据 ⇒ 按 HTTP 状态码取本地化 `http.error.<code>`，
+  // 无对应 key 则回落通用请求失败；业务文案（非样板）仍逐字透传。
+  const isBoilerplate = (value: string | null): boolean =>
+    typeof value === 'string' && value.trim() !== '' && isFrameworkBoilerplateMessage(value.trim());
+  // axios 对 Error 实例的默认 message 不是业务文案；此时若 response.data.message 是
+  // 框架样板，仍应按状态码本地化。反之，Error 自身带业务文案时不得被样板覆盖。
+  const isGenericAxiosMessage = (value: string | null): boolean =>
+    typeof value === 'string' && /^Request failed with status code \d+$/.test(value.trim());
+  const displayIsBusiness = typeof fallbackMsg === 'string' && fallbackMsg.trim() !== ''
+    && !isBoilerplate(fallbackMsg) && !isGenericAxiosMessage(fallbackMsg);
+  const useStatusLocalization = isBoilerplate(fallbackMsg)
+    || (!displayIsBusiness && isBoilerplate(rawMessage));
+  const msg =
+    localizedMsg ??
+    (useStatusLocalization
+      ? (translateByHttpStatus(extractHttpStatus(error)) ?? t('stateError.requestFailed'))
+      : (fallbackMsg ?? t('stateError.requestFailed')));
 
   const handleCopy = async () => {
     // R83：本地化文案 + 空行 + 服务端原文（无原文/相同则只一份，见纯函数）

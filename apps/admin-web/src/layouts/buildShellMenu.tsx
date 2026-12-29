@@ -85,6 +85,7 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/knowledge-base': <BookOutlined />,
   '/skill-hub': <ShoppingOutlined />,
   '/me/credentials': <KeyOutlined />,
+  '/me/authorizations': <SafetyCertificateOutlined />,
   '/employee-digests': <ProfileOutlined />,
   '/approval-center': <AuditOutlined />,
   '/oncall': <BellOutlined />,
@@ -137,7 +138,7 @@ const SPECIALTIES = [
   {
     key: 'g-adm-personal', labelKey: 'nav.group.personal',
     paths: ['/me/todo', '/workbench-pins', '/search', '/employee-my-usage', '/me/credentials',
-      '/me/notification-prefs', '/me/agent-autonomy', '/approval-delegations', '/personal-automations', '/personal-automation-schedules'],
+      '/me/authorizations', '/me/notification-prefs', '/me/agent-autonomy', '/approval-delegations', '/personal-automations', '/personal-automation-schedules'],
   },
   {
     key: 'g-adm-integrations', labelKey: 'nav.group.integrations',

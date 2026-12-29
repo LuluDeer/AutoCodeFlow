@@ -19,7 +19,7 @@ import {
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Throttle } from "@nestjs/throttler";
-import { Repository } from "typeorm";
+import { Like, Repository } from "typeorm";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
@@ -72,10 +72,15 @@ import { ProjectAccessService } from "../project/project-access.service";
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { ExecutorService } from "./executor.service";
 import { ExecutorBindingService } from "./executor-binding.service";
-import { ExecutorOwnershipGuard } from "./executor-binding.guard";
+import {
+  EXECUTOR_BINDING_TOOL_NAME,
+  buildExecutorBindingApprovalKey,
+  ExecutorOwnershipGuard,
+} from "./executor-binding.guard";
 import { ExecutorPullAckApiBase } from "./executor-pull-ack.base";
 import { AgentApprovalsService } from "../agent/runtime/agent-approvals.service";
 import { AgentApproval } from "../agent/entities/agent-approval.entity";
+import { ExecutorUserBinding } from "./entities/executor-user-binding.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { INSTALL_SCRIPT } from "./install-script.content";
 import { SystemConfigService } from "../config/config.service";
@@ -228,6 +233,9 @@ const EXECUTOR_PULL_THROTTLE = {
   },
 };
 
+/** 自助绑定申请列表上限：仅作候选展示，不承载全机队发现。 */
+const EXECUTOR_BINDABLE_LIMIT = 50;
+
 /**
  * R11: true when the executor answered a reload-config push with an HTTP 401
  * AUTH VERDICT (as opposed to a connect/timeout failure, which must not
@@ -284,6 +292,10 @@ export class ExecutorController extends ExecutorPullAckApiBase {
     private readonly approvalReasonRepo: Repository<AgentApproval> | null = null,
     @Optional()
     private readonly oplogCollaborator: ExecutorOplogCollaborator | null = null,
+    // executor-owner-picker：只读绑定行表，供 GET /executors/bindable 排除有主设备。
+    @Optional()
+    @InjectRepository(ExecutorUserBinding)
+    private readonly bindingRows?: Repository<ExecutorUserBinding> | null,
   ) {
     super(svc, bindingApiService, approvalApiService, approvalReasonRepo);
   }
@@ -1221,6 +1233,86 @@ export class ExecutorController extends ExecutorPullAckApiBase {
   })
   findPickerOptions() {
     return this.svc.findPickerOptions();
+  }
+
+  /**
+   * executor-owner-picker：正常部署弹窗的归属收口读面。
+   * 与 GET /executors 同判据（ADMIN 全量、普通用户仅绑定设备、ApiKey fail-closed），
+   * 复用 picker 的 6 列轻投影与显式 truncated 旗标。原 /picker 保持不变，
+   * 供 applyMode（跨设备申请）与既有调用方继续使用。
+   */
+  @ApiBearerAuth("JWT")
+  @UseGuards(JwtAuthGuard)
+  @Get("picker/mine")
+  @ApiOkResponse({
+    type: ExecutorPickerResponseDto,
+    description: "仅当前用户绑定设备；ADMIN 为全量，ApiKey 返回空列表",
+  })
+  @ApiOperation({
+    summary: "列出当前用户可部署的执行器选择器选项",
+    description:
+      "与 GET /executors/picker 相同的 6 列轻读面，但按 executor_user_bindings 收口到当前用户绑定设备；ADMIN 不收口。",
+  })
+  async findMyPickerOptions(@CurrentUser() user?: AuthUser | ApiKeyUser) {
+    return this.svc.findPickerOptions(await this.visibleExecutorIds(user));
+  }
+
+  /**
+   * executor-owner-picker：自助绑定申请的最小只读候选面。
+   * 仅列无任何用户绑定的设备 id/appName/address/status（上限 50），并由
+   * AgentApproval 的本人 pending 单叠加 `pending` 标记——不暴露 token、
+   * 属主名单或他人的申请状态。
+   */
+  @ApiBearerAuth("JWT")
+  @UseGuards(JwtAuthGuard)
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @Get("bindable")
+  @ApiOperation({
+    summary: "列出可申请绑定的无主执行器",
+    description:
+      "仅返回 id/appName/address/status 与当前用户本人是否已有待审批绑定申请；不含凭据、元数据或他人绑定信息。",
+  })
+  async findBindable(@CurrentUser() user?: AuthUser | ApiKeyUser) {
+    const empty = {
+      items: [] as Array<{
+        id: string;
+        appName: string;
+        address: string;
+        status: string;
+        pending: boolean;
+      }>,
+      total: 0,
+      truncated: false,
+      limit: EXECUTOR_BINDABLE_LIMIT,
+    };
+    if (!this.bindingRows || isApiKeyUser(user) || !user?.id) return empty;
+    const bound = await this.bindingRows.find({ select: { executorId: true } });
+    const boundIds = [
+      ...new Set(bound.map((b) => b.executorId).filter(Boolean)),
+    ];
+    const userId = user.id;
+    const pendingRows = this.approvalReasonRepo
+      ? await this.approvalReasonRepo.find({
+          where: {
+            approvalKey: Like(`executor-binding:%:${userId}`),
+            toolName: EXECUTOR_BINDING_TOOL_NAME,
+            status: "pending",
+          },
+          select: { approvalKey: true },
+        })
+      : [];
+    const pendingKeys = new Set(pendingRows.map((a) => a.approvalKey));
+    const options = await this.svc.findBindableOptions(
+      boundIds,
+      EXECUTOR_BINDABLE_LIMIT,
+    );
+    return {
+      ...options,
+      items: options.items.map((e) => ({
+        ...e,
+        pending: pendingKeys.has(buildExecutorBindingApprovalKey(e.id, userId)),
+      })),
+    };
   }
 
   @ApiBearerAuth("JWT")
