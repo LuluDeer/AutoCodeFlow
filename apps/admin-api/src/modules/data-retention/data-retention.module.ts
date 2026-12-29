@@ -1,6 +1,9 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { ClosureOperation } from "./closure/closure-operation.entity";
+import { ClosureOperationService } from "./closure/closure-operation.service";
+import { ClosureOperationsController } from "./closure/closure-operations.controller";
 import { DataRetentionController } from "./data-retention.controller";
 import { DataRetentionService } from "./data-retention.service";
 import { LegalHold } from "./entities/legal-hold.entity";
@@ -18,9 +21,11 @@ import { RetentionPolicy } from "./entities/retention-policy.entity";
  * 由 lead 集成时在 `app.module.ts` 的 `imports` 接入本模块。
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([RetentionPolicy, LegalHold])],
-  controllers: [DataRetentionController],
-  providers: [DataRetentionService],
-  exports: [DataRetentionService],
+  imports: [
+    TypeOrmModule.forFeature([RetentionPolicy, LegalHold, ClosureOperation]),
+  ],
+  controllers: [DataRetentionController, ClosureOperationsController],
+  providers: [DataRetentionService, ClosureOperationService],
+  exports: [DataRetentionService, ClosureOperationService],
 })
 export class DataRetentionModule {}
