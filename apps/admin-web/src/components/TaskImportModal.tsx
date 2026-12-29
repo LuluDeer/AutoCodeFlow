@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -88,6 +88,8 @@ export default function TaskImportModal({
   const [tab, setTab] = useState<'file' | 'paste'>('file');
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  const fileReadScope = useRef<{ pending: symbol | null } | null>(null);
   const [issues, setIssues] = useState<ImportValidationIssue[]>([]);
   const [payload, setPayload] = useState<components['schemas']['ImportTaskDto'] | null>(null);
   const [conflicts, setConflicts] = useState<ImportConflict[]>([]);
@@ -98,12 +100,20 @@ export default function TaskImportModal({
   const submittingRef = useRef(false);
   const [result, setResult] = useState<ImportResult | null>(null);
 
+  // 弹窗关闭或卸载后，上一轮读取不能修改草稿或弹出错误提示。
+  useLayoutEffect(() => {
+    if (!open) return;
+    fileReadScope.current = { pending: null };
+    return () => { fileReadScope.current = null; };
+  }, [open]);
+
   // 每次打开重置为输入态：避免上一次的粘贴文本 / 结果残留。
   useEffect(() => {
     if (open) {
       setTab('file');
       setText('');
       setFileName(null);
+      setReadingFile(false);
       setIssues([]);
       setPayload(null);
       setConflicts([]);
@@ -119,6 +129,14 @@ export default function TaskImportModal({
   }, [payload]);
 
   const readFile = async (file: File): Promise<void> => {
+    const scope = fileReadScope.current;
+    if (!scope) return;
+    const ticket = Symbol();
+    scope.pending = ticket;
+    const ownsRead = () => fileReadScope.current === scope && scope.pending === ticket;
+
+    setReadingFile(true);
+    setText('');
     setFileName(file.name);
     // 换一份新文件必须回到输入态：否则上一次解析出的 payload / 冲突预览 / 成功
     // 结果会残留在复核态，用户看到的是旧文件的摘要却以为已加载新文件。
@@ -128,14 +146,36 @@ export default function TaskImportModal({
     setAcknowledged(false);
     setResult(null);
     try {
-      setText(await file.text());
+      const content = await file.text();
+      if (ownsRead()) setText(content);
     } catch {
-      setText('');
-      message.error(t('taskImport.error.readFile'));
+      if (ownsRead()) message.error(t('taskImport.error.readFile'));
+    } finally {
+      if (ownsRead()) {
+        scope.pending = null;
+        setReadingFile(false);
+      }
     }
   };
 
+  const handlePasteChange = (value: string): void => {
+    const scope = fileReadScope.current;
+    if (!scope || value === text) return;
+    // 两个页签仍共用草稿；只有实际编辑才从文件读取接管草稿。
+    scope.pending = null;
+    setReadingFile(false);
+    setFileName(null);
+    setText(value);
+  };
+
+  const handleClose = (): void => {
+    fileReadScope.current = null;
+    onClose();
+  };
+
   const handleParse = (): void => {
+    const scope = fileReadScope.current;
+    if (!scope || scope.pending !== null || readingFile || !text.trim()) return;
     const parsed = parseTaskImportText(text);
     if (!parsed.ok) {
       setIssues(parsed.issues);
@@ -268,7 +308,7 @@ export default function TaskImportModal({
             children: (
               <textarea
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => handlePasteChange(e.target.value)}
                 placeholder={t('taskImport.paste.placeholder')}
                 spellCheck={false}
                 style={{ width: '100%', minHeight: 180, fontFamily: 'monospace', fontSize: 12 }}
@@ -301,7 +341,7 @@ export default function TaskImportModal({
     <Modal
       open={open}
       title={t('taskImport.title')}
-      onCancel={onClose}
+      onCancel={handleClose}
       destroyOnHidden
       width={560}
       mask={{ closable: !submitting }}
@@ -310,7 +350,7 @@ export default function TaskImportModal({
       footer={
         result ? (
           <Space>
-            <Button onClick={onClose}>{t('taskImport.result.close')}</Button>
+            <Button onClick={handleClose}>{t('taskImport.result.close')}</Button>
             <Button type="primary" onClick={() => onViewDetail(result.taskId)}>
               {t('taskImport.result.viewDetail')}
             </Button>
@@ -318,15 +358,15 @@ export default function TaskImportModal({
         ) : payload ? (
           <Space>
             <Button onClick={handleBackToInput} disabled={submitting}>{t('taskImport.back')}</Button>
-            <Button onClick={onClose} disabled={submitting}>{t('taskImport.cancel')}</Button>
+            <Button onClick={handleClose} disabled={submitting}>{t('taskImport.cancel')}</Button>
             <Button type="primary" loading={submitting} disabled={okDisabled} onClick={() => void handleSubmit()}>
               {t('taskImport.submit')}
             </Button>
           </Space>
         ) : (
           <Space>
-            <Button onClick={onClose}>{t('taskImport.cancel')}</Button>
-            <Button type="primary" disabled={!text.trim()} onClick={handleParse}>
+            <Button onClick={handleClose}>{t('taskImport.cancel')}</Button>
+            <Button type="primary" disabled={readingFile || !text.trim()} onClick={handleParse}>
               {t('taskImport.parse')}
             </Button>
           </Space>
