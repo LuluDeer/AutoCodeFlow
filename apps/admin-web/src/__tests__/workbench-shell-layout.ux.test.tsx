@@ -261,6 +261,30 @@ describe('WorkbenchShell 工作台试点壳层', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('R82-X4：抽屉内容从 DOM 消失的那一刻，焦点必须已回到触发按钮（同一提交，不等被动清理）', async () => {
+    renderShell(390, { newConversation: true, inspectorOpen: true });
+    const toggle = screen.getByTestId('workbench-inspector-toggle');
+    fireEvent.click(toggle);
+    await screen.findByTestId('inspector-fixture');
+
+    // MutationObserver 回调是微任务，早于 React 的被动清理（useEffect 卸载清理走调度回调）；
+    // 若焦点回还挂在 useEffect 清理上，这里读到的 activeElement 仍是 body ⇒ 用例红。
+    const activeAtRemoval: (Element | null)[] = [];
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="inspector-fixture"]')) {
+        activeAtRemoval.push(document.activeElement);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('inspector-fixture')).toBeNull());
+    observer.disconnect();
+
+    expect(activeAtRemoval.length).toBeGreaterThan(0);
+    expect(activeAtRemoval.every((el) => el === toggle)).toBe(true);
+  });
+
   it.each([1440, 1024, 390])('宽度 %s 的检查面板打开已收起的审批组并聚焦对应卡片', async (width) => {
     vi.stubGlobal('ResizeObserver', class {
       observe() {}

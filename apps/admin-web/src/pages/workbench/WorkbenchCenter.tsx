@@ -173,6 +173,8 @@ export interface WorkbenchCenterProps {
   reconnectReason?: string | null;
   /** R79：读位点之后是否还有事件；null = 未知（不渲染未读徽标）。 */
   hasUnread?: boolean | null;
+  /** R82-X4：最近一次成功同步时刻（ms epoch）；null = 未知，不做陈旧判定。 */
+  lastSyncedAt?: number | null;
   /** 连接降级或重连态下点击「立即重连」的回调。 */
   onReconnectStream?: () => void;
   /** Whether right Inspector pane is currently open (highlights toggle button). */
@@ -216,7 +218,7 @@ export default function WorkbenchCenter({
   onSelectSession, onSessionsChanged, onAskUserAnswered, messageQueueProps = null,
   projectId = DEFAULT_PROJECT_ID, folderId = null,
   pendingJumpStepSeq = null, onJumpStepConsumed, onUserMessageForked,
-  streamStatus = null, reconnectReason = null, hasUnread = null, onReconnectStream,
+  streamStatus = null, reconnectReason = null, hasUnread = null, lastSyncedAt = null, onReconnectStream,
   inspectorOpen = false, onToggleInspector,
   splitCompareActive = false, onToggleSplitCompare,
 }: WorkbenchCenterProps) {
@@ -225,6 +227,7 @@ export default function WorkbenchCenter({
   // R80-U2：统一连接三态指示器（navigator.onLine + 流状态 + 断流原因），与旧 chip 互斥
   const connection = useConnectionStatus({
     streamStatus,
+    lastSyncedAt,
     onAutoRetry: onReconnectStream ?? onRetryDetail,
   });
 

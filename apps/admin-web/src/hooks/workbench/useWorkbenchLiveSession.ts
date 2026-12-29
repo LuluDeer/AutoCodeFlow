@@ -51,6 +51,8 @@ export interface WorkbenchLiveSessionOptions {
   onReconnectReason?: (reason: string | null) => void;
   /** `synced.readCursor`：当前 viewer 已读位点；缺失为 null（未知，不得当 0）。 */
   onReadCursor?: (cursor: number | null) => void;
+  /** R82-X4：最近一次成功同步的时刻（ms epoch：synced 帧 / 流建立 / durable 事件）。供连接陈旧判定。 */
+  onSynced?: (at: number) => void;
 }
 
 export interface WorkbenchLiveSessionResult {
@@ -69,6 +71,7 @@ const SSE_EVENTS = [
   'lost',
   'resync',
   'resync_required',
+  'heartbeat',
   'error',
 ] as const;
 
@@ -110,6 +113,7 @@ export function useWorkbenchLiveSession({
   onStreamLost,
   onReconnectReason,
   onReadCursor,
+  onSynced,
 }: WorkbenchLiveSessionOptions): WorkbenchLiveSessionResult {
   // `popstate` / URL 切换只改 sessionId，不会清 detailRef/lastSeqRef；在 effect
   // 入口记录上一会话，切换时统一丢弃旧会话的游标与时间线（同 session 重跑不动）。
@@ -268,6 +272,7 @@ export function useWorkbenchLiveSession({
           if (s === 'live') {
             setStreamStatus('live');
             stopPolling();
+            onSynced?.(Date.now());
           } else if (s === 'reconnecting') {
             setStreamStatus('polling');
             startPolling();
@@ -303,6 +308,12 @@ export function useWorkbenchLiveSession({
 
     const handleFrame = (data: string, epoch: number, sseEventName?: string) => {
       if (!alive || epoch !== streamEpoch) return;
+      // R82-X5：服务端 15s 保活命名帧（与 `: ping` 注释并行）——只刷新「最近一次
+      // 存活信号」的时间，不推进 lastSeq、不触发重拉、不产生未读。
+      if (sseEventName === 'heartbeat') {
+        onSynced?.(Date.now());
+        return;
+      }
       // Named SSE events do not repeat their name inside `data`; pass it in so
       // the parser can distinguish `event` from `delta` before reading payload.
       const frame = parseWorkbenchFrame(data, sseEventName);
@@ -331,6 +342,7 @@ export function useWorkbenchLiveSession({
       if (frame.type === 'synced') {
         flushPendingDelta();
         syncedReceived = true;
+        onSynced?.(Date.now());
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
         onReconnectReason?.(normalizeWorkbenchLostReason(frame.lostReason));
         onReadCursor?.(normalizeReadCursor(frame.readCursor));
@@ -412,6 +424,7 @@ export function useWorkbenchLiveSession({
       }
       cancelPendingDeltaRaf();
       pendingDeltaDetail = null;
+      onSynced?.(Date.now());
       setDetail(next);
       if (isTerminalStatus(next.status)) {
         onReconnectReason?.(null);
@@ -484,7 +497,7 @@ export function useWorkbenchLiveSession({
     };
   }, [
     sessionId, detailRef, lastSeqRef, setDetail, setStreamStatus, fetchDetail, onUnauthorized,
-    onDetailError, onDetailReady, onDetailRetrying, onStreamLost, onReconnectReason, onReadCursor,
+    onDetailError, onDetailReady, onDetailRetrying, onStreamLost, onReconnectReason, onReadCursor, onSynced,
   ]);
 
   const retryDetail = useCallback(() => {

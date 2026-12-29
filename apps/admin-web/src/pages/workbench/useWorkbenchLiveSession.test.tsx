@@ -62,6 +62,7 @@ function setup() {
   const onStreamLost = vi.fn();
   const onReconnectReason = vi.fn();
   const onReadCursor = vi.fn();
+  const onSynced = vi.fn();
   const hook = renderHook(() => useWorkbenchLiveSession({
     sessionId: 'sess-A',
     detailRef: ref,
@@ -73,10 +74,11 @@ function setup() {
     onStreamLost,
     onReconnectReason,
     onReadCursor,
+    onSynced,
   }));
   return {
     close, ref, lastSeqRef, fetchDetail, setDetail, setStreamStatus,
-    onStreamLost, onReconnectReason, onReadCursor, ...hook,
+    onStreamLost, onReconnectReason, onReadCursor, onSynced, ...hook,
   };
 }
 
@@ -170,6 +172,57 @@ describe('useWorkbenchLiveSession lost and resume', () => {
     // 游标缺失 = 未知：null 而不是 false/true，UI 不得据此误清或误报未读。
     expect(hasUnreadBeyondCursor(50, null)).toBeNull();
     expect(hasUnreadBeyondCursor(50, undefined)).toBeNull();
+  });
+
+  it('R82-X4：onSynced 在流建立（live）与 synced 帧到达时带真实到达时刻上报', async () => {
+    const { onSynced } = setup();
+    await act(async () => {});
+    const first = captured()[0];
+    expect(onSynced).not.toHaveBeenCalled();
+
+    act(() => { first.onStatus?.('live'); });
+    expect(onSynced).toHaveBeenCalledTimes(1);
+    expect(typeof onSynced.mock.calls[0][0]).toBe('number');
+
+    const before = Date.now();
+    act(() => {
+      first.events.synced({
+        data: JSON.stringify({ type: 'synced', sessionId: 'sess-A', lastSeq: 3, status: 'running' }),
+      });
+    });
+    expect(onSynced).toHaveBeenCalledTimes(2);
+    expect(onSynced.mock.calls[1][0]).toBeGreaterThanOrEqual(before);
+    expect(onSynced.mock.calls[1][0]).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('R82-X5：heartbeat 帧只刷新存活时间（onSynced），不推进游标、不触发额外拉取、不产生未读', async () => {
+    const { onSynced, lastSeqRef, fetchDetail, onReadCursor, onStreamLost } = setup();
+    await act(async () => {});
+    const first = captured()[0];
+
+    act(() => {
+      first.events.synced({
+        data: JSON.stringify({ type: 'synced', sessionId: 'sess-A', lastSeq: 7, status: 'running' }),
+      });
+    });
+    await act(async () => {});
+    expect(lastSeqRef.current).toBe(7);
+    const syncedCalls = onSynced.mock.calls.length;
+    const fetchCalls = fetchDetail.mock.calls.length;
+    const readCursorCalls = onReadCursor.mock.calls.length;
+    const lostCalls = onStreamLost.mock.calls.length;
+
+    const before = Date.now();
+    act(() => {
+      first.events.heartbeat({ data: JSON.stringify({ ts: before }) });
+    });
+
+    expect(onSynced).toHaveBeenCalledTimes(syncedCalls + 1);
+    expect(onSynced.mock.calls[syncedCalls][0]).toBeGreaterThanOrEqual(before);
+    expect(lastSeqRef.current).toBe(7);
+    expect(fetchDetail).toHaveBeenCalledTimes(fetchCalls);
+    expect(onReadCursor).toHaveBeenCalledTimes(readCursorCalls);
+    expect(onStreamLost).toHaveBeenCalledTimes(lostCalls);
   });
 
   it('resync behaves like resync_required: closes the old stream and rebuilds from the cursor', async () => {

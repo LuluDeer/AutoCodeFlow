@@ -645,7 +645,12 @@ export class AgentEventStreamService implements OnModuleDestroy {
       write(`data: ${JSON.stringify(payload)}\n\n`);
     };
     const ping = (): void => {
-      if (!res.writableEnded) write(": ping\n\n");
+      if (res.writableEnded) return;
+      // R82-X5：保活注释行保留（代理/老客户端兼容）；同时写一条命名 `heartbeat`
+      // 事件 —— EventSource 看不见注释，客户端只有看到命名帧才能确认流还活着，
+      // 否则空闲超过陈旧阈值会被误判成「连接降级」。
+      write(": ping\n\n");
+      sendEvent("heartbeat", { ts: Date.now() });
     };
 
     let wake: () => void = () => undefined;

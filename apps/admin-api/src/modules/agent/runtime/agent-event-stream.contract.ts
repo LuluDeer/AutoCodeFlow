@@ -93,6 +93,16 @@ export interface AgentStreamLostPayload {
   resumable: boolean;
 }
 
+/**
+ * R82-X5：`heartbeat` 帧 —— 既有 15s 保活 tick 同时写出的命名事件（与 `: ping`
+ * 注释行并行；注释保留给代理/老客户端）。客户端只据此刷新「最近一次存活信号」，
+ * 不得推进 lastSeq、不得触发重拉或未读变化。
+ */
+export interface AgentStreamHeartbeatPayload {
+  /** 服务端写出该帧的毫秒时间戳。 */
+  ts: number;
+}
+
 /** R16：客户端可在 SSE 查询参数 `capabilities` 声明消费的增强能力。 */
 export type AgentStreamCapability = "read_cursor" | "dual_cursor";
 

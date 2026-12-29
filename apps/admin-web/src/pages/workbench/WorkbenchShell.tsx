@@ -13,7 +13,7 @@
  * 不再看视口断点；≤819 仍是单栏，rail 与 inspector 都走 Drawer。
  * 与 V4 兼容钩子 `v4-workspace` / `wb-ux-shell` / `v4-col` 逐字保留（单测断言 class）。
  */
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Drawer } from 'antd';
 import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -266,14 +266,22 @@ function useDesktopConfigInvalid(): boolean {
   return invalid;
 }
 
-/** 打开动画中关闭时 Drawer 会直接卸载，不触发 afterOpenChange(false)。 */
+/**
+ * 打开动画中关闭时 Drawer 会直接卸载，不触发 afterOpenChange(false)。
+ *
+ * R82-X4：焦点回还必须用 useLayoutEffect（不是 useEffect）。useEffect 的卸载清理
+ * 走被动阶段，排在 DOM 移除之后的调度回调里——实测会出现「抽屉内容已从 DOM 消失、
+ * 焦点还没回到触发按钮（activeElement 暂落 body）」的窗口（真实浏览器是一帧闪焦，
+ * 单测里 waitFor 先看到内容消失就断言焦点 ⇒ 偶发红）。layout 清理与卸载同一次提交
+ * 同步执行，焦点回还与 DOM 移除原子完成。
+ */
 function InspectorDrawerContent({
   afterClose, children,
 }: {
   afterClose: RefObject<(() => void) | null>;
   children: ReactNode;
 }) {
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     const navigate = afterClose.current;
     afterClose.current = null;
     navigate?.();

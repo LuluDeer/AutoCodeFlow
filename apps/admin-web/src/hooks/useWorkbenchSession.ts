@@ -77,6 +77,8 @@ export interface UseWorkbenchSessionResult {
   readCursor: number | null;
   /** R79：读位点之后是否还有事件；null = 未知（沿用旧行为，不显示未读）。 */
   hasUnread: boolean | null;
+  /** R82-X4：最近一次成功同步时刻（ms epoch：synced 帧 / 流建立 / durable 事件）；null = 未知。 */
+  lastSyncedAt: number | null;
   historyTruncated: boolean;
   error: string | null;
   actionError: string | null;
@@ -445,6 +447,7 @@ export function useWorkbenchSession(
   const [streamStatus, setStreamStatus] = useState<WorkbenchStreamStatus>('connecting');
   const [reconnectReason, setReconnectReason] = useState<string | null>(null);
   const [readCursor, setReadCursor] = useState<number | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -477,6 +480,7 @@ export function useWorkbenchSession(
   useEffect(() => {
     setReadCursor(null);
     setReconnectReason(null);
+    setLastSyncedAt(null);
   }, [sessionId]);
 
   const setDetail = useCallback((next: WorkbenchSessionDetail | null) => {
@@ -604,6 +608,7 @@ export function useWorkbenchSession(
     onDetailRetrying: setDetailRetrying,
     onReconnectReason: setReconnectReason,
     onReadCursor: setReadCursor,
+    onSynced: setLastSyncedAt,
   });
 
   const errorText = useCallback((err: unknown): string => {
@@ -800,6 +805,7 @@ export function useWorkbenchSession(
     streamStatus,
     reconnectReason,
     readCursor,
+    lastSyncedAt,
     hasUnread: hasUnreadBeyondCursor(lastSeqRef.current, readCursor),
     historyTruncated,
     error,

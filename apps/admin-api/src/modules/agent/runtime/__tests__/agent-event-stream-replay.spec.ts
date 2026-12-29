@@ -156,6 +156,7 @@ describe("AgentEventStreamService 重放与实时帧交界", () => {
     expect(c.frames()).toEqual([
       ["synced", expect.objectContaining({ lastSeq: 0, activeStream: false })],
       ": ping",
+      ["heartbeat", { ts: expect.any(Number) }],
       ["event", phase],
       ["delta", token],
     ]);
@@ -168,6 +169,29 @@ describe("AgentEventStreamService 重放与实时帧交界", () => {
     );
     expect(mockRelay.subscribe).toHaveBeenCalledTimes(1);
     expect(next.frames()).toEqual([synced(10, "writing")]);
+  });
+
+  it("R82-X5：15s 心跳同时写命名 heartbeat 帧（保留 : ping 注释），res 已结束时不写", async () => {
+    const c = client();
+    const stream = service.streamSession("s", c.options);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(15_000);
+
+    const frames = c.frames();
+    expect(frames).toContainEqual(": ping");
+    const heartbeat = frames.find(
+      (f): f is [string, { ts: number }] =>
+        Array.isArray(f) && f[0] === "heartbeat",
+    );
+    expect(heartbeat).toBeTruthy();
+    expect(typeof heartbeat?.[1].ts).toBe("number");
+
+    // 响应已结束：后续 tick 不再写任何帧（含 heartbeat）。
+    c.res.writableEnded = true;
+    const before = c.frames().length;
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(c.frames().length).toBe(before);
+    await c.closeAfterFlush(stream);
   });
 
   it("慢订阅者只收到队列前缀和一次 resync_required，随后自动断流", async () => {
