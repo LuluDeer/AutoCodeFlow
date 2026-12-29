@@ -14,6 +14,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 68 收尾：保险库只读枚举 / 群列表退避 / mentions 降级 / SSE heartbeat）
+
+- **编排**：R81 后 lead 立 Round 82 并行 4 路；X4 暴露心跳是注释 `: ping`（EventSource 不可见）→ 空闲 >120s 误报降级，追加 X5；五片红→绿，分 5 个提交（2d09f05f4…6335ef79f）。
+- **X1 保险库只读枚举（desktop · 10 文件）**：只读 IPC `credential-vault:use-list`（有界 50、truncated/total）+ preload `useList` + 诊断卡枚举 uncertain/blocked；selftest 95→132 checks。
+- **X2 群列表退避（admin-web · 6 文件）**：`useChatGroupList.ts` 复用 `chatGroupResilience`（5→10→15s、成功回基、隐藏停拍）；已加载后失败保留列表 + 降级提示。
+- **X3 api 遗留（admin-api · 7 文件）**：mentions `degradations?`（degradedKinds 保留）；group-chat 回读回填 replies，查不到/异常 → `repliesOmitted: true`。
+- **X4 flaky + lastSyncedAt（admin-web · 8 文件）**：Esc 焦点 flaky 根因是 `useEffect` 清理晚于 DOM 移除 → 改 `useLayoutEffect`（5 连绿）；lastSyncedAt 由 synced/live/durable 事件接通。
+- **X5 SSE 命名 heartbeat（api + web · 7 文件）**：15s ping 同时写 `event: heartbeat {ts}`（保留 `: ping`）；Web 只刷新存活时间（不推进 lastSeq、不重拉）。
+- **验收（§4.4 第 2 级）**：lead 自跑 api tsc 0 + jest 106；web tsc 0 + vitest 74 files/651；desktop 全 0；守卫全绿（check-migrations 403/0465 · audit-doc 395/89 · units 102 · check-docs 10/10）。
+- **未覆盖 / 后续**：未跑真 PG/Nest/Electron/浏览器；openapi 待刷；ui-audit 极端口径未跑；web mentions 仍丢 degradations；enum-drift 既有红；463/464 无 spec。**Round 83 已派发**：Y1 ui-audit 极端口径、Y2 mentions degradations、Y3 enum-drift、Y4 463/464 spec。
 ## 本次交接（2026-12-30 · Wave 67 跨端一致与基线归零：读游标 / 保险库诊断 / 基线红 / ui-audit 交互）
 
 - **编排**：R80 收口并提交后，lead 立 Round 81「跨端一致 + 基线归零」，并行派 4 路（V1–V4）；V4 探针抓到 R80-U2 引入的 `flex-squeeze` warn（20→22），lead 追加 V5 修挤压并重签 baseline；五片均红→绿自证，lead 自跑复核后按片分 5 个提交（69e6c121a / 20ff7dfb3 / 80c999c66 / a7150818e / e9ad15beb）。

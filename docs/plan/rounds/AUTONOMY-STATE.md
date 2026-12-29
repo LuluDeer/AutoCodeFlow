@@ -1,47 +1,40 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R81 / Wave 67 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R82 / Wave 68 收口 · 交接版 · ≤50 行）
 
-**基线**：`e9ad15beb`（develop）· 工作树干净 · 未 push · R79–R81 共 19 个提交（R79 9 · R80 5 · R81 5）。
+**基线**：`6335ef79f`（develop）· 代码工作树干净（未提交的 4 个 docs 文件即本台账；其余在途文件属并行 Round 83 片）· 未 push · R79–R82 共 26 个提交。
 
-## Round 79（Wave 64+65，已提交）
-主题「失败→降级→恢复」：3 路只读评估 → 8 实现片 + W-9。S1 群消息幂等（迁移 463）· S2 交付回执态 + 幂等重放（迁移 464，审计 `employee_delivery.notice_replay`）· S3 桌面 lost/resync · S4 Web lostReason/readCursor · G 队列真接线 + needsYou stale · H 流内鉴权复核 · I 群聊退避 + seq 缺口回捞 · J 草稿过期一键重生成 · W-9 ui-audit 22→25 页。
+## Round 79–81（已提交，摘要）
+- R79 Wave 64+65「失败→降级→恢复」：3 路只读评估 → 8 实现片 + W-9（群消息幂等 迁移463、交付回执 迁移464、桌面 lost/resync、Web 游标、群聊退避+gap、流内鉴权复核、草稿过期、队列接线+needsYou、ui-audit 22→25 页）。
+- R80 Wave 66 可恢复性一公里：U1 搜索降级结构化 · U2 连接三态 · U3 桌面终态页+审批失败分流 · U4 员工的一天入口。
+- R81 Wave 67 跨端一致+基线归零：V1 桌面读游标 · V2 保险库只读诊断 · V3 清 5 条基线红 · V4 ui-audit interactions · V5 连接指示器窄容器（204 例 0 err / warn 18，baseline 重签）。
 
-## Round 80（Wave 66，已提交）：可恢复性一公里
-U1 分面搜索 `degradations{kind,reason,severity,repair}` + 可重试降级条 · U2 连接三态指示器（去抖 / 3 次封顶转 manualOnly / 手动重试）· U3 桌面 D-6 终态页 + D-7 审批裁决失败分流 · U4 员工的一天入口。
-
-## Round 81（Wave 67，已提交）
+## Round 82（Wave 68，已提交）
 | 片 | 改了什么 | 证据 |
 |---|---|---|
-| V1 | 桌面读游标 `readCursor:number|null`（缺失按未知）+ 单调 ack + 未读徽标（>99→99+）+ main/preload 桥 | desktop 全 0 · employee-desk.selftest 9 |
-| V2 | 凭据保险库只读诊断面（uncertain/blocked 可见，无明文/无交付通道） | credential-vault.selftest 95 checks |
-| V3 | 清 5 条基线红：listChatGroups `skipGlobalToast` + WorkbenchSessionRail 稳定 key（均产品缺陷，未削弱断言） | 定向连跑 3 次 70/70 · 扩面 649/649 |
-| V4 | ui-audit 新页 interactions（新建群 / 成员抽屉 / 回执重放）+ 夹具 | 定向 INTERACTIONS=1 30 cases clean |
-| V5 | 连接指示器窄容器适配（@container ≤700/≤500，重试 icon-only ≥24×24） | 全量 204 例 0 err / warn 18 · baseline 重签 |
+| X1 | 保险库只读 IPC `credential-vault:use-list`（有界 50、truncated/total）+ preload useList + 诊断卡枚举 uncertain/blocked | selftest 95→132 checks |
+| X2 | 群列表轮询退避（复用 chatGroupResilience；已加载后失败保留列表 + 降级提示） | chat-groups 4 files/25 passed |
+| X3 | mentions 降级结构化 degradations? + group-chat 回读回填 replies / repliesOmitted | 5 suites/45 passed · workbench 26 suites/290 |
+| X4 | shell-layout Esc 焦点 flaky → useLayoutEffect（5 连绿）+ lastSyncedAt 接线 | vitest 四目录 648 passed |
+| X5 | 服务端 SSE 命名 heartbeat（保留 : ping）+ Web 只刷新存活时间 | api 5 suites/61 · web 3 files/16 |
 
-## 验收（lead 自跑）
-- desktop `typecheck:renderer` / main+preload tsc / test:main / test:renderer 全 0；admin-web tsc 0；vitest 定向第一次 1 failed / 639 passed、第二次 73 files / 640 passed（1 条 flaky，疑似既有 shell-layout Esc 焦点）。
-- 守卫：migration-symmetry · index-drift · module-cycles(1) · web-type-drift · check-migrations(403，下一可用 1790000000465) · audit-doc(395/89) · i18n units(102) · web lint:i18n · check-docs 10/10。
-- ui-audit：204 cases，err 0，warn 18（全为 desktop 既有 near-misalign 12 + tiny-target 6），selftest 25/25。
+## 验收（lead 自跑，§4.4 第 2 级）
+- api tsc 0；jest agent-event-stream|workbench-mentions|group-chat 106 passed；web tsc 0；vitest 74 files/651 passed；desktop typecheck:renderer / main+preload tsc / test:main / test:renderer 全 0。
+- 守卫全绿：migration-symmetry · index-drift · module-cycles(1) · web-type-drift · check-migrations(403，下一可用 1790000000465) · audit-doc(395/89) · i18n units(102) · web lint:i18n(9519 键) · check-docs 10/10。
+- 提交：2d09f05f4 · c001692dd · 7fe719cfd · b5bbc164a · 6335ef79f（+ 台账 docs 提交）。
 
 ## 未结项（如实）
-- 未跑真 Electron / 真浏览器 / 真 PG；openapi.json / api-types 待活体刷新。
-- 凭据保险库无法枚举全部 uncertain/blocked（缺 listUses 只读 IPC）；群列表轮询未退避；mentions `degradedKinds` 未同型；group-chat DB 回读 replies 为空；U2 `lastSyncedAt` 未接线。
-- `check-enum-drift` 既有红（EMPLOYEE_SESSION_SCHEDULER，builtin-app-manifest.ts:44）；1 条 flaky（shell-layout Esc）；ui-audit 未跑 LOCALE=en / NARROW=1 / STRESS / 全量 INTERACTIONS。
+- 未跑真 PG / 真 Nest / 真 Electron / 真浏览器；openapi.json / api-types 待活体刷新。
+- ui-audit 极端口径（LOCALE=en / DATA=stress / NARROW=1 / SCROLL_SWEEP=1 / EXTENDED=1 / 全量 INTERACTIONS）未跑；baseline 为 204 例 0 err / 18 warn。
+- web `workbenchMentions.ts` 仍丢 degradations；`check-enum-drift` 既有红（EMPLOYEE_SESSION_SCHEDULER）；463/464 无 migration spec；size-caps 存量。
 
-## 下轮第一步（Round 82 · 已派发）
-1. X1 凭据保险库 listUses 只读 IPC + 渲染层枚举 uncertain/blocked
-2. X2 群列表轮询退避（ChatGroupsPage 5s setInterval）
-3. X3 workbench-mentions degradedKinds 同型 + group-chat DB 回读 replies
-4. X4 flaky shell-layout Esc 定位修复 + U2 lastSyncedAt 接线
-后续：openapi 活体刷新 · enum-drift 既有红 · size-caps 存量
+## 下轮第一步（Round 83 · 已派发）
+1. Y1 ui-audit 极端口径全跑（英文 / 压力 / 320 窄屏 / 滚动扫 / 扩展路由 + 交互），真缺陷按写域修，口径问题不改阈值
+2. Y2 web 消费 mentions degradations（api/workbenchMentions.ts 不再丢字段）
+3. Y3 `check-enum-drift` 既有红清零（EMPLOYEE_SESSION_SCHEDULER：TS_TO_PG 或 ALLOWLIST + 理由）
+4. Y4 迁移 463/464 migration spec（对称 + 回填口径断言）
+后续：openapi 活体刷新 · size-caps 存量 · 真 PG/Electron 端到端
 
-## 方法学（R79–R81 新增）
-- 537 服务端已下发 ≠ 客户端已消费（表 → 端点 → 类型 → 客户端读 四道闸）。
-- 538 边界裁决给 file:line，lead 复核后精确扩圈。
-- 539 台账贴近 180KB 预算时压缩最长历史行，原文逐字归档。
-- 540 偏差按「用户看到什么」裁决（终态静默收尾而非 error 帧）。
-- 541 自动恢复要有上限并转人工；「已失效」与「网络失败」必须分流。
-- 542 PI_AI_ERROR 中断后原地 send_message 续跑。
-- 543 基线红先判「测试写法 vs 产品缺陷」：本轮 5 条全是产品缺陷，未削弱断言。
-- 544 修 UI 引入的几何告警必须修掉再重签 baseline，不许把已知回归签进去。
-- 545 ui-audit baseline 要与当前例数一致，否则 diff 产生无关差异。
-- 546 实际路径以 CodeGraph 定位为准（pages/employee-day、hooks/workbench、pages/employee-list）。
+## 方法学（R82 新增）
+- 547 接线会放大既有缺陷：lastSyncedAt 一接上就暴露 `: ping` 是注释（EventSource 不可见）→ 补命名 heartbeat，而不是调大阈值。
+- 548 修 flaky 要找到根因（useEffect 清理晚于 DOM 移除）并留确定性回归用例；复现不出不等于没坏。
+- 549 leak-check 子串误报（readCursorCalls 含 orca）改名规避，不削弱检查。
+- 550 ui-audit baseline 与例数/告警一起重签，且不许把已知回归签进去。
