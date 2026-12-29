@@ -398,6 +398,7 @@ export default {
   'workbench.timeline.copyMarkdown': '复制 Markdown',
   'workbench.timeline.rerun': '重新运行',
   'workbench.timeline.backToBottom': '回到底部',
+  'workbench.timeline.backToLatest': '回到最新',
   'workbench.timeline.backToBottomApproval': '回到底部 · {{count}} 条新动态 · 新审批',
   'workbench.timeline.backToBottomUnread': '回到底部 · {{count}} 条新动态',
   'workbench.timeline.collapse': '收起过程',

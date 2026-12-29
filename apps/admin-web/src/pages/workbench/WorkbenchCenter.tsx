@@ -10,6 +10,7 @@ import { Component, Suspense, lazy, useCallback, useEffect, useId, useLayoutEffe
 import { Button, Popover, Spin, Tooltip } from 'antd';
 import {
   AppstoreOutlined,
+  ArrowDownOutlined,
   BulbOutlined,
   EyeInvisibleOutlined,
   FileSearchOutlined,
@@ -54,7 +55,9 @@ import {
   sendEphemeralMessage,
 } from '../../api/ephemeralAndPrefs';
 import { getErrMsg } from '../../utils/error';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
 import { message } from '../../utils/toast';
+import { isWithinBottomThreshold } from '../../components/workbench/useViewportAutoScroll';
 import type {
   ActiveEphemeralSessionState,
   EphemeralTurnView,
@@ -236,6 +239,8 @@ export default function WorkbenchCenter({
     useState<WorkbenchPersonaEffectiveChange | null>(null);
   const [ephemeralByDefault, setEphemeralByDefault] = useState(false);
   const [starterTab, setStarterTab] = useState<'quick' | 'scenarios'>('quick');
+  const [showBackToLatest, setShowBackToLatest] = useState(false);
+  const backToLatestJumpRef = useRef(false);
   const suggestLabelId = useId();
 
   const resolvedProjectId =
@@ -429,6 +434,82 @@ export default function WorkbenchCenter({
   const handleStructuredLaunchFill = useCallback((generatedPrompt: string) => {
     insertQuote.current?.(generatedPrompt, { replace: true });
   }, []);
+
+  const findTimelineScroller = useCallback((): HTMLDivElement | null => {
+    const root = timelineContainerRef.current;
+    if (!root) return null;
+    return root.querySelector<HTMLDivElement>('.cxwb-timeline-scroll');
+  }, []);
+
+  // 顶锚阅读态入口：用户离开底部时在会话头状态栏给出「回到最新」，不新增悬浮遮挡元素。
+  // 以状态栏 chip 复用现有样式；滚动位置/自动跟随本身由 useViewportAutoScroll 负责。
+  const timelineSessionKey = detail?.sessionId ?? null;
+  const timelineReady = Boolean(detail) && ephemeralSession === null;
+  useEffect(() => {
+    backToLatestJumpRef.current = false;
+    setShowBackToLatest(false);
+    if (!timelineReady) return undefined;
+    let disposed = false;
+    let target: HTMLDivElement | null = null;
+    let rafId: number | null = null;
+    let retryId: number | null = null;
+    const update = () => {
+      rafId = null;
+      if (disposed || !target) return;
+      const nearBottom = isWithinBottomThreshold(target, 48);
+      if (nearBottom) backToLatestJumpRef.current = false;
+      // Smooth scrolling toward the bottom must not re-show the chip mid-flight.
+      setShowBackToLatest(backToLatestJumpRef.current ? false : !nearBottom);
+    };
+    const handleScroll = () => {
+      if (disposed) return;
+      if (typeof requestAnimationFrame === 'function') {
+        if (rafId === null) rafId = requestAnimationFrame(update);
+      } else {
+        update();
+      }
+    };
+    const attach = (attempt: number) => {
+      if (disposed) return;
+      target = findTimelineScroller();
+      if (!target) {
+        if (attempt < 10) {
+          retryId = window.setTimeout(() => attach(attempt + 1), 50);
+        }
+        return;
+      }
+      target.addEventListener('scroll', handleScroll, { passive: true });
+      target.addEventListener('wheel', cancelJump, { passive: true });
+      target.addEventListener('touchstart', cancelJump, { passive: true });
+      update();
+    };
+    const cancelJump = () => {
+      backToLatestJumpRef.current = false;
+    };
+    attach(0);
+    return () => {
+      disposed = true;
+      target?.removeEventListener('scroll', handleScroll);
+      target?.removeEventListener('wheel', cancelJump);
+      target?.removeEventListener('touchstart', cancelJump);
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      if (retryId !== null) window.clearTimeout(retryId);
+    };
+  }, [findTimelineScroller, timelineReady, timelineSessionKey]);
+
+  const handleBackToLatest = useCallback(() => {
+    const target = findTimelineScroller();
+    if (!target) return;
+    backToLatestJumpRef.current = true;
+    if (prefersReducedMotion() || typeof target.scrollTo !== 'function') {
+      target.scrollTop = target.scrollHeight;
+    } else {
+      target.scrollTo({ top: target.scrollHeight, behavior: 'smooth' });
+    }
+    setShowBackToLatest(false);
+  }, [findTimelineScroller]);
 
   const handleUserMessageForked = useCallback(
     (forkedSessionId: string) => {
@@ -909,6 +990,18 @@ export default function WorkbenchCenter({
               {t('workbench.approval.pendingCount', { count: pending.length })}
             </button>
           ) : null}
+          {!isEphemeralActive && detail && showBackToLatest ? (
+            <button
+              type="button"
+              className="cx-chip cxwb-meta-chip"
+              data-testid="workbench-center-back-latest"
+              title={t('workbench.timeline.backToLatest')}
+              onClick={handleBackToLatest}
+            >
+              <ArrowDownOutlined aria-hidden="true" style={{ marginInlineEnd: 4, fontSize: 11 }} />
+              {t('workbench.timeline.backToLatest')}
+            </button>
+          ) : null}
         </div>
 
         <div className="cxwb-center-tools">
@@ -1019,6 +1112,7 @@ export default function WorkbenchCenter({
         ref={timelineContainerRef}
         className="cxwb-center-scroll v4-col-scroll wb-ux-center-timeline"
         data-testid="workbench-center-timeline"
+        data-workbench-scroll-memory="true"
         tabIndex={-1}
       >
         {isEphemeralActive ? (

@@ -422,6 +422,7 @@ export default {
   'workbench.timeline.copyMarkdown': 'Copy Markdown',
   'workbench.timeline.rerun': 'Re-run',
   'workbench.timeline.backToBottom': 'Back to bottom',
+  'workbench.timeline.backToLatest': 'Back to latest',
   'workbench.timeline.backToBottomApproval': 'Back to bottom · {{count}} new · Approval',
   'workbench.timeline.backToBottomUnread': 'Back to bottom · {{count}} new',
   'workbench.timeline.collapse': 'Collapse process',
