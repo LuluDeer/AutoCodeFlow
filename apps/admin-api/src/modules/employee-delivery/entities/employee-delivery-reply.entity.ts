@@ -20,6 +20,24 @@ export type EmployeeDeliveryStatus =
   (typeof EMPLOYEE_DELIVERY_STATUSES)[number];
 
 /**
+ * 回执（外部通道投递）状态。
+ *
+ * 与 `delivery_status` 是**两个事实**，不要合并：
+ *  - `delivery_status`：回推卡片本身是否落库（历史字段，保持兼容）；
+ *  - `notice_status`：卡片的**外部通道**投递事实——群通知是否真的发出去了。
+ *
+ * 只有 `sent` 才能说「已通知到群里」；`pending` = 未知/未尝试；`failed` = 尝试过且失败，
+ * 允许人工重放（POST /api/employee-deliveries/:id/notice/replay）。
+ */
+export const EMPLOYEE_DELIVERY_NOTICE_STATUSES = [
+  "pending",
+  "sent",
+  "failed",
+] as const;
+export type EmployeeDeliveryNoticeStatus =
+  (typeof EMPLOYEE_DELIVERY_NOTICE_STATUSES)[number];
+
+/**
  * 交付回推记录（`employee_delivery_replies`，迁移 1790000000462）。
  *
  * 同一委派单 + 同一来源（source_kind, source_ref）只允许一行（命名唯一约束
@@ -64,6 +82,22 @@ export class EmployeeDeliveryReply {
     default: "delivered",
   })
   deliveryStatus: EmployeeDeliveryStatus;
+
+  @Column({
+    name: "notice_status",
+    type: "varchar",
+    length: 16,
+    default: "pending",
+  })
+  noticeStatus: EmployeeDeliveryNoticeStatus;
+
+  /** 最近一次群回执失败原因（成功/未尝试时为 NULL；有界截断）。 */
+  @Column({ name: "notice_error", type: "text", nullable: true })
+  noticeError: string | null;
+
+  /** 最近一次回执尝试时间（未尝试为 NULL）。 */
+  @Column({ name: "notice_attempted_at", type: "timestamptz", nullable: true })
+  noticeAttemptedAt: Date | null;
 
   @Column({ name: "title", type: "varchar", length: 200 })
   title: string;

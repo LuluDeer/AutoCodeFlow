@@ -13,7 +13,8 @@ import { EmployeeDeliveryController } from "../employee-delivery.controller";
 
 /**
  * Wave 63 · 交付回推控制器元数据断言：类级守卫/角色、`employee-deliveries` 前缀、
- * 两条合同路由（GET /、POST /）与方法级 @Roles（满足 route-authz-matrix / write-guard-coverage）。
+ * 三条合同路由（GET /、POST /、POST /:id/notice/replay）与方法级 @Roles
+ * （满足 route-authz-matrix / write-guard-coverage）。
  */
 describe("EmployeeDeliveryController metadata", () => {
   const proto = EmployeeDeliveryController.prototype as unknown as Record<
@@ -46,7 +47,7 @@ describe("EmployeeDeliveryController metadata", () => {
     );
   });
 
-  it("exposes the two contract routes with method-level roles", () => {
+  it("exposes the three contract routes with method-level roles", () => {
     const routes: Array<{ method: number; path: string }> = [];
     for (const name of methodNames) {
       const fn = proto[name];
@@ -63,16 +64,24 @@ describe("EmployeeDeliveryController metadata", () => {
     const normalized = routes
       .map((r) => `${RequestMethod[r.method]} /${r.path === "/" ? "" : r.path}`)
       .sort();
-    expect(normalized).toEqual(["GET /", "POST /"].sort());
+    expect(normalized).toEqual(
+      ["GET /", "POST /", "POST /:id/notice/replay"].sort(),
+    );
   });
 
   it("declares static routes before any parameter route", () => {
+    let seenParameterRoute = false;
     for (const name of methodNames) {
       const fn = proto[name];
       if (typeof fn !== "function") continue;
       const path = Reflect.getMetadata(PATH_METADATA, fn) as string | undefined;
       if (path === undefined) continue;
-      expect(path.includes(":")).toBe(false);
+      const isParameterRoute = path.includes(":");
+      if (isParameterRoute) {
+        seenParameterRoute = true;
+      } else {
+        expect(seenParameterRoute).toBe(false);
+      }
     }
   });
 });

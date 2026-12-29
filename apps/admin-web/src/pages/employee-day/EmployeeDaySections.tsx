@@ -5,7 +5,7 @@
  * 「已降级」标记（data-testid=employee-day-degraded-<block>），不隐藏卡片本身。
  */
 import type { ReactNode } from 'react';
-import { Card, Progress, Tag } from 'antd';
+import { Button, Card, Progress, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { formatDateTime } from '../../utils/timeFormat';
@@ -260,12 +260,31 @@ export function EmployeeDayApprovalsCard({
   );
 }
 
+/** 群回执状态（pending | sent | failed）→ 本地化标签；null 返回 null，未知值原样回显。 */
+function noticeStatusLabel(t: (key: string) => string, status: string | null): string | null {
+  if (!status) return null;
+  switch (status) {
+    case 'pending':
+      return t('employeeDay.deliveries.notice.pending');
+    case 'sent':
+      return t('employeeDay.deliveries.notice.sent');
+    case 'failed':
+      return t('employeeDay.deliveries.notice.failed');
+    default:
+      return status;
+  }
+}
+
 export function EmployeeDayDeliveriesCard({
   deliveries,
   degraded,
+  onReplayNotice,
+  replayingId,
 }: {
   deliveries: EmployeeDayDeliverySummary[];
   degraded: boolean;
+  onReplayNotice?: (deliveryId: string) => void;
+  replayingId?: string | null;
 }) {
   const { t } = useTranslation();
   return (
@@ -276,6 +295,8 @@ export function EmployeeDayDeliveriesCard({
         <ul className="acf-ed-list">
           {deliveries.map((delivery: EmployeeDayDeliverySummary) => {
             const statusLabel = deliveryStatusLabel(t, delivery.deliveryStatus);
+            const notice = delivery.notice ?? null;
+            const noticeLabel = noticeStatusLabel(t, notice?.status ?? null);
             return (
               <li
                 className="acf-ed-list-item"
@@ -289,10 +310,44 @@ export function EmployeeDayDeliveriesCard({
                       {statusLabel}
                     </Tag>
                   ) : null}
+                  {notice && noticeLabel ? (
+                    <Tag
+                      color={
+                        notice.status === 'failed'
+                          ? 'error'
+                          : notice.status === 'sent'
+                            ? 'success'
+                            : 'warning'
+                      }
+                      data-testid={`employee-day-delivery-notice-${delivery.id}`}
+                    >
+                      {noticeLabel}
+                    </Tag>
+                  ) : null}
                   {delivery.createdAt ? <span>{formatDateTime(delivery.createdAt)}</span> : null}
                 </span>
                 {delivery.summary ? (
                   <span className="acf-ed-item-summary">{delivery.summary}</span>
+                ) : null}
+                {notice?.status === 'failed' ? (
+                  <>
+                    <span
+                      className="acf-ed-item-summary"
+                      data-testid={`employee-day-delivery-notice-error-${delivery.id}`}
+                    >
+                      {notice.error ?? t('employeeDay.deliveries.notice.unknownError')}
+                    </span>
+                    {onReplayNotice ? (
+                      <Button
+                        size="small"
+                        loading={replayingId === delivery.id}
+                        data-testid={`employee-day-delivery-replay-${delivery.id}`}
+                        onClick={() => onReplayNotice(delivery.id)}
+                      >
+                        {t('employeeDay.deliveries.notice.replay')}
+                      </Button>
+                    ) : null}
+                  </>
                 ) : null}
               </li>
             );

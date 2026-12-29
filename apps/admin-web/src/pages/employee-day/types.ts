@@ -64,6 +64,17 @@ export interface EmployeeDayDeliverySummary {
   deliveryStatus: string | null;
   summary: string | null;
   createdAt: string | null;
+  /**
+   * 群回执状态（由 GET /api/employee-deliveries 合并进来；day 聚合本身不含）。
+   * 缺失 = 该条不是交付回推记录（例如 turn deliverable）或回执读面不可用。
+   */
+  notice?: EmployeeDayDeliveryNotice | null;
+}
+
+export interface EmployeeDayDeliveryNotice {
+  status: string;
+  error: string | null;
+  attemptedAt: string | null;
 }
 
 export interface EmployeeDayCapabilityHealth {
@@ -172,7 +183,38 @@ function normalizeDelivery(raw: UnknownRecord): EmployeeDayDeliverySummary {
     deliveryStatus: asNullableString(raw.deliveryStatus),
     summary: asNullableString(raw.summary),
     createdAt: asNullableString(raw.createdAt),
+    notice: normalizeDeliveryNotice(raw.notice),
   };
+}
+
+function normalizeDeliveryNotice(raw: unknown): EmployeeDayDeliveryNotice | null {
+  const record = asRecord(raw);
+  const status = asNullableString(record.status);
+  if (!status) return null;
+  return {
+    status,
+    error: asNullableString(record.error),
+    attemptedAt: asNullableString(record.attemptedAt),
+  };
+}
+
+/** 把 GET /api/employee-deliveries 的列表收敛成 deliveryId → 回执状态 的映射。 */
+export function normalizeDeliveryNoticeMap(
+  raw: unknown,
+): Record<string, EmployeeDayDeliveryNotice> {
+  const root = asRecord(raw);
+  const out: Record<string, EmployeeDayDeliveryNotice> = {};
+  for (const item of asRecordArray(root.items)) {
+    const id = asString(item.id);
+    const status = asNullableString(item.noticeStatus);
+    if (!id || !status) continue;
+    out[id] = {
+      status,
+      error: asNullableString(item.noticeError),
+      attemptedAt: asNullableString(item.noticeAttemptedAt),
+    };
+  }
+  return out;
 }
 
 /** 把 GET /employee-desk/:employeeId/day 的未知响应收敛为完整结构。 */

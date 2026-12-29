@@ -30,3 +30,28 @@ export function fetchEmployeeDay(employeeId: string, signal?: AbortSignal): Prom
     signal ? { signal } : undefined,
   );
 }
+
+/**
+ * GET /api/employee-deliveries — 交付回推读面（回执状态）。
+ *
+ * 「员工的一天」的 deliveries 是聚合读面，本身不带回执态；页面用本接口把
+ * deliveryId → noticeStatus 合并进去。读失败是**软失败**：回执行不显示，
+ * 不影响员工的一天主体。
+ */
+export function listDeliveryNoticeStates(signal?: AbortSignal): Promise<unknown> {
+  return client.get<unknown>('/employee-deliveries', {
+    params: { limit: 50 },
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * POST /api/employee-deliveries/:id/notice/replay — 幂等重放一次失败的群回执。
+ * 已 sent 的行返回 duplicated=true 且不会再发群消息。
+ */
+export function replayDeliveryNotice(id: string): Promise<unknown> {
+  return client.post<unknown>(
+    `/employee-deliveries/${encodeURIComponent(id)}/notice/replay`,
+    {},
+  );
+}

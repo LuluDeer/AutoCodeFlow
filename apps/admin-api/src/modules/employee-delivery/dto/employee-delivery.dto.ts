@@ -15,8 +15,10 @@ import {
 
 import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import {
+  EMPLOYEE_DELIVERY_NOTICE_STATUSES,
   EMPLOYEE_DELIVERY_SOURCE_KINDS,
   EMPLOYEE_DELIVERY_STATUSES,
+  type EmployeeDeliveryNoticeStatus,
   type EmployeeDeliverySourceKind,
   type EmployeeDeliveryStatus,
 } from "../entities/employee-delivery-reply.entity";
@@ -173,6 +175,26 @@ export class EmployeeDeliveryReplyDto {
   @ApiProperty({ enum: EMPLOYEE_DELIVERY_STATUSES })
   deliveryStatus: EmployeeDeliveryStatus;
 
+  @ApiProperty({
+    enum: EMPLOYEE_DELIVERY_NOTICE_STATUSES,
+    description:
+      "群回执状态：pending = 未尝试/未知；sent = 已写入来源会话；failed = 尝试失败，可重放",
+  })
+  noticeStatus: EmployeeDeliveryNoticeStatus;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "最近一次回执失败原因（成功/未尝试为 null）",
+  })
+  noticeError: string | null;
+
+  @ApiPropertyOptional({
+    format: "date-time",
+    nullable: true,
+    description: "最近一次回执尝试时间（未尝试为 null）",
+  })
+  noticeAttemptedAt: string | null;
+
   @ApiProperty()
   title: string;
 
@@ -203,4 +225,19 @@ export class CreateEmployeeDeliveryReplyResponseDto {
 export class EmployeeDeliveryReplyListDto {
   @ApiProperty({ type: [EmployeeDeliveryReplyDto] })
   items: EmployeeDeliveryReplyDto[];
+}
+
+/** POST /api/employee-deliveries/:id/notice/replay 的响应（与回推同形）。 */
+export class ReplayEmployeeDeliveryNoticeResponseDto {
+  @ApiProperty({ type: EmployeeDeliveryReplyDto })
+  reply: EmployeeDeliveryReplyDto;
+
+  @ApiPropertyOptional({ format: "uuid", nullable: true })
+  messageId: string | null;
+
+  @ApiProperty({
+    description:
+      "true = 回执已处于 sent 或并发重放已抢先完成，本次未再发群消息",
+  })
+  duplicated: boolean;
 }

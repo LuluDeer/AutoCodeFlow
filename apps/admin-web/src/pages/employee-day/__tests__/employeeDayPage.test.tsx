@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import i18n from '../../../i18n';
@@ -10,6 +10,8 @@ import { normalizeEmployeeDay, type EmployeeDay } from '../types';
 
 const mocks = vi.hoisted(() => ({
   fetchEmployeeDay: vi.fn(),
+  listDeliveryNoticeStates: vi.fn(),
+  replayDeliveryNotice: vi.fn(),
 }));
 
 vi.mock('../../../api/employeeDay', () => mocks);
@@ -116,6 +118,8 @@ describe('EmployeeDayPage', () => {
     vi.clearAllMocks();
     await i18n.changeLanguage('zh');
     mocks.fetchEmployeeDay.mockResolvedValue(DAY);
+    mocks.listDeliveryNoticeStates.mockResolvedValue({ items: [] });
+    mocks.replayDeliveryNotice.mockResolvedValue({ reply: {}, messageId: 'm-1', duplicated: false });
   });
 
   afterEach(() => {
@@ -253,5 +257,70 @@ describe('EmployeeDayPage', () => {
     expect(partial.workItems.recent[0]?.priority).toBe(2);
     expect(partial.approvals.recent[0]?.source).toBe('agent_approval');
     expect(partial.degraded).toEqual(['cost']);
+  });
+
+  it('shows the group notice failure reason and replays it on demand', async () => {
+    mocks.listDeliveryNoticeStates
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 'del-1',
+            noticeStatus: 'failed',
+            noticeError: 'group chat down',
+            noticeAttemptedAt: '2026-12-29T03:00:01.000Z',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 'del-1',
+            noticeStatus: 'sent',
+            noticeError: null,
+            noticeAttemptedAt: '2026-12-29T03:05:00.000Z',
+          },
+        ],
+      });
+    renderPage();
+
+    const badge = await screen.findByTestId('employee-day-delivery-notice-del-1');
+    expect(badge.textContent).toBe('群回执失败');
+    expect(screen.getByTestId('employee-day-delivery-notice-error-del-1').textContent).toContain(
+      'group chat down',
+    );
+
+    fireEvent.click(screen.getByTestId('employee-day-delivery-replay-del-1'));
+    await waitFor(() => expect(mocks.replayDeliveryNotice).toHaveBeenCalledWith('del-1'));
+    await waitFor(() =>
+      expect(screen.getByTestId('employee-day-delivery-notice-del-1').textContent).toBe(
+        '群回执已送达',
+      ),
+    );
+    expect(screen.queryByTestId('employee-day-delivery-replay-del-1')).toBeNull();
+  });
+
+  it('keeps the page usable when the notice lookup fails (soft failure)', async () => {
+    mocks.listDeliveryNoticeStates.mockRejectedValueOnce(new Error('notice read failed'));
+    renderPage();
+
+    expect(await screen.findByTestId('employee-day-section-deliveries')).toBeTruthy();
+    expect(screen.getByTestId('employee-day-delivery-del-1').textContent).toContain('巡检报告');
+    expect(screen.queryByTestId('employee-day-delivery-notice-del-1')).toBeNull();
+    expect(screen.queryByTestId('employee-day-delivery-replay-del-1')).toBeNull();
+  });
+
+  it('surfaces a replay failure with a retry action', async () => {
+    mocks.listDeliveryNoticeStates.mockResolvedValue({
+      items: [{ id: 'del-1', noticeStatus: 'failed', noticeError: 'group chat down' }],
+    });
+    mocks.replayDeliveryNotice.mockRejectedValueOnce(new Error('replay failed'));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('employee-day-delivery-replay-del-1'));
+    expect(await screen.findByTestId('employee-day-delivery-replay-error')).toBeTruthy();
+
+    mocks.replayDeliveryNotice.mockResolvedValueOnce({ duplicated: false });
+    fireEvent.click(screen.getByTestId('employee-day-delivery-replay-retry'));
+    await waitFor(() => expect(mocks.replayDeliveryNotice).toHaveBeenCalledTimes(2));
   });
 });

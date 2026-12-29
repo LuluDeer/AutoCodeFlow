@@ -11,7 +11,11 @@ import { MessageOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { fetchEmployeeDay } from '../../api/employeeDay';
+import {
+  fetchEmployeeDay,
+  listDeliveryNoticeStates,
+  replayDeliveryNotice,
+} from '../../api/employeeDay';
 import PageHeader from '../../components/PageHeader';
 import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
@@ -27,7 +31,12 @@ import {
   EmployeeDayPresenceCard,
   EmployeeDayWorkItemsCard,
 } from './EmployeeDaySections';
-import { normalizeEmployeeDay, type EmployeeDay } from './types';
+import {
+  normalizeDeliveryNoticeMap,
+  normalizeEmployeeDay,
+  type EmployeeDay,
+  type EmployeeDayDeliveryNotice,
+} from './types';
 import './employee-day.css';
 
 export default function EmployeeDayPage() {
@@ -38,7 +47,26 @@ export default function EmployeeDayPage() {
   const [day, setDay] = useState<EmployeeDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const [noticeByDelivery, setNoticeByDelivery] = useState<
+    Record<string, EmployeeDayDeliveryNotice>
+  >({});
+  const [replayTarget, setReplayTarget] = useState<string | null>(null);
+  const [replayingId, setReplayingId] = useState<string | null>(null);
+  const [replayError, setReplayError] = useState<unknown>(null);
   const seqRef = useRef(0);
+
+  /**
+   * 交付回执是「增强信息」：读失败只意味着回执行暂时不显示，
+   * 不得把员工的一天主体拖成错误页（软失败）。
+   */
+  const loadNotices = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const raw = await listDeliveryNoticeStates(signal);
+      setNoticeByDelivery(normalizeDeliveryNoticeMap(raw));
+    } catch {
+      setNoticeByDelivery({});
+    }
+  }, []);
 
   const load = useCallback(
     (signal?: AbortSignal) => {
@@ -51,6 +79,7 @@ export default function EmployeeDayPage() {
       const seq = ++seqRef.current;
       setLoading(true);
       setError(null);
+      void loadNotices(signal);
       fetchEmployeeDay(employeeId, signal)
         .then((raw) => {
           if (seq !== seqRef.current) return;
@@ -64,7 +93,24 @@ export default function EmployeeDayPage() {
           setLoading(false);
         });
     },
-    [employeeId],
+    [employeeId, loadNotices],
+  );
+
+  const handleReplayNotice = useCallback(
+    async (deliveryId: string) => {
+      setReplayTarget(deliveryId);
+      setReplayingId(deliveryId);
+      setReplayError(null);
+      try {
+        await replayDeliveryNotice(deliveryId);
+        await loadNotices();
+      } catch (err) {
+        setReplayError(err);
+      } finally {
+        setReplayingId(null);
+      }
+    },
+    [loadNotices],
   );
 
   useEffect(() => {
@@ -92,6 +138,10 @@ export default function EmployeeDayPage() {
 
   const degraded = new Set(day?.degraded ?? []);
   const isDegraded = (block: string) => degraded.has(block);
+  const deliveries = (day?.deliveries ?? []).map((delivery) => ({
+    ...delivery,
+    notice: noticeByDelivery[delivery.id] ?? delivery.notice ?? null,
+  }));
 
   return (
     <PageCanvas testId="employee-day-page">
@@ -172,6 +222,27 @@ export default function EmployeeDayPage() {
               }
             />
           ) : null}
+          {replayError ? (
+            <Alert
+              type="error"
+              showIcon
+              data-testid="employee-day-delivery-replay-error"
+              title={t('employeeDay.deliveries.notice.replayError')}
+              action={
+                replayTarget ? (
+                  <Button
+                    size="small"
+                    data-testid="employee-day-delivery-replay-retry"
+                    onClick={() => {
+                      void handleReplayNotice(replayTarget);
+                    }}
+                  >
+                    {t('employeeDay.actions.retry')}
+                  </Button>
+                ) : null
+              }
+            />
+          ) : null}
           <div className="acf-ed-grid">
             <EmployeeDayEmployeeCard employee={day.employee} degraded={isDegraded('employee')} />
             <EmployeeDayPresenceCard presence={day.presence} degraded={isDegraded('presence')} />
@@ -184,8 +255,12 @@ export default function EmployeeDayPage() {
               degraded={isDegraded('approvals')}
             />
             <EmployeeDayDeliveriesCard
-              deliveries={day.deliveries}
+              deliveries={deliveries}
               degraded={isDegraded('deliveries')}
+              onReplayNotice={(deliveryId) => {
+                void handleReplayNotice(deliveryId);
+              }}
+              replayingId={replayingId}
             />
             <EmployeeDayCapabilityCard
               health={day.capabilityHealth}

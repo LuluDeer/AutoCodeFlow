@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
-import { In, IsNull, type FindOptionsWhere, type Repository } from "typeorm";
+import { In, type FindOptionsWhere, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -23,13 +23,17 @@ import {
   type EmployeeDeliveryReplyDto,
   type EmployeeDeliveryReplyListDto,
   type ListEmployeeDeliveryRepliesQueryDto,
+  type ReplayEmployeeDeliveryNoticeResponseDto,
 } from "./dto/employee-delivery.dto";
 import {
   buildDeliveryNoticeContent,
   readDeliverySource,
   type DelegationDeliverySource,
 } from "./employee-delivery.util";
-import { EmployeeDeliveryReply } from "./entities/employee-delivery-reply.entity";
+import {
+  EmployeeDeliveryReply,
+  type EmployeeDeliveryNoticeStatus,
+} from "./entities/employee-delivery-reply.entity";
 
 export const EMPLOYEE_DELIVERY_AUDIT_RESOURCE = "employee_delivery" as const;
 export const EMPLOYEE_DELIVERY_REPLY_AUDIT_ACTION =
@@ -40,6 +44,14 @@ const UUID_RE =
 const MAX_LIST_SCAN_MULTIPLIER = 4;
 const MAX_LIST_SCAN = 200;
 const MAX_SUMMARY_LENGTH = 4000;
+const MAX_NOTICE_ERROR_LENGTH = 500;
+
+/** 一次回执尝试的收敛结果（永不抛错：失败也是数据）。 */
+interface NoticeOutcome {
+  status: Extract<EmployeeDeliveryNoticeStatus, "sent" | "failed">;
+  messageId: string | null;
+  error: string | null;
+}
 
 /**
  * Wave 63 · 交付回推服务：委派单 → 来源会话（群聊 / 员工会话）的交付卡片回推。
@@ -146,18 +158,12 @@ export class EmployeeDeliveryService {
         detail: "Delivery reply already exists for this delegation source",
       });
     }
-    const messageId = await this.deliverGroupNotice(saved);
-    if (messageId) {
-      await this.replies.update(
-        { id: saved.id, replyMessageId: IsNull() },
-        { replyMessageId: messageId },
-      );
-      saved.replyMessageId = messageId;
-    }
+    const outcome = await this.attemptNotice(saved);
+    await this.persistNoticeOutcome(saved, outcome);
     await this.writeAudit(saved, user, false);
     return {
       reply: this.toDto(saved),
-      messageId: saved.replyMessageId ?? null,
+      messageId: outcome.messageId,
       duplicated: false,
     };
   }
@@ -191,20 +197,79 @@ export class EmployeeDeliveryService {
         deliverableIds: undefined,
       });
       if (!saved) return;
-      const messageId = await this.deliverGroupNotice(saved);
-      if (messageId) {
-        await this.replies.update(
-          { id: saved.id, replyMessageId: IsNull() },
-          { replyMessageId: messageId },
-        );
-        saved.replyMessageId = messageId;
-      }
+      const outcome = await this.attemptNotice(saved);
+      await this.persistNoticeOutcome(saved, outcome);
       await this.writeAudit(saved, null, true);
     } catch (err) {
       this.logger.warn(
         `auto delivery reply failed (fail-open) id=${delegationId}: ${this.errorMessage(err)}`,
       );
     }
+  }
+
+  /**
+   * 人工重放一次群回执（幂等）。
+   *
+   * 只对 chat_group 来源、且 notice_status ∈ {pending, failed} 的行可重放：
+   *  - 已 sent ⇒ duplicated=true，不再发第二条群消息；
+   *  - 并发重放用条件 UPDATE 抢占（pending/failed → pending），抢输的返回 409；
+   *  - 结果无论成败都落库（sent + replyMessageId / failed + 原因），
+   *    同一条 delivery 永远只有一行，不会因为重放多出记录。
+   */
+  async replayNotice(
+    user: AuthUser,
+    replyId: string,
+  ): Promise<ReplayEmployeeDeliveryNoticeResponseDto> {
+    const row = await this.replies.findOne({ where: { id: replyId } });
+    const delegation = row
+      ? await this.delegations.findOne({ where: { id: row.delegationId } })
+      : null;
+    if (!row || !delegation || !(await this.isVisible(delegation, user))) {
+      throw new AppError(ErrorCode.STATUS_NOT_FOUND, {
+        detail: "Delivery reply not found or not visible",
+      });
+    }
+    if (row.sourceKind !== "chat_group") {
+      throw new AppError(ErrorCode.STATUS_CONFLICT, {
+        detail: "Delivery reply source has no group notice channel",
+      });
+    }
+    if (row.noticeStatus === "sent") {
+      return {
+        reply: this.toDto(row),
+        messageId: row.replyMessageId ?? null,
+        duplicated: true,
+      };
+    }
+    const claimed = await this.replies.update(
+      { id: row.id, noticeStatus: In(["pending", "failed"]) },
+      {
+        noticeStatus: "pending",
+        noticeError: null,
+        noticeAttemptedAt: new Date(),
+      },
+    );
+    if (!claimed || claimed.affected === 0) {
+      const raced = await this.replies.findOne({ where: { id: row.id } });
+      if (raced && raced.noticeStatus === "sent") {
+        return {
+          reply: this.toDto(raced),
+          messageId: raced.replyMessageId ?? null,
+          duplicated: true,
+        };
+      }
+      throw new AppError(ErrorCode.STATUS_CONFLICT, {
+        detail: "Delivery notice replay already in progress",
+      });
+    }
+    const outcome = await this.attemptNotice(row);
+    await this.persistNoticeOutcome(row, outcome);
+    await this.writeAudit(row, user, false, "employee_delivery.notice_replay");
+    return {
+      reply: this.toDto(row),
+      messageId: outcome.messageId,
+      duplicated: false,
+    };
   }
 
   // ─── Internals ───────────────────────────────────────────────────────────
@@ -227,6 +292,10 @@ export class EmployeeDeliveryService {
       requestedByUserId: input.requestedByUserId,
       replyMessageId: null,
       deliveryStatus: "delivered",
+      noticeStatus:
+        input.source.sourceKind === "chat_group" ? "pending" : "sent",
+      noticeError: null,
+      noticeAttemptedAt: null,
       title: this.buildTitle(input.delegation.title),
       summary: input.summary,
       deliverableIds: this.normalizeDeliverableIds(
@@ -244,11 +313,26 @@ export class EmployeeDeliveryService {
     }
   }
 
-  private async deliverGroupNotice(
+  /**
+   * 尝试把交付卡片写进来源会话（永不抛错：失败收敛成 failed + 原因）。
+   *
+   * 与旧实现的差别：旧实现失败只 warn 并返回 null，调用方仍把行留在
+   * delivered —— 界面上「已交付」但群里什么都没有。现在失败是一个**可查询的事实**，
+   * 并且可以经 replayNotice 幂等重放。
+   */
+  private async attemptNotice(
     reply: EmployeeDeliveryReply,
-  ): Promise<string | null> {
-    if (reply.sourceKind !== "chat_group") return null;
-    if (!this.groupChat) return null;
+  ): Promise<NoticeOutcome> {
+    if (reply.sourceKind !== "chat_group") {
+      return { status: "sent", messageId: null, error: null };
+    }
+    if (!this.groupChat) {
+      return {
+        status: "failed",
+        messageId: null,
+        error: "group chat service unavailable",
+      };
+    }
     const deliverableCount = Array.isArray(reply.deliverableIds)
       ? reply.deliverableIds.length
       : 0;
@@ -267,13 +351,37 @@ export class EmployeeDeliveryService {
         content,
         mentionedMemberKeys: mentioned,
       });
-      return message?.id ?? null;
+      const messageId = message?.id ?? null;
+      if (!messageId) {
+        return {
+          status: "failed",
+          messageId: null,
+          error: "group chat returned no message id",
+        };
+      }
+      return { status: "sent", messageId, error: null };
     } catch (err) {
-      this.logger.warn(
-        `delivery group notice failed (fail-open) reply=${reply.id}: ${this.errorMessage(err)}`,
-      );
-      return null;
+      return {
+        status: "failed",
+        messageId: null,
+        error: this.noticeErrorText(err),
+      };
     }
+  }
+
+  /** 把回执结果写回行：成功才写 replyMessageId；失败保留原值并记录原因。 */
+  private async persistNoticeOutcome(
+    reply: EmployeeDeliveryReply,
+    outcome: NoticeOutcome,
+  ): Promise<void> {
+    const patch: Partial<EmployeeDeliveryReply> = {
+      noticeStatus: outcome.status,
+      noticeError: outcome.error,
+      noticeAttemptedAt: new Date(),
+    };
+    if (outcome.messageId) patch.replyMessageId = outcome.messageId;
+    await this.replies.update({ id: reply.id }, patch);
+    Object.assign(reply, patch);
   }
 
   private async findExisting(
@@ -389,6 +497,12 @@ export class EmployeeDeliveryService {
       requestedByUserId: row.requestedByUserId ?? null,
       replyMessageId: row.replyMessageId ?? null,
       deliveryStatus: row.deliveryStatus,
+      noticeStatus: (row.noticeStatus ??
+        "pending") as EmployeeDeliveryNoticeStatus,
+      noticeError: row.noticeError ?? null,
+      noticeAttemptedAt: row.noticeAttemptedAt
+        ? this.toIso(row.noticeAttemptedAt)
+        : null,
       title: row.title,
       summary: row.summary ?? null,
       deliverableIds: Array.isArray(row.deliverableIds)
@@ -411,13 +525,14 @@ export class EmployeeDeliveryService {
     reply: EmployeeDeliveryReply,
     actor: AuthUser | null,
     auto: boolean,
+    action: string = EMPLOYEE_DELIVERY_REPLY_AUDIT_ACTION,
   ): Promise<void> {
     if (!this.audit) return;
     try {
       await this.audit.log({
         userId: actor?.id,
         username: actor?.username ?? "system:employee_delivery",
-        action: "employee_delivery.reply",
+        action,
         resource: EMPLOYEE_DELIVERY_AUDIT_RESOURCE,
         resourceId: reply.id,
         detail: {
@@ -425,6 +540,8 @@ export class EmployeeDeliveryService {
           sourceKind: reply.sourceKind,
           sourceRef: reply.sourceRef,
           replyMessageId: reply.replyMessageId ?? null,
+          noticeStatus: reply.noticeStatus ?? null,
+          noticeError: reply.noticeError ?? null,
           deliverableCount: Array.isArray(reply.deliverableIds)
             ? reply.deliverableIds.length
             : 0,
@@ -441,5 +558,11 @@ export class EmployeeDeliveryService {
 
   private errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
+  }
+
+  /** 回执失败原因脱敏/有界化：压空白 + 截断，避免把超长堆栈写进表。 */
+  private noticeErrorText(err: unknown): string {
+    const raw = this.errorMessage(err).replace(/\s+/g, " ").trim();
+    return (raw || "unknown error").slice(0, MAX_NOTICE_ERROR_LENGTH);
   }
 }

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -7,6 +17,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -14,6 +25,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { AppError } from "../../common/errors/app-error";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
   isApiKeyUser,
   type AuthUser,
@@ -25,6 +37,7 @@ import {
   CreateEmployeeDeliveryReplyResponseDto,
   EmployeeDeliveryReplyListDto,
   ListEmployeeDeliveryRepliesQueryDto,
+  ReplayEmployeeDeliveryNoticeResponseDto,
 } from "./dto/employee-delivery.dto";
 import { EmployeeDeliveryService } from "./employee-delivery.service";
 
@@ -77,6 +90,30 @@ export class EmployeeDeliveryController {
     @CurrentUser() user?: RequestUser,
   ): Promise<CreateEmployeeDeliveryReplyResponseDto> {
     return this.deliveries.create(this.requireHuman(user), dto);
+  }
+
+  @Post(":id/notice/replay")
+  @Roles(UserRole.ADMIN, UserRole.USER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Replay a failed delivery group notice idempotently",
+    description:
+      "Only chat_group sources with noticeStatus pending/failed can be replayed. A reply already in sent state returns duplicated=true without posting another group message; concurrent replays are serialized by a conditional status claim (409 while in progress).",
+  })
+  @ApiParam({ name: "id", format: "uuid", description: "Delivery reply UUID" })
+  @ApiOkResponse({ type: ReplayEmployeeDeliveryNoticeResponseDto })
+  @ApiNotFoundResponse({
+    description: "Delivery reply not found or not visible",
+  })
+  @ApiConflictResponse({
+    description:
+      "Source has no group notice channel, or replay already in progress",
+  })
+  replayNotice(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<ReplayEmployeeDeliveryNoticeResponseDto> {
+    return this.deliveries.replayNotice(this.requireHuman(user), id);
   }
 
   private requireHuman(user: RequestUser | undefined): AuthUser {
