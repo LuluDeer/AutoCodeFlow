@@ -1,6 +1,6 @@
 # 开发计划任务认领板
 
-> **受众**：多会话并行开发时认领任务的 agent / 维护者 · **状态**：内部 · **最后更新**：2026-12-27（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
+> **受众**：多会话并行开发时认领任务的 agent / 维护者 · **状态**：内部 · **最后更新**：2026-12-29（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
 > 配套文档：[DEVELOPMENT-PLAN-2026-10.md](archive/plans/development-plan-2026-10.md)（2026-10 历史开发计划，已归档——N-01~N-13 注册表 + 轮 27-30 建议）+ [DEVELOPMENT-PLAN-2026-09H2.md](archive/plans/development-plan-2026-09h2.md)（上期 H2 计划，任务池已于 2026-09-27 全部清偿）+ [DEVELOPMENT-PLAN-2026-09.md](archive/plans/development-plan-2026-09.md)（更早）
 > **历史认领表与任务池已归档（2026-12-24）**：2026-09 ~ 2026-10 的认领状态总表与各批次任务池见 [archive/plans/plan-claims-boards-2026-11.md](archive/plans/plan-claims-boards-2026-11.md)（原文逐字保留、只重写相对链接）。本文件现只保留常设的**迁移时间戳分配表**（`scripts/check-migrations.mjs` 解析）与目录 / 变更日志 / 分轮记录；下文「规则」是历史认领流程的原始约定。
 >
@@ -430,19 +430,16 @@
 | 1790000000452 | AddAutomationRules | AutomationRulesModule | Wave 58 事件驱动自动化规则引擎：新建 `automation_event_rules` 与 `automation_rule_evaluations` 两表（来源/模式匹配条件、冷却去重窗口、沙箱动作与求值审计流水）；up/down 全 IF [NOT] EXISTS 逆序对称（下一可用时间戳：`1790000000453`） |
 | 1790000000453 | AddApplicationShares | ApplicationModule | 应用成员分享表 `application_shares`（application_id/user_id 唯一、viewer/editor 角色、索引全在 DDL）；up/down 全 IF [NOT] EXISTS 逆序对称 |
 | 1790000000454 | AddAgentApprovalModifiedArgs | AgentModule | Wave 59 审批行内改参：`agent_approvals` 增 nullable jsonb `modifiedArgs` 列（批准时生效参数快照，与条件 UPDATE 同写、审计前后脱敏摘要）；up/down IF [NOT] EXISTS 逆序对称、无新索引（下一可用时间戳：`1790000000455`） |
+| 1790000000455 | AddRoundtableDelegationLinks | RoundtableModule | Wave 59 圆桌决议 actionItem → 待受理委派闭环：`employee_delegations` 增可空 `roundtable_project_id`/`roundtable_room_id`/`roundtable_turn_id`/`roundtable_action_item_id` 与部分唯一约束 `uq_employee_delegations_roundtable_action_item`（项目空值按 `NULLS NOT DISTINCT` 参与幂等）；up/down 逆序对称 |
+| 1790000000456 | AddPersonalAutomationEmployeeSession | PersonalAutomationsModule | Wave 59 员工定时回流：`personal_automations` 增可空 uuid `employee_session_id` + CHECK 仅 `triggerType='schedule'` 可绑定 + `idx_personal_automations_employee_session`；复用既有 `claimDueSchedules`，到期把 `triggerConfig.prompt` 送回原会话不新建会话；up/down 对称（下一可用时间戳：`1790000000457`） |
+| 1790000000457 | AddAgentSessionReadCursors | AgentModule | Wave 60 会话级 read-cursor：agent_session_read_cursors（PK (session_id, subject_key)、CHECK 非负）；synced.readCursor + GET/POST read-cursor；up/down 对称 |
+| 1790000000458 | AddBuiltinAppOperations | PersonalAutomationsModule | Wave 60 预装 App 绑定：builtin_app_operations + 部分唯一 applied_revision；up/down 对称 |
+| 1790000000459 | AddClosureOperations | DataRetentionModule | Wave 60 受控销毁：closure_operations + memory/kb_docs/task_executions 已退役主体写入栅栏（P0001）；up/down 对称 |
+| 1790000000460 | AddRoundtableSeatListening | RoundtableModule | Wave 61 群席位：roundtable_participants 增 listen_mode / notification_level + CHECK；up/down 对称幂等（下一可用 1790000000461） |
+| 1790000000461 | AddChatGroups | GroupChatModule | Wave 62 群聊 MVP：chat_groups / chat_group_members / chat_group_messages + 命名约束/索引；up/down 对称幂等（下一可用 1790000000462） |
+
 
 ## 变更日志
 
-- 2026-12-27：2026-10 历史对照调研批次表迁出归档 → [archive/plans/plan-claims-oss-batch-2026-10.md](archive/plans/plan-claims-oss-batch-2026-10.md)（保持主文件 < 180KB 体积预算，保留全部迁移时间戳分配行）。
-- 2026-12-24：认领状态总表与 2026-09~10 各批次任务池迁出 → [archive/plans/plan-claims-boards-2026-11.md](archive/plans/plan-claims-boards-2026-11.md)（主文件 604KB → 见 git 提交）。
-
-> **2026-11-20 及更早的 322 条记录已归档**：
-> [archive/plans/plan-claims-changelog-2026-11.md](archive/plans/plan-claims-changelog-2026-11.md)
-> （历史快照，仅供追溯）。新轮次的收口记录写入 [AGENT_HANDOFF.md](AGENT_HANDOFF.md)；
-> 本段保留最近变更，不再无限增长。
-
-## 分轮记录
-
-2026-11-04 及更早的分轮详细记录已归档：
-[archive/plans/plan-claims-changelog-2026-11.md](archive/plans/plan-claims-changelog-2026-11.md)。
-新的收口记录写入 [AGENT_HANDOFF.md](AGENT_HANDOFF.md)，本文件不再累积逐轮长文。
+- 2026-12-29：Wave 60 补登迁移 1790000000457 / 458 / 459。
+- 2026-12 之前的变更日志与分轮记录已归档：[archive/plans/plan-claims-changelog-2026-12.md](archive/plans/plan-claims-changelog-2026-12.md)。

@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**296** 个 controller 文件，**246** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-27 · 对应代码: apps/admin-api/src/modules/*（**300** 个 controller 文件，**250** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量操作与路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -876,3 +876,26 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | `/mcp-clients` | MCP 客户端 OAuth 授权 |
 | `/mcp-hub` | MCP Hub |
 | `/user-credentials` | 用户级凭据库 |
+
+
+## Wave 60 新域（2026-12-29 补登）
+
+| 域前缀 | 鉴权 | 说明 |
+|---|---|---|
+| `/builtin-apps` | JWT + WriteGuard | 预装内置 App 清单（GET manifest）与绑定控制（GET/POST bindings，operationId 幂等 + revision 乐观并发，四态回执 applied/conflict/missing/invalid） |
+| `/retention/closures` | JWT（ADMIN） | 受控数据导出/销毁检查点操作：POST 启动、GET :id、POST :id/advance（幂等推进、首份备份不覆盖、原子 done、保留项固定项名） |
+| `/v1/responses` | LLM Gateway key（@Public + key guard） | Responses 协议桥接（纯文本请求翻译、有界 SSE 事件序列，预算/台账/限流/脱敏复用） |
+
+
+## Wave 62 群聊 MVP（2026-12-29 补登）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/POST | `/chat-groups` | JWT | 群列表（含未读/最后消息摘要）与创建群（人 + 数字员工成员） |
+| GET/PATCH | `/chat-groups/:id` | JWT | 群详情（成员/席位档位）与改名改描述 |
+| POST | `/chat-groups/:id/archive` | JWT | 归档群 |
+| POST/DELETE | `/chat-groups/:id/members(/:memberKey)` | JWT | 加成员、改 listenMode/notificationLevel/active、软移除 |
+| GET/POST | `/chat-groups/:id/messages` | JWT | 消息列表（游标/搜索）与发送（@/回复/私语/important/mode；员工被唤醒回帖） |
+| POST | `/chat-groups/:id/recipients/preview` | JWT | 发送前受众预览（与唤醒同源） |
+| GET/POST | `/chat-groups/:id/read-cursor` | JWT | 群级已读游标与未读数 |
+| POST | `/chat-groups/:id/messages/:messageId/delegate` | JWT | 群消息转待受理委派（pending） |
