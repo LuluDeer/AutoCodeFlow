@@ -1,0 +1,24 @@
+/* R16 · Composer 工具栏 7 档几何收敛（Wave 61）。data-toolbar-tier 由 useToolbarDisclosure 实测写入。 */
+.cxwb-composer:is([data-toolbar-tier="1"], [data-toolbar-tier="2"], [data-toolbar-tier="3"], [data-toolbar-tier="4"], [data-toolbar-tier="5"], [data-toolbar-tier="6"]) .cxwb-attach-label {
+  display: none;
+}
+
+.cxwb-composer:is([data-toolbar-tier="2"], [data-toolbar-tier="3"], [data-toolbar-tier="4"], [data-toolbar-tier="5"], [data-toolbar-tier="6"]) .cxwb-prompt-library-label {
+  display: none;
+}
+
+.cxwb-composer:is([data-toolbar-tier="3"], [data-toolbar-tier="4"], [data-toolbar-tier="5"], [data-toolbar-tier="6"]) .cxwb-plan-label {
+  display: none;
+}
+
+.cxwb-composer:is([data-toolbar-tier="4"], [data-toolbar-tier="5"], [data-toolbar-tier="6"]) :is(.cxwb-more-label, .cxwb-composer-hint) {
+  display: none;
+}
+
+.cxwb-composer:is([data-toolbar-tier="5"], [data-toolbar-tier="6"]):not([data-more-open]) .cxwb-composer-extras {
+  display: none;
+}
+
+.cxwb-composer[data-toolbar-tier="6"] :is(.cxwb-cadence-select, .ux-wb-history-pill) {
+  display: none;
+}

@@ -23,10 +23,14 @@ import {
   type ConcludeRoundtableResponseDto,
   type CreateRoundtableParticipantInput,
   type CreateRoundtablePayload,
+  type DelegateRoundtableActionItemPayload,
+  type DelegateRoundtableActionItemResponseDto,
   type GetRoundtableMinutesResponseDto,
   type PostRoundtableMessagePayload,
   type PostRoundtableMessageResponseDto,
+  type RoundtableActionItemDelegationDto,
   type RoundtableActionPriority,
+  type RoundtableDelegationStatus,
   type RoundtableDispatchStatus,
   type RoundtableMinutesActionItemDto,
   type RoundtableMinutesDto,
@@ -63,10 +67,14 @@ export type {
   ConcludeRoundtableResponseDto,
   CreateRoundtableParticipantInput,
   CreateRoundtablePayload,
+  DelegateRoundtableActionItemPayload,
+  DelegateRoundtableActionItemResponseDto,
   GetRoundtableMinutesResponseDto,
   PostRoundtableMessagePayload,
   PostRoundtableMessageResponseDto,
+  RoundtableActionItemDelegationDto,
   RoundtableActionPriority,
+  RoundtableDelegationStatus,
   RoundtableDispatchStatus,
   RoundtableMinutesActionItemDto,
   RoundtableMinutesDto,
@@ -169,6 +177,23 @@ export function archiveRoundtable(id: string): Promise<RoundtableRoomDetailDto> 
   );
 }
 
+/**
+ * `POST /roundtables/:id/conclusions/:conclusionId/action-items/:itemId/delegate`
+ * — convert a persisted Decision Minutes action item into a pending delegation.
+ * Idempotent: repeated calls return the same delegation id.
+ */
+export function delegateRoundtableActionItem(
+  roomId: string,
+  conclusionId: string,
+  itemId: string,
+  payload: DelegateRoundtableActionItemPayload = {},
+): Promise<DelegateRoundtableActionItemResponseDto> {
+  return client.post<DelegateRoundtableActionItemResponseDto>(
+    `/roundtables/${encodeURIComponent(roomId)}/conclusions/${encodeURIComponent(conclusionId)}/action-items/${encodeURIComponent(itemId)}/delegate`,
+    payload,
+  );
+}
+
 export const roundtablesApi = {
   list: listRoundtables,
   create: createRoundtable,
@@ -177,4 +202,5 @@ export const roundtablesApi = {
   conclude: concludeRoundtable,
   getMinutes: getRoundtableMinutes,
   archive: archiveRoundtable,
+  delegateActionItem: delegateRoundtableActionItem,
 };

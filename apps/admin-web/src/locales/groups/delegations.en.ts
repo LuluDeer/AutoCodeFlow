@@ -32,6 +32,8 @@ export default {
   'delegations.fieldWorkItem': 'Linked work item',
   'delegations.fieldRejectReason': 'Rejection reason',
   'delegations.createdAt': 'Created at',
+  'delegations.fieldRoundtableSource': 'Roundtable source',
+  'delegations.viewRoundtableSource': 'View roundtable source',
 
   'delegations.pickEmployee': 'Select employee',
   'delegations.fieldRequired': 'Required',

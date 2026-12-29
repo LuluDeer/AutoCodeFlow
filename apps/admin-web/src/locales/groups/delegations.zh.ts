@@ -32,6 +32,8 @@ export default {
   'delegations.fieldWorkItem': '关联工作项',
   'delegations.fieldRejectReason': '拒绝原因',
   'delegations.createdAt': '创建时间',
+  'delegations.fieldRoundtableSource': '圆桌来源',
+  'delegations.viewRoundtableSource': '查看圆桌来源',
 
   'delegations.pickEmployee': '选择员工',
   'delegations.fieldRequired': '必填项',

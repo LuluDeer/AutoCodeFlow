@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 import {
   roundtablesApi,
   type ConcludeRoundtableResponseDto,
+  type DelegateRoundtableActionItemResponseDto,
   type PostRoundtableMessageResponseDto,
   type RoundtableMinutesDto,
   type RoundtableParticipantDto,
@@ -44,6 +46,7 @@ vi.mock('../../api/roundtables', async (importOriginal) => {
       conclude: vi.fn(),
       getMinutes: vi.fn(),
       archive: vi.fn(),
+      delegateActionItem: vi.fn(),
     },
   };
 });
@@ -856,5 +859,65 @@ describe('RoundtableRoomPage', () => {
     renderPage();
     expect(await screen.findByTestId('roundtable-room-item-rt-sparse-1')).toBeTruthy();
     expect(document.body.textContent).not.toContain('undefined');
+  });
+
+  it('converts an owned action item into a pending delegation and renders the delegated badge', async () => {
+    const delegateRes: DelegateRoundtableActionItemResponseDto = {
+      delegationId: 'del-1001',
+      delegationStatus: 'pending',
+      roomId: 'rt-1002',
+      actionItemId: 'ai-1',
+      conclusionId: MINUTES_SAMPLE.contentSha256,
+      projectId: null,
+      alreadyDelegated: false,
+    };
+    mockedApi.delegateActionItem.mockResolvedValue(delegateRes);
+    renderPage();
+
+    const roomCard = await screen.findByTestId('roundtable-room-item-rt-1002');
+    fireEvent.click(roomCard);
+    fireEvent.click(await screen.findByTestId('view-minutes-btn'));
+
+    const delegateBtn = await screen.findByTestId('action-item-delegate-ai-1');
+    expect(delegateBtn).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(delegateBtn);
+    });
+    await waitFor(() =>
+      expect(mockedApi.delegateActionItem).toHaveBeenCalledWith(
+        'rt-1002',
+        MINUTES_SAMPLE.contentSha256,
+        'ai-1',
+      ),
+    );
+    const badge = await screen.findByTestId('action-item-delegated-ai-1');
+    expect(badge.textContent).toContain('Delegated');
+    expect(badge.textContent).toContain('Pending acceptance');
+    expect(screen.getByTestId('action-item-view-delegation-ai-1')).toBeTruthy();
+    expect(screen.queryByTestId('action-item-delegate-ai-1')).toBeNull();
+  });
+
+  it('shows delegated badges for persisted action-item links and hides the convert button', async () => {
+    mockedApi.get.mockResolvedValue({
+      ...ROOM_2_DETAIL,
+      actionItemDelegations: [
+        {
+          actionItemId: 'ai-2',
+          delegationId: 'del-2002',
+          status: 'accepted',
+          projectId: null,
+          turnId: 'turn-2',
+        },
+      ],
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('roundtable-room-item-rt-1002'));
+    fireEvent.click(await screen.findByTestId('view-minutes-btn'));
+
+    const badge = await screen.findByTestId('action-item-delegated-ai-2');
+    expect(badge.textContent).toContain('Accepted');
+    expect(screen.getByTestId('action-item-view-delegation-ai-2')).toBeTruthy();
+    expect(screen.queryByTestId('action-item-delegate-ai-2')).toBeNull();
   });
 });

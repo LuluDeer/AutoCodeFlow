@@ -95,6 +95,37 @@ export interface RoundtableMinutesActionItemDto {
   sourceTurnId: string | null;
 }
 
+/** 行动项 → 委派单链接状态（与后端委派五态同值）。 */
+export type RoundtableDelegationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled';
+
+/** 圆桌行动项已生成的委派链接（徽标 / 双端互跳）。 */
+export interface RoundtableActionItemDelegationDto {
+  actionItemId: string;
+  delegationId: string;
+  status: RoundtableDelegationStatus | string;
+  projectId: string | null;
+  turnId: string | null;
+}
+
+export interface DelegateRoundtableActionItemPayload {
+  fromEmployeeId?: string;
+}
+
+export interface DelegateRoundtableActionItemResponseDto {
+  delegationId: string;
+  delegationStatus: RoundtableDelegationStatus | string;
+  roomId: string;
+  actionItemId: string;
+  conclusionId: string;
+  projectId: string | null;
+  alreadyDelegated: boolean;
+}
+
 export interface RoundtableMinutesParticipantStatDto {
   employeeId: string;
   displayName: string;
@@ -151,6 +182,8 @@ export interface RoundtableRoomSummaryDto {
 export interface RoundtableRoomDetailDto extends RoundtableRoomSummaryDto {
   turns: RoundtableTurnDto[];
   minutes: RoundtableMinutesDto | null;
+  /** 行动项已生成的委派链接（未委派时后端返回空数组 / 旧响应可能缺省）。 */
+  actionItemDelegations?: RoundtableActionItemDelegationDto[];
 }
 
 export interface RoundtableRoomListQuery {
@@ -212,6 +245,7 @@ export interface GetRoundtableMinutesResponseDto {
   persisted: boolean;
   minutesSha256: string;
   minutes: RoundtableMinutesDto;
+  actionItemDelegations?: RoundtableActionItemDelegationDto[];
 }
 
 export type StatusFilterValue = 'all' | RoundtableRoomStatus;
@@ -447,4 +481,25 @@ export function appendMentionToDraft(draft: string, displayName: string): string
   const trimmedEnd = (typeof draft === 'string' ? draft : '').trimEnd();
   if (!trimmedEnd) return `${token} `;
   return `${trimmedEnd} ${token} `;
+}
+
+/** 行动项委派链接的状态徽标文案（i18n 键，中英成对）。 */
+export function delegationStatusLabel(
+  status: string,
+  t: (key: string) => string,
+): string {
+  switch (status) {
+    case 'pending':
+      return t('roundtableDelegation.status.pending');
+    case 'accepted':
+      return t('roundtableDelegation.status.accepted');
+    case 'completed':
+      return t('roundtableDelegation.status.completed');
+    case 'rejected':
+      return t('roundtableDelegation.status.rejected');
+    case 'cancelled':
+      return t('roundtableDelegation.status.cancelled');
+    default:
+      return status;
+  }
 }

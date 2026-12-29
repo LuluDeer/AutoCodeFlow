@@ -64,6 +64,7 @@ export function EmployeeDelegationsPage() {
     ? (rawStatus as DelegationStatus)
     : undefined;
   const parentId = searchParams.get('parentDelegationId') ?? undefined;
+  const deepLinkDelegationId = searchParams.get('delegationId') ?? undefined;
   const rawPage = Number(searchParams.get('page') ?? '1');
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
@@ -147,6 +148,11 @@ export function EmployeeDelegationsPage() {
     void load();
     if (selected) void openDetail(selected);
   }, [load, openDetail, selected]);
+
+  // 圆桌「查看委派」深链：/employee-delegations?delegationId=<id> 直接打开详情抽屉。
+  useEffect(() => {
+    if (deepLinkDelegationId) void openDetail({ id: deepLinkDelegationId } as Delegation);
+  }, [deepLinkDelegationId, openDetail]);
 
   /** 跳转到某父单的子委派列表（写入 parentDelegationId 查询参数）。 */
   const openChildren = useCallback(
@@ -326,7 +332,7 @@ export function EmployeeDelegationsPage() {
         open={drawerOpen}
         delegation={selected}
         loading={detailLoading}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => { setDrawerOpen(false); if (deepLinkDelegationId) updateParams({ delegationId: null }); }}
         onChanged={reload}
       />
 

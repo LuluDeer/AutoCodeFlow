@@ -1,0 +1,57 @@
+/* R16 — 审批「只读回执行」行：只读、无交互、不叠层遮挡正文。 */
+.wb-r16-approval-receipts {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-r16-approval-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--acf-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: var(--acf-surface-2, rgba(0, 0, 0, 0.02));
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--acf-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+/* 本地投影（待服务端确认）用虚线左边，和已确认事实视觉可区分。 */
+.wb-r16-approval-receipt[data-source='local'] {
+  border-left-style: dashed;
+}
+
+.wb-r16-approval-receipt-title {
+  font-weight: 600;
+  color: var(--acf-text, rgba(0, 0, 0, 0.88));
+}
+
+.wb-r16-approval-receipt[data-decision='deny'] .wb-r16-approval-receipt-title,
+.wb-r16-approval-receipt[data-decision='withdraw'] .wb-r16-approval-receipt-title {
+  color: var(--acf-danger, #cf1322);
+}
+
+.wb-r16-approval-receipt-scope,
+.wb-r16-approval-receipt-fingerprint {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-r16-approval-receipt-fingerprint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.wb-r16-approval-receipt-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-r16-approval-receipt-state {
+  margin-left: auto;
+  color: var(--acf-text-tertiary, rgba(0, 0, 0, 0.45));
+}

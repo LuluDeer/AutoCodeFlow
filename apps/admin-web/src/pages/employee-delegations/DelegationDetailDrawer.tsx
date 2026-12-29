@@ -16,6 +16,7 @@ import {
   Typography,
 } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 
 import { useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
@@ -49,6 +50,7 @@ export default function DelegationDetailDrawer({
   onChanged,
 }: DelegationDetailDrawerProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const [action, setAction] = useState<ActionKind>('idle');
   const [reason, setReason] = useState('');
@@ -142,6 +144,25 @@ export default function DelegationDetailDrawer({
           <Descriptions.Item label={t('delegations.createdAt')}>
             {formatDateTime(delegation.createdAt)}
           </Descriptions.Item>
+          {delegation.roundtableRoomId && (
+            <Descriptions.Item
+              label={t('delegations.fieldRoundtableSource')}
+            >
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0, minHeight: 24, minWidth: 24 }}
+                data-testid="delegation-view-roundtable-source"
+                onClick={() =>
+                  navigate(
+                    `/roundtables?roomId=${encodeURIComponent(delegation.roundtableRoomId ?? '')}`,
+                  )
+                }
+              >
+                {t('delegations.viewRoundtableSource')}
+              </Button>
+            </Descriptions.Item>
+          )}
         </Descriptions>
 
         <div>

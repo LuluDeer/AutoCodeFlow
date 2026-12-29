@@ -24,6 +24,13 @@ import { RightOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { WorkbenchToolCall } from '../../pages/workbench/types-public';
 import './workbench-streaming-wave57.css';
+import {
+  buildToolGroupPreview,
+  isToolPreviewTruncated,
+  TOOL_PREVIEW_INDENT_PX,
+  TOOL_PREVIEW_MAX_HEIGHT_PX,
+} from './timeline/toolGroupPreview';
+import './timeline/tool-group-preview.css';
 
 export type ToolSemanticVerb = 'Search' | 'Read' | 'Run' | 'MCP' | 'Other';
 
@@ -594,6 +601,20 @@ export const TurnToolGroupCard = memo(function TurnToolGroupCard({
   );
   const isAnimated = active ?? (hasLiveWork || phase !== undefined);
 
+  // R16：折叠态「正在运行什么」摘要预览；嵌套缩进计入高度估算，仅在真被截断时给出展开箭头。
+  const previewRows = useMemo(
+    () =>
+      buildToolGroupPreview(groups, {
+        verbLabels: copy.verbLabels,
+        classify: classifyStatusKind,
+      }),
+    [groups, copy.verbLabels],
+  );
+  const previewTruncated = useMemo(
+    () => isToolPreviewTruncated(previewRows, TOOL_PREVIEW_MAX_HEIGHT_PX),
+    [previewRows],
+  );
+
   const handleToggle = useCallback(() => {
     const next = !isExpanded;
     if (controlledExpanded === undefined) {
@@ -621,6 +642,7 @@ export const TurnToolGroupCard = memo(function TurnToolGroupCard({
       data-testid="turn-tool-group-card"
       data-phase={derivedPhase}
       data-expanded={isExpanded ? 'true' : 'false'}
+      data-truncated={previewTruncated ? 'true' : 'false'}
     >
       <button
         type="button"
@@ -641,11 +663,61 @@ export const TurnToolGroupCard = memo(function TurnToolGroupCard({
           <span className="acf-w57-toolgroup-count" data-testid="turn-tool-group-count">
             {copy.callCount(calls.length)}
           </span>
-          <span className="acf-w57-toolgroup-chevron" aria-hidden="true">
-            <RightOutlined />
-          </span>
+          {previewTruncated || isExpanded ? (
+            <span className="acf-w57-toolgroup-chevron" aria-hidden="true">
+              <RightOutlined />
+            </span>
+          ) : null}
         </span>
       </button>
+
+      {!isExpanded ? (
+        <div
+          className="acf-r16-toolgroup-preview"
+          data-testid="turn-tool-group-preview"
+          data-truncated={previewTruncated ? 'true' : 'false'}
+          style={{ maxHeight: TOOL_PREVIEW_MAX_HEIGHT_PX }}
+          tabIndex={previewTruncated ? 0 : undefined}
+          aria-label={copy.regionLabel}
+        >
+          {previewRows.map((row) => (
+            <div
+              key={row.key}
+              className={[
+                'acf-r16-toolgroup-preview-row',
+                row.kind === 'cluster' ? 'acf-r16-toolgroup-preview-row--cluster' : '',
+                row.active ? 'acf-r16-toolgroup-preview-row--active' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              data-testid={`turn-tool-preview-row-${row.key}`}
+              data-depth={row.depth}
+              data-kind={row.kind}
+              data-status={row.statusKind}
+              data-active={row.active ? 'true' : 'false'}
+              style={{ paddingLeft: 8 + Math.max(0, row.depth) * TOOL_PREVIEW_INDENT_PX }}
+            >
+              {row.kind === 'cluster' ? (
+                <span className="acf-r16-toolgroup-preview-cluster">{row.label}</span>
+              ) : (
+                <>
+                  <span
+                    className={`acf-r16-toolgroup-preview-status acf-r16-toolgroup-preview-status--${row.statusKind ?? 'other'}`}
+                  >
+                    {copy.statusLabels[row.statusKind ?? 'other']}
+                  </span>
+                  <span className="acf-r16-toolgroup-preview-tool">{row.label}</span>
+                  {row.argsPreview ? (
+                    <span className="acf-r16-toolgroup-preview-args" title={row.argsPreview}>
+                      {row.argsPreview}
+                    </span>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {isExpanded ? (
         <div

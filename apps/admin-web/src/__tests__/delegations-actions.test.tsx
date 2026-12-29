@@ -259,4 +259,28 @@ describe('内部委派', () => {
     expect(toast.success).toHaveBeenCalledWith('委派已撤回');
     expect(screen.queryByRole('button', { name: '撤回' })).toBeNull();
   });
+
+  it('通过圆桌来源深链打开委派详情，并可跳回圆桌来源', async () => {
+    const linked = {
+      ...row,
+      fromEmployeeName: '策划组',
+      toEmployeeName: '执行组',
+      handoffNote: '来自圆桌决议',
+      roundtableProjectId: 'p1',
+      roundtableRoomId: 'rt-1',
+      roundtableTurnId: null,
+      roundtableActionItemId: 'act-1',
+      events: [],
+    };
+    http.get.mockImplementation((url: string) =>
+      Promise.resolve(url === '/employee-delegations/d1' ? linked : list),
+    );
+    mount(<EmployeeDelegationsPage />, '/employee-delegations?delegationId=d1');
+    const sourceBtn = await screen.findByRole('button', {
+      name: '查看圆桌来源',
+    });
+    expect(http.get).toHaveBeenCalledWith('/employee-delegations/d1');
+    expect(await screen.findByText('来自圆桌决议')).toBeTruthy();
+    fireEvent.click(sourceBtn);
+  });
 });

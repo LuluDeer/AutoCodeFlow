@@ -60,6 +60,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { employeesApi } from '../../api/employees';
 import { projectsApi } from '../../api/projects';
@@ -74,7 +75,9 @@ import {
   TECHNICAL_ROLE_PRESETS,
   roundtablesApi,
   type CreateRoundtablePayload,
+  type RoundtableActionItemDelegationDto,
   type RoundtableDispatchStatus,
+  type RoundtableMinutesActionItemDto,
   type RoundtableMinutesDto,
   type RoundtableModeratorMode,
   type RoundtableParticipantDto,
@@ -99,6 +102,7 @@ import { message } from '../../utils/toast';
 import {
   appendMentionToDraft,
   canManageRoundtable,
+  delegationStatusLabel,
   dispatchStatusLabel,
   formatShortSha256,
   groupTurnsByRound,
@@ -215,7 +219,7 @@ function renderDispatchIndicator(status: RoundtableDispatchStatus) {
 }
 
 export function RoundtableRoomPage() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
     .toLowerCase()
     .startsWith('zh');
@@ -226,6 +230,9 @@ export function RoundtableRoomPage() {
 
   const user = useAuthStore((s) => s.user);
   const isAdmin = isAdminUser(user);
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const deepLinkRoomId = searchParams.get('roomId')?.trim() || null;
 
   // Room sidebar state
   const [rooms, setRooms] = useState<RoundtableRoomSummaryDto[]>([]);
@@ -236,7 +243,9 @@ export function RoundtableRoomPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Selected room workbench state
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => deepLinkRoomId,
+  );
   const [detail, setDetail] = useState<RoundtableRoomDetailDto | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<unknown>(null);
@@ -285,6 +294,12 @@ export function RoundtableRoomPage() {
   const [archiving, setArchiving] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
   const [copiedSha, setCopiedSha] = useState(false);
+  const [actionItemDelegations, setActionItemDelegations] = useState<
+    RoundtableActionItemDelegationDto[]
+  >([]);
+  const [delegatingItemId, setDelegatingItemId] = useState<string | null>(
+    null,
+  );
 
   const listGuard = useRaceGuard();
   const detailGuard = useRaceGuard();
@@ -399,6 +414,11 @@ export function RoundtableRoomPage() {
           return;
         }
         setDetail(res);
+        setActionItemDelegations(
+          Array.isArray(res.actionItemDelegations)
+            ? res.actionItemDelegations
+            : [],
+        );
       } catch (err) {
         if (
           isCanceledRequest(err) ||
@@ -437,6 +457,8 @@ export function RoundtableRoomPage() {
     setDraftContent('');
     setDraftMentions([]);
     setDraftStance('neutral');
+    setActionItemDelegations([]);
+    setDelegatingItemId(null);
     if (!selectedId) {
       detailAbortRef.current?.abort();
       detailAbortRef.current = null;
@@ -807,11 +829,15 @@ export function RoundtableRoomPage() {
     setMinutesView('structured');
     setCopiedMd(false);
     setCopiedSha(false);
-
     if (detail.status !== 'active' && detail.minutes) {
       setMinutesData(detail.minutes);
       setMinutesPersisted(true);
       setMinutesSha(detail.minutesSha256 ?? detail.minutes.contentSha256);
+      setActionItemDelegations(
+        Array.isArray(detail.actionItemDelegations)
+          ? detail.actionItemDelegations
+          : [],
+      );
       setMinutesLoading(false);
       return;
     }
@@ -836,6 +862,9 @@ export function RoundtableRoomPage() {
       setMinutesData(res.minutes);
       setMinutesPersisted(res.persisted);
       setMinutesSha(res.minutesSha256 || res.minutes.contentSha256);
+      if (Array.isArray(res.actionItemDelegations)) {
+        setActionItemDelegations(res.actionItemDelegations);
+      }
     } catch (err) {
       if (
         isCanceledRequest(err) ||
@@ -872,6 +901,11 @@ export function RoundtableRoomPage() {
       syncSummaryIntoList(res.room);
       if (selectedIdRef.current !== targetRoomId) return;
       setDetail(res.room);
+      setActionItemDelegations(
+        Array.isArray(res.room.actionItemDelegations)
+          ? res.room.actionItemDelegations
+          : [],
+      );
       setMinutesData(res.minutes);
       setMinutesPersisted(true);
       setMinutesSha(res.minutesSha256 || res.minutes.contentSha256);
@@ -894,6 +928,56 @@ export function RoundtableRoomPage() {
     }
   }, [bi, closingNote, concluding, detail, syncSummaryIntoList]);
 
+  const handleDelegateActionItem = useCallback(
+    async (item: RoundtableMinutesActionItemDto) => {
+      if (!detail || !minutesData || !item.ownerEmployeeId) return;
+      if (delegatingItemId) return;
+      const targetRoomId = detail.id;
+      const conclusionId = minutesSha || minutesData.contentSha256;
+      if (!conclusionId) return;
+      setDelegatingItemId(item.id);
+      try {
+        const res = await roundtablesApi.delegateActionItem(
+          targetRoomId,
+          conclusionId,
+          item.id,
+        );
+        if (!mountedRef.current || selectedIdRef.current !== targetRoomId) {
+          return;
+        }
+        setActionItemDelegations((prev) => {
+          const rest = prev.filter((link) => link.actionItemId !== item.id);
+          const existing = prev.find((link) => link.actionItemId === item.id);
+          return [
+            ...rest,
+            {
+              actionItemId: item.id,
+              delegationId: res.delegationId,
+              status: res.delegationStatus,
+              projectId: res.projectId,
+              turnId: existing?.turnId ?? item.sourceTurnId ?? null,
+            },
+          ];
+        });
+        message.success(
+          res.alreadyDelegated
+            ? t('roundtableDelegation.alreadyDelegatedToast')
+            : t('roundtableDelegation.createdToast'),
+        );
+      } catch (err) {
+        if (!mountedRef.current || selectedIdRef.current !== targetRoomId) {
+          return;
+        }
+        showApiError(err, t('roundtableDelegation.convertFailed'));
+      } finally {
+        if (mountedRef.current && selectedIdRef.current === targetRoomId) {
+          setDelegatingItemId(null);
+        }
+      }
+    },
+    [t, delegatingItemId, detail, minutesData, minutesSha],
+  );
+
   const handleArchiveRoom = useCallback(async () => {
     if (!detail || detail.status === 'archived' || archiving) return;
     const targetRoomId = detail.id;
@@ -904,6 +988,11 @@ export function RoundtableRoomPage() {
       syncSummaryIntoList(archived);
       if (selectedIdRef.current !== targetRoomId) return;
       setDetail(archived);
+      setActionItemDelegations(
+        Array.isArray(archived.actionItemDelegations)
+          ? archived.actionItemDelegations
+          : [],
+      );
       message.success(bi('圆桌已归档。', 'Roundtable archived.'));
     } catch (err) {
       if (!mountedRef.current || selectedIdRef.current !== targetRoomId) return;
@@ -2098,21 +2187,75 @@ export function RoundtableRoomPage() {
                   </h3>
                   {minutesData.actionItems.length > 0 ? (
                     <div className="acf-rt-action-list">
-                      {minutesData.actionItems.map((item) => (
-                        <div key={item.id} className="acf-rt-action-item">
-                          <span className="acf-rt-action-title">
-                            {item.title}
-                          </span>
-                          <Space size={6}>
-                            <Tag>{item.ownerLabel}</Tag>
-                            <span
-                              className={`acf-rt-priority-badge acf-rt-priority--${item.priority}`}
-                            >
-                              {priorityLabel(item.priority, bi)}
+                      {minutesData.actionItems.map((item) => {
+                        const link = actionItemDelegations.find(
+                          (entry) => entry.actionItemId === item.id,
+                        );
+                        const canConvert =
+                          Boolean(item.ownerEmployeeId) &&
+                          detail?.status !== 'active';
+                        return (
+                          <div
+                            key={item.id}
+                            className="acf-rt-action-item"
+                            data-testid={`action-item-row-${item.id}`}
+                          >
+                            <span className="acf-rt-action-title">
+                              {item.title}
                             </span>
-                          </Space>
-                        </div>
-                      ))}
+                            <Space size={6} wrap>
+                              <Tag>{item.ownerLabel}</Tag>
+                              <span
+                                className={`acf-rt-priority-badge acf-rt-priority--${item.priority}`}
+                              >
+                                {priorityLabel(item.priority, bi)}
+                              </span>
+                              {link ? (
+                                <>
+                                  <Tag
+                                    color="blue"
+                                    data-testid={`action-item-delegated-${item.id}`}
+                                  >
+                                    {t('roundtableDelegation.delegatedBadge')} ·{' '}
+                                    {delegationStatusLabel(
+                                      String(link.status),
+                                      t,
+                                    )}
+                                  </Tag>
+                                  <Button
+                                    size="small"
+                                    type="link"
+                                    style={{ minHeight: 24, minWidth: 24 }}
+                                    data-testid={`action-item-view-delegation-${item.id}`}
+                                    onClick={() =>
+                                      navigate(
+                                        `/employee-delegations?delegationId=${encodeURIComponent(link.delegationId)}&box=all`,
+                                      )
+                                    }
+                                  >
+                                    {t('roundtableDelegation.viewDelegation')}
+                                  </Button>
+                                </>
+                              ) : canConvert ? (
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  ghost
+                                  loading={delegatingItemId === item.id}
+                                  disabled={delegatingItemId !== null}
+                                  style={{ minHeight: 24, minWidth: 24 }}
+                                  data-testid={`action-item-delegate-${item.id}`}
+                                  onClick={() =>
+                                    void handleDelegateActionItem(item)
+                                  }
+                                >
+                                  {t('roundtableDelegation.convertAction')}
+                                </Button>
+                              ) : null}
+                            </Space>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <span className="acf-rt-minutes-empty">

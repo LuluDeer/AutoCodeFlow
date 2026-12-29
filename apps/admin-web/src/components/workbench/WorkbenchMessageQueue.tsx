@@ -1,3 +1,4 @@
+/** ALLOW: Wave 60 队列条三态（locked / awaitingReceipt / sendNowSteers）+ 拖拽改序 + 显示文本与编辑原文分离集中在本组件，拆分属独立重构任务。 */
 /**
  * Web Workbench in-flight message queue & Steer course-correction panel + hook.
  *
@@ -33,6 +34,10 @@ import { postWorkbenchMessage } from '../../api/workbench';
 import type { WorkbenchMessageMode } from '../../pages/workbench/types-public';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { getErrMsg } from '../../utils/error';
+import {
+  formatQueueDisplayText,
+  resolveQueueItemFlags,
+} from './composer/queue-display';
 
 const { Text } = Typography;
 
@@ -76,6 +81,12 @@ export interface UseWorkbenchMessageQueueOptions {
   onDispatched?: (mode: WorkbenchMessageMode, content: string) => void;
   /** Default send mode while running (defaults to `'queue'`). */
   defaultMode?: WorkbenchSendMode;
+  /** R16 · 推送连接是否可用（false = 未连接锁定态，不给假按钮）。 */
+  connected?: boolean;
+  /** R16 · 已送达但等待服务端回执确认的队列项 id。 */
+  awaitingReceiptId?: string | null;
+  /** R16 · 立即发送时以 Steer 插队（而不是排队 followup）。 */
+  sendNowSteers?: boolean;
 }
 
 export interface WorkbenchMessageQueueProps {
@@ -103,6 +114,14 @@ export interface WorkbenchMessageQueueProps {
   hideWhenEmpty?: boolean;
   /** The input already exposes Queue / Steer on its send button. */
   modeInComposer?: boolean;
+  /** R16 · 推送连接是否可用（false = 未连接锁定态，不给假按钮）。 */
+  connected?: boolean;
+  /** R16 · 已送达但等待服务端回执确认的队列项 id。 */
+  awaitingReceiptId?: string | null;
+  /** R16 · 立即发送时以 Steer 插队（而不是排队 followup）。 */
+  sendNowSteers?: boolean;
+  /** R16 · 拖拽改序：把 itemId 移到 toIndex（0-based）。 */
+  onReorder?: (itemId: string, toIndex: number) => void;
 }
 
 export interface WorkbenchMessageQueueController {
@@ -123,6 +142,7 @@ export interface WorkbenchMessageQueueController {
   edit: (itemId: string, text: string) => boolean;
   move: (itemId: string, delta: number) => boolean;
   moveToTop: (itemId: string) => boolean;
+  reorder: (itemId: string, toIndex: number) => boolean;
   remove: (itemId: string) => boolean;
   clear: () => void;
   sendHeadNow: (itemId?: string) => Promise<boolean>;
@@ -391,6 +411,18 @@ export function useWorkbenchMessageQueue(
     return true;
   }, [mutateSessionList]);
 
+  /** R16 · 拖拽改序：把 itemId 移到目标下标（越界/同位置返回 false）。 */
+  const reorder = useCallback((itemId: string, toIndex: number): boolean => {
+    const curSid = refs.current.sid;
+    if (!curSid || refs.current.sending) return false;
+    const list = refs.current.queueMap[curSid] ?? [];
+    const from = list.findIndex((it) => it.id === itemId);
+    if (from < 0 || !Number.isFinite(toIndex)) return false;
+    const target = Math.max(0, Math.min(list.length - 1, Math.trunc(toIndex)));
+    if (target === from) return false;
+    return move(itemId, target - from);
+  }, [move]);
+
   const remove = useCallback((itemId: string): boolean => {
     const curSid = refs.current.sid;
     if (!curSid || !(refs.current.queueMap[curSid] ?? []).some((it) => it.id === itemId)) return false;
@@ -499,15 +531,20 @@ export function useWorkbenchMessageQueue(
     sendingId, pendingSteers, onClearPendingSteers: clearPendingSteers, paused, onTogglePause: togglePause,
     error, onClearError: clearError, onEdit: edit, onMove: move, onMoveToTop: moveToTop,
     onRemove: remove, onClear: clear, onSteerNow: steerItemNow, onSendHeadNow: sendHeadNow,
+    connected: options.connected !== false,
+    awaitingReceiptId: options.awaitingReceiptId ?? null,
+    sendNowSteers: Boolean(options.sendNowSteers),
+    onReorder: reorder,
   }), [
     clear, clearError, clearPendingSteers, edit, error, isActivelyRunning, items, move, moveToTop,
     paused, pendingSteers, remove, sendHeadNow, sendMode, sendingId, steerItemNow, steeringDirect, togglePause,
+    reorder, options.connected, options.awaitingReceiptId, options.sendNowSteers,
   ]);
 
   return {
     sessionId: sid, items, sendMode, setSendMode, isActivelyRunning, paused, togglePause,
     sendingId, steeringDirect, pendingSteers, clearPendingSteers, error, clearError,
-    enqueue, edit, move, moveToTop, remove, clear, sendHeadNow, steerItemNow, sendSteer, submit, panelProps,
+    enqueue, edit, move, moveToTop, reorder, remove, clear, sendHeadNow, steerItemNow, sendSteer, submit, panelProps,
   };
 }
 
@@ -576,6 +613,15 @@ interface QueueItemRowProps {
   onSteerNow: () => void;
   onSendHeadNow?: () => void;
   setEditBtnRef: (node: HTMLElement | null) => void;
+  locked?: boolean;
+  awaitingReceipt?: boolean;
+  sendNowSteers?: boolean;
+  isDragging?: boolean;
+  onDragStartItem?: () => void;
+  onDragOverItem?: (event: React.DragEvent<HTMLLIElement>) => void;
+  onDropItem?: () => void;
+  onDragEndItem?: () => void;
+  mentionLabels?: Record<string, string>;
   t: TFunction;
   isEn: boolean;
 }
@@ -585,9 +631,14 @@ function QueueItemRow(props: QueueItemRowProps) {
     item, index, total, running, isDispatching, isSendingItem, isEditing, editDraft, isExpanded,
     onEditDraftChange, onStartEdit, onCommitEdit, onCancelEdit, onToggleExpand,
     onMove, onMoveToTop, onRemove, onSteerNow, onSendHeadNow, setEditBtnRef, t, isEn,
+    locked = false, awaitingReceipt = false, sendNowSteers = false, isDragging = false,
+    onDragStartItem, onDragOverItem, onDropItem, onDragEndItem, mentionLabels,
   } = props;
   const { token } = theme.useToken();
   const isHead = index === 0;
+  const flags = resolveQueueItemFlags({ connected: !locked, awaitingReceipt, sendNowSteers });
+  const displayText = formatQueueDisplayText(item.text, { labels: mentionLabels });
+  const actionsLocked = isDispatching || flags.locked || flags.awaitingReceipt;
   const textRef = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
   useEffect(() => {
@@ -599,8 +650,8 @@ function QueueItemRow(props: QueueItemRowProps) {
     const observer = new ResizeObserver(update);
     observer.observe(text);
     return () => observer.disconnect();
-  }, [item.text, isEditing, isExpanded]);
-  const isLong = clipped || item.text.length > 110 || item.text.includes('\n');
+  }, [displayText, isEditing, isExpanded]);
+  const isLong = clipped || displayText.length > 110 || displayText.includes('\n');
 
   const handleEditKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -612,11 +663,20 @@ function QueueItemRow(props: QueueItemRowProps) {
     <li
       data-testid="workbench-queue-item"
       data-queue-index={index}
+      data-locked={flags.locked ? 'true' : undefined}
+      data-awaiting-receipt={flags.awaitingReceipt ? 'true' : undefined}
+      draggable={!flags.locked && !isDispatching && total > 1}
+      onDragStart={onDragStartItem}
+      onDragOver={onDragOverItem}
+      onDrop={(event) => { event.preventDefault(); onDropItem?.(); }}
+      onDragEnd={onDragEndItem}
       style={{
         padding: '6px 8px',
         borderRadius: token.borderRadius,
         border: `1px solid ${isHead ? token.colorPrimaryBorder : token.colorBorderSecondary}`,
         background: isHead ? token.colorPrimaryBg : token.colorFillAlter,
+        opacity: isDragging ? 0.55 : undefined,
+        cursor: !flags.locked && total > 1 ? 'grab' : undefined,
       }}
     >
       {isEditing ? (
@@ -660,14 +720,14 @@ function QueueItemRow(props: QueueItemRowProps) {
           <div className="cxwb-queue-preview">
             <div ref={textRef}
               data-testid="workbench-queue-item-text"
-              title={isExpanded ? undefined : item.text}
+              title={isExpanded ? undefined : displayText}
               style={{
                 fontSize: 13, lineHeight: 1.45, color: token.colorText, wordBreak: 'break-word',
                 whiteSpace: isExpanded ? 'pre-wrap' : 'nowrap',
                 overflow: 'hidden', textOverflow: isExpanded ? 'clip' : 'ellipsis',
               }}
             >
-              {item.text}
+              {displayText}
             </div>
             {isLong ? (
               <Button type="link" size="small" aria-expanded={isExpanded} className="cxwb-queue-expand" onClick={onToggleExpand}>
@@ -684,6 +744,18 @@ function QueueItemRow(props: QueueItemRowProps) {
             </Tag>
           ) : null}
 
+          {flags.locked ? (
+            <Tag color="default" data-testid="workbench-queue-locked" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+              {t('workbench.queue.locked')}
+            </Tag>
+          ) : null}
+
+          {flags.awaitingReceipt ? (
+            <Tag color="gold" data-testid="workbench-queue-awaiting-receipt" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+              {t('workbench.queue.awaitingReceipt')}
+            </Tag>
+          ) : null}
+
           <div className="cxwb-queue-actions">
             {total > 1 ? (
               <>
@@ -691,33 +763,38 @@ function QueueItemRow(props: QueueItemRowProps) {
                   <Button
                     size="small" type="text" data-testid="workbench-queue-pin-top"
                     aria-label={t('workbench.queue.pinTopAria', { index: index + 1, defaultValue: isEn ? 'Pin message #{{index}} to top' : '将第 {{index}} 条消息置顶' })}
-                    disabled={isDispatching || isHead} icon={<VerticalAlignTopOutlined aria-hidden />} onClick={onMoveToTop}
+                    disabled={actionsLocked || isHead} icon={<VerticalAlignTopOutlined aria-hidden />} onClick={onMoveToTop}
                   />
                 </Tooltip>
                 <Tooltip title={t('workbench.queue.moveUp', { defaultValue: isEn ? 'Move up' : '上移' })}>
                   <Button
                     size="small" type="text" data-testid="workbench-queue-move-up"
                     aria-label={t('workbench.queue.moveUpAria', { index: index + 1, defaultValue: isEn ? 'Move message #{{index}} up' : '将第 {{index}} 条消息上移' })}
-                    disabled={isDispatching || isHead} icon={<ArrowUpOutlined aria-hidden />} onClick={() => onMove(-1)}
+                    disabled={actionsLocked || isHead} icon={<ArrowUpOutlined aria-hidden />} onClick={() => onMove(-1)}
                   />
                 </Tooltip>
                 <Tooltip title={t('workbench.queue.moveDown', { defaultValue: isEn ? 'Move down' : '下移' })}>
                   <Button
                     size="small" type="text" data-testid="workbench-queue-move-down"
                     aria-label={t('workbench.queue.moveDownAria', { index: index + 1, defaultValue: isEn ? 'Move message #{{index}} down' : '将第 {{index}} 条消息下移' })}
-                    disabled={isDispatching || index === total - 1} icon={<ArrowDownOutlined aria-hidden />} onClick={() => onMove(1)}
+                    disabled={actionsLocked || index === total - 1} icon={<ArrowDownOutlined aria-hidden />} onClick={() => onMove(1)}
                   />
                 </Tooltip>
               </>
             ) : null}
 
-            {!running && isHead && onSendHeadNow ? (
-              <Tooltip title={t('workbench.queue.sendNowTip', { defaultValue: isEn ? 'Send this queued message now' : '立即按顺序发出队首消息' })}>
+            {isHead && ((!running && onSendHeadNow) || (running && flags.sendNowSteers)) ? (
+              <Tooltip title={flags.sendNowSteers
+                ? t('workbench.queue.sendNowSteersTip')
+                : t('workbench.queue.sendNowTip', { defaultValue: isEn ? 'Send this queued message now' : '立即按顺序发出队首消息' })}>
                 <Button
                   size="small" type="primary" ghost data-testid="workbench-queue-send-now"
-                  disabled={isDispatching} loading={isSendingItem} icon={<SendOutlined aria-hidden />} onClick={onSendHeadNow}
+                  disabled={actionsLocked} loading={isSendingItem} icon={flags.sendNowSteers ? <ThunderboltOutlined aria-hidden /> : <SendOutlined aria-hidden />}
+                  onClick={flags.sendNowSteers ? onSteerNow : onSendHeadNow}
                 >
-                  {t('workbench.queue.sendNow', { defaultValue: isEn ? 'Send' : '发送' })}
+                  {flags.sendNowSteers
+                    ? t('workbench.queue.sendNowSteer')
+                    : t('workbench.queue.sendNow', { defaultValue: isEn ? 'Send' : '发送' })}
                 </Button>
               </Tooltip>
             ) : null}
@@ -726,7 +803,7 @@ function QueueItemRow(props: QueueItemRowProps) {
               <Button
                 size="small" type={running ? 'default' : 'text'} data-testid="workbench-queue-steer-now"
                 aria-label={t('workbench.queue.steerNowAria', { defaultValue: isEn ? 'Send immediately as Steer' : '立即改为 Steer 插队发送' })}
-                disabled={isDispatching} loading={isSendingItem}
+                disabled={actionsLocked} loading={isSendingItem}
                 icon={<ThunderboltOutlined aria-hidden style={{ color: token.colorWarning }} />} onClick={onSteerNow}
               >
                 {t('workbench.queue.steerNow', { defaultValue: isEn ? 'Steer' : '插队发' })}
@@ -737,7 +814,7 @@ function QueueItemRow(props: QueueItemRowProps) {
               <Button
                 ref={setEditBtnRef} size="small" type="text" data-testid="workbench-queue-edit"
                 aria-label={t('workbench.queue.editAria', { defaultValue: isEn ? 'Edit queued message' : '编辑待发消息' })}
-                disabled={isSendingItem} icon={<EditOutlined aria-hidden />} onClick={onStartEdit}
+                disabled={actionsLocked} icon={<EditOutlined aria-hidden />} onClick={onStartEdit}
               />
             </Tooltip>
 
@@ -745,7 +822,7 @@ function QueueItemRow(props: QueueItemRowProps) {
               <Button
                 size="small" type="text" danger data-testid="workbench-queue-remove"
                 aria-label={t('workbench.queue.removeAria', { defaultValue: isEn ? 'Remove queued message' : '删除待发消息' })}
-                disabled={isSendingItem} icon={<DeleteOutlined aria-hidden />} onClick={onRemove}
+                disabled={actionsLocked} icon={<DeleteOutlined aria-hidden />} onClick={onRemove}
               />
             </Tooltip>
           </div>
@@ -762,6 +839,10 @@ export function WorkbenchMessageQueue({
   alwaysShowModeSwitcher = false,
   hideWhenEmpty = false,
   modeInComposer = false,
+  connected = true,
+  awaitingReceiptId = null,
+  sendNowSteers = false,
+  onReorder,
 }: WorkbenchMessageQueueProps) {
   const { t, i18n } = useTranslation();
   const { token } = theme.useToken();
@@ -770,7 +851,24 @@ export function WorkbenchMessageQueue({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [dragId, setDragId] = useState<string | null>(null);
   const editBtnRefs = useRef<Map<string, HTMLElement | null>>(new Map());
+  const mentionLabels = useMemo(() => {
+    const employee = t('workbench.queue.mention.employee');
+    return {
+      employee,
+      emp: employee,
+      user: t('workbench.queue.mention.user'),
+      member: t('workbench.queue.mention.member'),
+      kb: t('workbench.queue.mention.kb'),
+      task: t('workbench.queue.mention.task'),
+      exec: t('workbench.queue.mention.exec'),
+      execution: t('workbench.queue.mention.exec'),
+      preset: t('workbench.queue.mention.preset'),
+      file: t('workbench.queue.mention.file'),
+      sop: t('workbench.queue.mention.sop'),
+    };
+  }, [t]);
 
   const list = Array.isArray(items) ? items : [];
   const steers = Array.isArray(pendingSteers) ? pendingSteers : [];
@@ -782,6 +880,20 @@ export function WorkbenchMessageQueue({
   }
 
   const isDispatching = busy || sendingId !== null;
+  const locked = connected === false;
+  const handleDragStart = (itemId: string) => () => setDragId(itemId);
+  const handleDragOver = (itemId: string) => (event: React.DragEvent<HTMLLIElement>) => {
+    if (!locked && dragId && dragId !== itemId) event.preventDefault();
+  };
+  const handleDrop = (targetId: string) => () => {
+    const sourceId = dragId;
+    setDragId(null);
+    if (!sourceId || sourceId === targetId) return;
+    const from = list.findIndex((item) => item.id === sourceId);
+    const to = list.findIndex((item) => item.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    onReorder?.(sourceId, to);
+  };
   const restoreEditFocus = (itemId: string) => {
     const run = () => { editBtnRefs.current.get(itemId)?.focus(); };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
@@ -806,7 +918,9 @@ export function WorkbenchMessageQueue({
     });
   };
 
-  const modeHint = sendMode === 'steer'
+  const modeHint = locked
+    ? t('workbench.queue.lockedHint')
+    : sendMode === 'steer'
     ? t('workbench.queue.steerHint', { defaultValue: isEn ? 'Injects immediately at the next step to course-correct this run.' : '立即注入当前运行中的下一步边界，实时纠偏方向。' })
     : paused
       ? t('workbench.queue.pausedHint', { defaultValue: isEn ? 'Auto-send paused. Messages stay queued until resumed or sent manually.' : '已暂停自动发出，消息留在队列中待手动发送或恢复自动发送。' })
@@ -843,6 +957,7 @@ export function WorkbenchMessageQueue({
         {!modeInComposer && <Segmented<WorkbenchSendMode>
           size="small"
           value={sendMode}
+          disabled={locked}
           onChange={onSendModeChange}
           data-testid="workbench-queue-mode-switcher"
           aria-label={t('workbench.queue.modeAria', { defaultValue: isEn ? 'In-flight message send mode' : '运行中消息发送模式' })}
@@ -900,7 +1015,7 @@ export function WorkbenchMessageQueue({
               >
                 <Button
                   size="small" type="text" data-testid="workbench-queue-pause-toggle" aria-pressed={paused}
-                  disabled={sendingId !== null}
+                  disabled={sendingId !== null || locked}
                   icon={paused ? <PlayCircleOutlined aria-hidden /> : <PauseCircleOutlined aria-hidden />}
                   onClick={onTogglePause}
                 >
@@ -912,7 +1027,7 @@ export function WorkbenchMessageQueue({
             ) : null}
             <Tooltip title={t('workbench.queue.clearTip', { defaultValue: isEn ? 'Clear all queued messages' : '清空全部待发消息' })}>
               <Button
-                size="small" type="text" danger data-testid="workbench-queue-clear" disabled={isDispatching}
+                size="small" type="text" danger data-testid="workbench-queue-clear" disabled={isDispatching || locked}
                 icon={<ClearOutlined aria-hidden />}
                 aria-label={t('workbench.queue.clear', { defaultValue: isEn ? 'Clear queue' : '清空队列' })}
                 onClick={onClear}
@@ -962,6 +1077,15 @@ export function WorkbenchMessageQueue({
               onRemove={() => onRemove(item.id)}
               onSteerNow={() => void onSteerNow(item.id)}
               onSendHeadNow={onSendHeadNow ? () => void onSendHeadNow(item.id) : undefined}
+              locked={locked}
+              awaitingReceipt={Boolean(awaitingReceiptId) && awaitingReceiptId === item.id}
+              sendNowSteers={sendNowSteers}
+              isDragging={dragId === item.id}
+              onDragStartItem={handleDragStart(item.id)}
+              onDragOverItem={handleDragOver(item.id)}
+              onDropItem={handleDrop(item.id)}
+              onDragEndItem={() => setDragId(null)}
+              mentionLabels={mentionLabels}
               setEditBtnRef={(node) => {
                 if (node) editBtnRefs.current.set(item.id, node);
                 else editBtnRefs.current.delete(item.id);

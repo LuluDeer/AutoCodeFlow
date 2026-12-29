@@ -39,6 +39,7 @@ import {
   Popover,
   Select,
   Space,
+  Spin,
   Tag,
   Tooltip,
   Typography,
@@ -82,16 +83,36 @@ import SlashCommandPopover, {
 import ReferenceChipsBar, {
   MAX_WORKBENCH_REFERENCES,
   resolveReferencesIntoPrompt,
-  type WorkbenchReferenceChip,
 } from './ReferenceChipsBar';
 import {
-  appendWorkbenchReference,
   detectComposerTrigger,
   isImeComposingEvent,
   removeTriggerRange,
-  replaceTriggerRange,
   type ComposerTriggerMatch,
 } from './composer-triggers';
+import CommandTokenChips from './composer/CommandTokenChips';
+import { useToolbarDisclosure } from './composer/toolbar-disclosure';
+import {
+  addComposerToken,
+  createMentionToken,
+  createSnippetToken,
+  mentionTokenId,
+  removeComposerToken,
+  removeLastComposerToken,
+  removeMentionTokens,
+  serializeComposerPrompt,
+  shouldBackspaceRemoveToken,
+  tokensToReferences,
+  type ComposerToken,
+} from './composer/composer-tokens';
+import {
+  attachmentUploadState,
+  createAttachmentId,
+  markAttachmentDone,
+  markAttachmentError,
+  markAttachmentRetry,
+  type AttachmentUploadState,
+} from './composer/attachment-status';
 import { useComposerInputHistory } from './useComposerInputHistory';
 import { useDraftAutosave } from './useDraftAutosave';
 import {
@@ -113,6 +134,7 @@ import {
   useWorkbenchComposerPreferences,
 } from './composer-preferences';
 import '../../styles/ux-workbench-composer.css';
+import './composer/toolbar-disclosure.css';
 
 /**
  * Prompt-first composer: auto-growing textarea, Enter to send / Shift+Enter
@@ -153,6 +175,8 @@ const STAGED_ATTACHMENTS_KEY = 'workbench.attachments.staged.v1';
 const TEXT_ATTACHMENT_HEADING = '\n\nAttached file: ';
 
 export interface ComposerAttachment {
+  /** 稳定本地 id（附件条逐项状态与重试的键；旧夹具缺省时按 name+index 退化）。 */
+  id?: string;
   name: string;
   size: number;
   mimeType: string;
@@ -162,7 +186,16 @@ export interface ComposerAttachment {
    */
   content: string;
   source: 'file' | 'desktop-preview';
+  /** R16 · 附件逐项三态：uploading / done / error（缺省 done）。 */
+  uploadState?: AttachmentUploadState;
+  /** error 态的可读原因。 */
+  uploadError?: string | null;
 }
+
+/** 附件逐项状态（跨切片可注入的重试回调签名）。 */
+export type ComposerAttachmentRetry = (
+  item: ComposerAttachment,
+) => Promise<Partial<ComposerAttachment> | null>;
 
 export interface StagedWorkbenchAttachment extends ComposerAttachment {
   stagedAt: string;
@@ -385,6 +418,8 @@ export interface WorkbenchComposerProps {
   planModeSlot?: ReactNode;
   /** Present only when the current submission will go through the queue controller. */
   queueMode?: Pick<WorkbenchMessageQueueProps, 'sendMode' | 'onSendModeChange' | 'paused' | 'busy'>;
+  /** R16 · 附件失败项原地重试的可注入回调（缺省用浏览器 File 重新读取）。 */
+  onRetryAttachment?: ComposerAttachmentRetry;
 }
 
 function WorkbenchComposerImpl({
@@ -408,6 +443,7 @@ function WorkbenchComposerImpl({
   onSlashCommand,
   planModeSlot,
   queueMode,
+  onRetryAttachment,
 }: WorkbenchComposerProps) {
   const { t, i18n } = useTranslation();
   const { prefs, setSubmitKey, setProseFontSize, setReadingWidth } =
@@ -432,7 +468,9 @@ function WorkbenchComposerImpl({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [trigger, setTrigger] = useState<ComposerTriggerMatch | null>(null);
-  const [references, setReferences] = useState<WorkbenchReferenceChip[]>([]);
+  // R16 · 原子 token 集合（@提及 + /命令片段），references 由其派生以兼容既有引用条/解析链路。
+  const [tokens, setTokens] = useState<ComposerToken[]>([]);
+  const [pendingAttachmentReads, setPendingAttachmentReads] = useState(0);
   const [resolvingRefs, setResolvingRefs] = useState(false);
   const [overLimitShakeSeq, setOverLimitShakeSeq] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -452,6 +490,11 @@ function WorkbenchComposerImpl({
   const pendingCaret = useRef<number | null>(null);
   const lastSeedTokenRef = useRef(seedToken);
   const submittingRef = useRef(false);
+  const tokensRef = useRef<ComposerToken[]>(tokens);
+  tokensRef.current = tokens;
+  /** 读取失败附件的原始 File，供原地重试（不进入 renderer 之外）。 */
+  const attachmentFilesRef = useRef<Map<string, File>>(new Map());
+  const references = useMemo(() => tokensToReferences(tokens), [tokens]);
 
   // 等受控值提交到 textarea 后再落光标，长草稿同时露出末行；不延迟抢回后续焦点。
   const focusDraft = useCallback((position: number) => {
@@ -585,7 +628,7 @@ function WorkbenchComposerImpl({
       setTextPreviews([]);
       setAttachmentError(null);
       setAttachmentNotice(null);
-      setReferences([]);
+      setTokens([]);
       setTrigger(null);
       clearStagedWorkbenchAttachments();
       if (fileRef.current) fileRef.current.value = '';
@@ -597,7 +640,9 @@ function WorkbenchComposerImpl({
     if (initialCadence) setCadence(initialCadence);
   }, [clearDraft, exitHistoryMode, initialPrompt, initialCadence, seedToken]);
 
-  const trimmed = prompt.trim();
+  // R16：token chip 与正文一起按既有纯文本契约序列化后再进入长度校验 / 附件注入 / 引用解析。
+  const serializedPrompt = serializeComposerPrompt(prompt, tokens);
+  const trimmed = serializedPrompt.trim();
   const tooLong = trimmed.length > WORKBENCH_PROMPT_MAX_CHARS;
   const canSend =
     trimmed.length > 0 && !tooLong && !disabled && !sending && !resolvingRefs;
@@ -605,7 +650,7 @@ function WorkbenchComposerImpl({
   const dirty =
     prompt.length > 0 ||
     attachments.length > 0 ||
-    references.length > 0 ||
+    tokens.length > 0 ||
     params.some(({ key, value }) => key || value) ||
     cadence !== initialCadence;
   useLayoutEffect(() => {
@@ -613,8 +658,10 @@ function WorkbenchComposerImpl({
     return () => onDraftChange?.(false);
   }, [dirty, onDraftChange]);
 
-  const acceptAttachments = (incoming: ComposerAttachment[]): boolean => {
-    if (incoming.length === 0) return true;
+  const acceptAttachments = (
+    incoming: ComposerAttachment[],
+  ): ComposerAttachment[] => {
+    if (incoming.length === 0) return [];
     let total = attachments.reduce((sum, item) => sum + item.size, 0);
     const accepted: ComposerAttachment[] = [];
     let firstError: string | null = null;
@@ -638,11 +685,72 @@ function WorkbenchComposerImpl({
     } else {
       setAttachmentError(null);
     }
-    if (accepted.length === 0) return false;
+    if (accepted.length === 0) return [];
     setAttachments((prev) => [...prev, ...accepted]);
     setAttachmentNotice(null);
-    return true;
+    return accepted;
   };
+
+  /**
+   * R16 · 附件逐项原地重试：优先走可注入回调；缺省用保留的浏览器 File 重新读取。
+   * 失败时回写 error 态并保留可重试；成功回写 done 态；无可用重试资源时保持原状。
+   */
+  const retryAttachmentItem = useCallback(
+    async (index: number) => {
+      const target = attachments[index];
+      if (!target) return;
+      const key = target.id ?? `att-index-${index}`;
+      const next = target.id
+        ? markAttachmentRetry(attachments, target.id)
+        : attachments.map((item, i) =>
+            i === index ? { ...item, uploadState: 'uploading' as const, uploadError: null } : item,
+          );
+      setAttachments(next);
+      try {
+        let patch: Partial<ComposerAttachment> | null = null;
+        if (onRetryAttachment) {
+          patch = await onRetryAttachment(target);
+        } else {
+          const file = attachmentFilesRef.current.get(key);
+          if (file) {
+            const content = await readFileContent(file);
+            patch = { content, size: file.size };
+          }
+        }
+        if (!patch) {
+          setAttachments((prev) =>
+            target.id
+              ? markAttachmentError(prev, target.id, t('workbench.attach.retryFailed'))
+              : prev.map((item, i) =>
+                  i === index
+                    ? { ...item, uploadState: 'error' as const, uploadError: t('workbench.attach.retryFailed') }
+                    : item,
+                ),
+          );
+          return;
+        }
+        setAttachments((prev) =>
+          target.id
+            ? markAttachmentDone(prev, target.id, patch as ComposerAttachment)
+            : prev.map((item, i) =>
+                i === index ? { ...item, ...patch, uploadState: 'done' as const, uploadError: null } : item,
+              ),
+        );
+        attachmentFilesRef.current.delete(key);
+      } catch {
+        setAttachments((prev) =>
+          target.id
+            ? markAttachmentError(prev, target.id, t('workbench.attach.retryFailed'))
+            : prev.map((item, i) =>
+                i === index
+                  ? { ...item, uploadState: 'error' as const, uploadError: t('workbench.attach.retryFailed') }
+                  : item,
+              ),
+        );
+      }
+    },
+    [attachments, onRetryAttachment, t],
+  );
 
   const submit = async () => {
     if (!canSend || submittingRef.current) return;
@@ -733,7 +841,10 @@ function WorkbenchComposerImpl({
     setAttachments([]);
     setTextPreviews([]);
     setAttachmentError(null);
-    setReferences([]);
+    setTokens([]);
+    tokensRef.current = [];
+    attachmentFilesRef.current.clear();
+    setPendingAttachmentReads(0);
     setTrigger(null);
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -762,22 +873,51 @@ function WorkbenchComposerImpl({
       return;
     }
     setAttachmentError(null);
-    // 部分读取失败不该毁掉整批：读成功的照常挂载，失败项由既有错误位如实提示。
-    const settled = await Promise.allSettled(
-      picked.map(async (file): Promise<ComposerAttachment> => ({
-        name: file.name,
-        size: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        content: await readFileContent(file),
-        source: 'file' as const,
-      })),
+    // R16 · R16 交互切片 4：部分读取失败不再静默丢弃——逐项落 done / error，
+    // 失败项在附件条内就地给出「重试」，成功项照常挂载。
+    setPendingAttachmentReads((n) => n + picked.length);
+    const results = await Promise.all(
+      picked.map(async (file) => {
+        const id = createAttachmentId();
+        const base = {
+          id,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          source: 'file' as const,
+        };
+        try {
+          const content = await readFileContent(file);
+          return {
+            ok: true as const,
+            item: { ...base, content, uploadState: 'done' as const } as ComposerAttachment,
+          };
+        } catch {
+          attachmentFilesRef.current.set(id, file);
+          return {
+            ok: false as const,
+            item: {
+              ...base,
+              content: '',
+              uploadState: 'error' as const,
+              uploadError: t('workbench.attach.readFailed'),
+            } as ComposerAttachment,
+          };
+        } finally {
+          setPendingAttachmentReads((n) => Math.max(0, n - 1));
+        }
+      }),
     );
-    const read = settled.flatMap((r) =>
-      r.status === 'fulfilled' ? [r.value] : [],
-    );
-    const attached = acceptAttachments(read);
-    if (attached && read.length < picked.length) {
+    const accepted = acceptAttachments(results.map((r) => r.item));
+    if (results.some((r) => !r.ok)) {
       setAttachmentError(t('workbench.attach.pickFailed'));
+    }
+    if (accepted.length < results.length) {
+      const acceptedIds = new Set(accepted.map((item) => item.id));
+      for (const r of results) {
+        if (!r.ok && r.item.id && acceptedIds.has(r.item.id)) continue;
+        if (!r.ok && r.item.id) attachmentFilesRef.current.delete(r.item.id);
+      }
     }
   };
 
@@ -791,14 +931,16 @@ function WorkbenchComposerImpl({
       const asAttachments: ComposerAttachment[] = picked.map((file) => {
         const content = file.textPreview ?? '';
         return {
+          id: createAttachmentId(),
           name: file.name,
           size: file.size ?? approximateBytes(content),
           mimeType: file.mimeType ?? 'application/octet-stream',
           content,
           source: 'desktop-preview',
+          uploadState: 'done' as const,
         };
       });
-      if (!acceptAttachments(asAttachments)) return;
+      if (acceptAttachments(asAttachments).length === 0) return;
       setTextPreviews((prev) => [
         ...prev,
         ...picked.filter((file) => file.textPreview),
@@ -925,13 +1067,15 @@ function WorkbenchComposerImpl({
       e.preventDefault();
       const name = makePastedSnippetName(attachments.map((item) => item.name));
       const snippet: ComposerAttachment = {
+        id: createAttachmentId(),
         name,
         size: approximateBytes(plainText),
         mimeType: 'text/plain',
         content: plainText,
         source: 'file',
+        uploadState: 'done' as const,
       };
-      if (acceptAttachments([snippet])) {
+      if (acceptAttachments([snippet]).length > 0) {
         message.info(ergoCopy.snippetCollapsed);
       }
     }
@@ -1035,47 +1179,64 @@ function WorkbenchComposerImpl({
 
   const handleSelectMention = (item: WorkbenchMentionItem) => {
     exitHistoryMode();
+    // R16：token 原子进入 chip 集合，不再把裸 insertToken 文本留在 textarea 里被拆散；
+    // 仅摘掉触发词（@inc 等），提交时由 serializeComposerPrompt 还原既有纯文本契约。
     if (trigger?.kind === 'mention') {
-      const replaced = replaceTriggerRange(prompt, trigger, item.insertToken);
-      pendingCaret.current = replaced.caret;
-      updatePromptAndAutosave(replaced.text);
+      const stripped = removeTriggerRange(prompt, trigger);
+      pendingCaret.current = stripped.caret;
+      updatePromptAndAutosave(stripped.text);
     }
     setTrigger(null);
-    const chip: WorkbenchReferenceChip = {
-      kind: item.kind,
-      id: item.id,
-      label: item.label,
-      subtitle: item.subtitle,
-      badge: item.badge,
-      insertToken: item.insertToken,
-    };
-    const appended = appendWorkbenchReference(references, chip);
-    if (appended.limitReached) {
+    const incoming = createMentionToken(item);
+    const current = tokensRef.current;
+    const next = addComposerToken(current, incoming, {
+      mentionMax: MAX_WORKBENCH_REFERENCES,
+    });
+    if (next.limitReached) {
       message.warning(
         t('workbench.mentions.limitReached', { max: MAX_WORKBENCH_REFERENCES }),
       );
       return;
     }
-    if (appended.added) {
-      setReferences(appended.items);
+    if (next.added) {
+      tokensRef.current = next.tokens;
+      setTokens(next.tokens);
     }
   };
+
+  /** 移除指定 token（引用条 × / 命令 chip × / Backspace 整块删除共用）。 */
+  const handleRemoveToken = useCallback((tokenId: string) => {
+    const next = removeComposerToken(tokensRef.current, tokenId);
+    if (next.length === tokensRef.current.length) return;
+    tokensRef.current = next;
+    setTokens(next);
+  }, []);
 
   const handleSelectSlash = (selection: SlashCommandSelection) => {
     exitHistoryMode();
     const activeRange = trigger?.kind === 'slash' ? trigger : null;
     setTrigger(null);
     if (selection.kind === 'snippet') {
+      // R16：斜杠片段（/命令）同样作为原子命令 chip 进入 token 集合：
+      // 摘掉触发词后不把片段正文裸插进 textarea，提交时按既有契约还原片段正文。
       if (activeRange) {
-        const replaced = replaceTriggerRange(
-          prompt,
-          activeRange,
-          selection.snippet.content,
+        const stripped = removeTriggerRange(prompt, activeRange);
+        pendingCaret.current = stripped.caret;
+        updatePromptAndAutosave(stripped.text);
+      }
+      const incoming = createSnippetToken(selection.snippet);
+      const next = addComposerToken(tokensRef.current, incoming);
+      if (next.limitReached) {
+        message.warning(
+          t('workbench.composer.tokens.limitReached', {
+            max: 12,
+          }),
         );
-        pendingCaret.current = replaced.caret;
-        updatePromptAndAutosave(replaced.text);
-      } else {
-        insertTextAtCursor(selection.snippet.content);
+        return;
+      }
+      if (next.added) {
+        tokensRef.current = next.tokens;
+        setTokens(next.tokens);
       }
       return;
     }
@@ -1094,7 +1255,9 @@ function WorkbenchComposerImpl({
       setTextPreviews([]);
       setAttachmentError(null);
       setAttachmentNotice(null);
-      setReferences([]);
+      setTokens([]);
+      tokensRef.current = [];
+      attachmentFilesRef.current.clear();
       pendingCaret.current = 0;
       return;
     }
@@ -1235,7 +1398,7 @@ function WorkbenchComposerImpl({
     />
   );
 
-  const charCount = prompt.length;
+  const charCount = serializedPrompt.length;
   const showCharBudget = charCount >= WORKBENCH_PROMPT_WARN_CHARS;
   const charRemaining = WORKBENCH_PROMPT_MAX_CHARS - charCount;
   const charBudgetLevel: 'warning' | 'near-limit' | 'over' =
@@ -1359,10 +1522,27 @@ function WorkbenchComposerImpl({
   const steerDetail = t('workbench.queue.steerDetail');
   const sendLabel = queueMode ? (steer ? steerLabel : queueLabel) : t('workbench.action.send');
   const sendHelp = queueMode ? (steer ? steerDetail : queueDetail) : sendLabel;
+  // R16 · 工具栏 7 档几何收敛：footer 实测宽度驱动 data-toolbar-tier（见 composer/toolbar-disclosure.ts）。
+  const footRef = useRef<HTMLDivElement | null>(null);
+  const toolbarContentKey = [
+    running ? 'r1' : 'r0',
+    moreOpen ? 'm1' : 'm0',
+    textOnly ? 't1' : 't0',
+    showCharBudget ? 'c1' : 'c0',
+    inputHistory.isActive ? 'h1' : 'h0',
+    cadenceInFooter ? 'f1' : 'f0',
+    trimmed ? 'd1' : 'd0',
+    sending ? 's1' : 's0',
+    disabled ? 'x1' : 'x0',
+    planModeSlot ? 'p1' : 'p0',
+    queueMode ? 'q1' : 'q0',
+  ].join('');
+  const toolbarTier = useToolbarDisclosure(footRef, toolbarContentKey);
   const composer = (
     <div
       className={`cxwb-composer wb-ux-composer${hero ? ' cxwb-composer--hero' : ''}`}
       data-testid="workbench-composer"
+      data-toolbar-tier={toolbarTier}
       data-running={running || undefined}
       data-more-open={moreOpen || undefined}
       data-send-mode={queueMode?.sendMode}
@@ -1412,15 +1592,20 @@ function WorkbenchComposerImpl({
 
       <ReferenceChipsBar
         references={references}
-        onRemove={(ref) =>
-          setReferences((prev) =>
-            prev.filter((item) => !(item.kind === ref.kind && item.id === ref.id)),
-          )
-        }
-        onClear={() => setReferences([])}
+        onRemove={(ref) => handleRemoveToken(mentionTokenId(ref.kind, ref.id))}
+        onClear={() => {
+          const next = removeMentionTokens(tokensRef.current);
+          tokensRef.current = next;
+          setTokens(next);
+        }}
         disabled={disabled || sending || resolvingRefs}
         resolving={resolvingRefs}
         style={references.length > 0 ? { padding: '6px 12px 0' } : undefined}
+      />
+      <CommandTokenChips
+        tokens={tokens}
+        onRemove={handleRemoveToken}
+        disabled={disabled || sending || resolvingRefs}
       />
 
       {showDraftBanner || showSecretBanner ? (
@@ -1546,6 +1731,23 @@ function WorkbenchComposerImpl({
           }
         }}
         onKeyDown={(e) => {
+          // R16 · 原子 chip：光标折叠在文本区起点（紧邻 chip 条）时 Backspace 整块删除最后一个 token，
+          // 不退化成裸文本；有选区 / 正文中间交还 textarea 做普通文本删除。
+          if (
+            e.key === 'Backspace' &&
+            !isComposingRef.current &&
+            shouldBackspaceRemoveToken({
+              selectionStart: e.currentTarget.selectionStart,
+              selectionEnd: e.currentTarget.selectionEnd,
+              tokenCount: tokensRef.current.length,
+            })
+          ) {
+            e.preventDefault();
+            const { tokens: nextTokens } = removeLastComposerToken(tokensRef.current);
+            tokensRef.current = nextTokens;
+            setTokens(nextTokens);
+            return;
+          }
           if (trigger?.kind === 'mention' && mentionPopoverRef.current?.handleKeyDown(e)) {
             return;
           }
@@ -1573,22 +1775,86 @@ function WorkbenchComposerImpl({
         data-testid="workbench-composer-input"
       />
 
-      {attachmentNames.length > 0 ? (
-        <div className="cxwb-composer-tags">
+      {attachmentNames.length > 0 || pendingAttachmentReads > 0 ? (
+        <div className="cxwb-composer-tags" data-testid="workbench-composer-attachments">
+          {pendingAttachmentReads > 0 ? (
+            <span
+              className="cxwb-composer-attach-pending"
+              data-testid="workbench-composer-attach-pending"
+              role="status"
+              aria-live="polite"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+            >
+              <Spin size="small" aria-hidden />
+              <span>
+                {t('workbench.attach.uploading', { count: pendingAttachmentReads })}
+              </span>
+            </span>
+          ) : null}
           {attachments.map((item, index) => {
+            const state = attachmentUploadState(item);
             const isSnippet = isPastedSnippetName(item.name);
             const snippetPreview = isSnippet
               ? `${item.content.slice(0, 160)}${item.content.length > 160 ? '…' : ''}`
               : undefined;
+            if (state === 'error') {
+              return (
+                <span
+                  key={item.id ?? `${item.name}:${index}`}
+                  className="cxwb-composer-attachment-error"
+                  data-testid={`workbench-composer-attachment-error-${index}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}
+                >
+                  <Tag
+                    color="error"
+                    closable
+                    onClose={() =>
+                      setAttachments((prev) => prev.filter((_, i) => i !== index))
+                    }
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {item.name} · {t('workbench.attach.readFailed')}
+                  </Tag>
+                  <span className="cxwb-composer-attachment-error-text" role="alert">
+                    {item.uploadError || t('workbench.attach.readFailed')}
+                  </span>
+                  <button
+                    type="button"
+                    className="cxwb-composer-attachment-retry"
+                    data-testid={`workbench-composer-attachment-retry-${index}`}
+                    disabled={disabled || sending}
+                    onClick={() => void retryAttachmentItem(index)}
+                    style={{
+                      minWidth: 24,
+                      minHeight: 24,
+                      padding: '0 8px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {t('workbench.attach.retry')}
+                  </button>
+                </span>
+              );
+            }
             return (
               <Tag
-                key={`${item.name}:${index}`}
+                key={item.id ?? `${item.name}:${index}`}
                 closable
                 onClose={() =>
                   setAttachments((prev) => prev.filter((_, i) => i !== index))
                 }
               >
-                {isSnippet ? (
+                {state === 'uploading' ? (
+                  <span
+                    className="cxwb-composer-attachment-uploading"
+                    data-testid={`workbench-composer-attachment-uploading-${index}`}
+                    role="status"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <Spin size="small" aria-hidden />
+                    <span>{item.name}</span>
+                  </span>
+                ) : isSnippet ? (
                   <span className="cxwb-snippet-tag">
                     <Tooltip title={snippetPreview}>
                       <span>{item.name}</span>
@@ -1690,7 +1956,7 @@ function WorkbenchComposerImpl({
         </div>
       ) : null}
 
-      <div className="cxwb-composer-foot">
+      <div className="cxwb-composer-foot" ref={footRef} data-testid="workbench-composer-foot">
         <div className="cxwb-composer-left">
           {!textOnly ? (
             <Tooltip title={t('workbench.attach.hint')}>

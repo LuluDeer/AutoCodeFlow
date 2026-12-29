@@ -31,6 +31,17 @@ export const LIGHT_TOKENS = {
   text: '#0F172A',
   textSecondary: '#475569',
   muted: '#F1F5F9',
+  /**
+   * Wave 59 · R16 净室借鉴：唯一活态蓝（运行中/实时流/活跃进度/焦点描边）。
+   * 亮面与主操作蓝同源；只作 ink/描边，实心填充仍走 PRIMARY_BUTTON。
+   */
+  live: '#175CD3',
+  /** 单档浮层 lift（与 --acf-shadow-lift / 亮面 --acf-shadow-3 同源）。 */
+  shadowLift: '0 12px 32px -12px rgba(15, 23, 42, 0.22)',
+  /** 极轻釉色窗底；渐变表达式单源在 styles/acf-tokens.css 的 --acf-shell-glaze。 */
+  shellGlaze: 'var(--acf-shell-glaze)',
+  /** 键盘 2px 焦点环颜色（与 --acf-focus-live 同源）。 */
+  focusLive: '#175CD3',
 } as const;
 
 /** 暗色面（统一四级抬升阶梯：画布 #020617 → 主面 #0F172A → 浮层/次级面 #1A1E2F → 细边框 #283548） */
@@ -42,6 +53,14 @@ export const DARK_TOKENS = {
   text: DESIGN_TOKENS.foregroundOnDark, // #F8FAFC
   textSecondary: '#94A3B8',
   muted: DESIGN_TOKENS.muted, // #1A1E2F 次级/嵌套容器（Tier 2，消除旧版 container/muted 倒置）
+  /** 暗面 live 蓝切到现有交互浅蓝 #93C5FD（#0F172A 上 9.9:1）。 */
+  live: '#93C5FD',
+  /** 暗面单档 lift（与 --acf-shadow-lift / 暗面 --acf-shadow-3 同源）。 */
+  shadowLift: '0 12px 36px -8px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(148, 163, 184, 0.14)',
+  /** 极轻釉色窗底；渐变表达式单源在 styles/acf-tokens.css 的 --acf-shell-glaze。 */
+  shellGlaze: 'var(--acf-shell-glaze)',
+  /** 键盘 2px 焦点环颜色（与 --acf-focus-live 同源）。 */
+  focusLive: '#93C5FD',
 } as const;
 
 /** MASTER.md §Typography——Fira Code=代码/日志/等宽，Fira Sans=正文 */

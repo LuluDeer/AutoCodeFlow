@@ -31,6 +31,35 @@
 
 **Color Notes:** Dark bg + green positive indicators
 
+### 现行双端语义 Token 契约（Wave 59 · 视觉语法裁决）
+
+> 设计灵感来源：**R16**（仅借鉴结构与视觉语法，不复制代码）。裁决：
+> **单一 live 蓝、单档 lift、键盘 2px 环、釉色窗底单次绘制**。
+> 既有 `--acf-*` / `--cx-*` / 桌面 `--bg-*` 名称与色值基线全部保留，
+> 新语义以**增量别名**叠加，不删改旧名。
+
+| 语义 | Web 源（`apps/admin-web/src/styles/acf-tokens.css`） | Web TS（`src/theme/tokens.ts`） | 桌面源（`apps/executor-desktop/src/renderer/styles/globals.css`） |
+|---|---|---|---|
+| 唯一 live 蓝 | `--acf-live`（亮=`var(--acf-color-primary)` #175cd3；暗=`var(--acf-color-link)` #93c5fd） | `LIGHT_TOKENS.live` / `DARK_TOKENS.live` | `--live`（亮 #4f46e5 / 暗 #818cf8，沿用原焦点环字面值）；`--focus-ring: var(--live)` |
+| 单档 lift | `--acf-shadow-lift`（指向 `--acf-shadow-3`） | `shadowLift` | `--shadow-lift`（`--shadow-lg` + 0.5px 轮廓画进投影，不叠 border）；浮层类 `.acf-surface-lift` |
+| 极轻釉色窗底 | `--acf-shell-glaze`（≤5% live 蓝，仅窗口根） | `shellGlaze` | `--shell-bg`（四光斑径向底，≤7% live 蓝）；`glaze-shell.css` 的 `[data-window-material]` 单次绘制 |
+| 键盘 2px 焦点环 | `--acf-focus-live`（2px live 蓝 `outline` + 2px offset） | `focusLive` | `--focus-ring` → `--live`（`2px solid` + `2px offset`） |
+| 侧栏/导航墨色 | — | — | `--sidebar-muted-fg`；选中态 `.acf-nav-selected-ink`（前景色 + 600 字重，而非常驻蓝底）、`.acf-nav-idle-ink` |
+
+**规则（双端一致）：**
+
+1. **单一 live 蓝**：运行中/实时流/活跃进度/live 焦点只取一个蓝，不新增第二个强调蓝；
+   实心动作仍走既有主按钮蓝（白字 ≥4.5:1），live 只作文字/描边/状态点。
+2. **单档 lift**：浮层/弹层/菜单只取一档 lift；桌面端轮廓已画进投影，
+   消费方**不得再叠 border**。
+3. **釉色窗底**：窗口根**单次**绘制，不渗进正文/浮层表面；桌面端在
+   `prefers-contrast: more`（关渐变、提边框、lift 轮廓加粗、焦点 3px）与
+   `prefers-reduced-transparency: reduce`（关渐变平底）下降级。
+4. **键盘 2px 焦点环**：`:focus-visible` 统一 `2px live` 蓝 + 2px offset；
+   暗面 live 必须对表面 ≥3:1，live 文字 ≥4.5:1。
+5. **选中态不用常驻蓝底**：导航/列表选中以「前景色 + 字重」表达（桌面类名
+   `.acf-nav-selected-ink`），焦点环只在键盘聚焦时出现。
+
 ### Typography
 
 - **Heading Font:** Fira Code

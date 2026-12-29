@@ -40,6 +40,10 @@ import {
 import { showApiError } from '../../utils/error';
 import { showUndoToast } from '../feedback/undoToast';
 import { sessionStatusLabel } from './statusLabel';
+import {
+  SessionRailFilterChips,
+  type RailChipOption,
+} from './rail/SessionRailFilterChips';
 
 export const STATUS_FILTERS = [
   'all',
@@ -476,6 +480,45 @@ export interface SessionRailToolbandProps extends SessionRailFilterPopoverProps 
   pageFailed: boolean;
   error: string | null;
   onLoadMore?: () => void;
+  /** 常驻正交筛选芯片的分面计数来源（筛选前的会话列表）。 */
+  sessions?: readonly WorkbenchSessionListItem[];
+}
+
+/** 从 STATUS_FILTERS / SESSION_KIND_FILTERS 单一数据源派生常驻芯片选项。 */
+export function buildRailChipOptions(
+  t: TFunction,
+  sessions: readonly WorkbenchSessionListItem[],
+  status: StatusFilter,
+  kind: SessionKindFilter,
+  onStatusChange: (next: StatusFilter) => void,
+  onKindChange: (next: SessionKindFilter) => void,
+): {
+  kinds: RailChipOption<SessionKindFilter>[];
+  statuses: RailChipOption<StatusFilter>[];
+} {
+  const kinds = SESSION_KIND_FILTERS.map((value) => ({
+    value,
+    label: value === 'all' ? t('workbench.filter.allKind') : kindLabel(t, value),
+    count: sessions.filter(
+      (item) =>
+        (status === 'all' || matchesStatusFilter(status, item.status)) &&
+        (value === 'all' || sessionKindOf(item) === value),
+    ).length,
+    pressed: kind === value,
+    onClick: () => onKindChange(kind === value ? 'all' : value),
+  }));
+  const statuses = STATUS_FILTERS.map((value) => ({
+    value,
+    label: value === 'all' ? t('workbench.filter.allStatus') : sessionStatusLabel(t, value),
+    count: sessions.filter(
+      (item) =>
+        (kind === 'all' || sessionKindOf(item) === kind) &&
+        (value === 'all' || matchesStatusFilter(value, item.status)),
+    ).length,
+    pressed: status === value,
+    onClick: () => onStatusChange(status === value ? 'all' : value),
+  }));
+  return { kinds, statuses };
 }
 
 export function SessionRailToolband({
@@ -496,9 +539,18 @@ export function SessionRailToolband({
   pageFailed,
   error,
   onLoadMore,
+  sessions = [],
   ...popoverProps
 }: SessionRailToolbandProps) {
-  const { t, selectedFolderId, bookmarkFilter, status, kind } = popoverProps;
+  const { t, selectedFolderId, bookmarkFilter, status, kind, onStatusChange, onKindChange } = popoverProps;
+  const chipOptions = buildRailChipOptions(
+    t,
+    sessions,
+    status,
+    kind,
+    onStatusChange,
+    onKindChange,
+  );
   return (
     <div className="cxwb-rail-toolband">
       <div className="cxwb-rail-search-row">
@@ -543,6 +595,12 @@ export function SessionRailToolband({
           />
         </Popover>
       </div>
+
+      <SessionRailFilterChips
+        t={t}
+        kindOptions={chipOptions.kinds}
+        statusOptions={chipOptions.statuses}
+      />
 
       {filterActive && (
         <SessionRailActiveFilters

@@ -26,13 +26,20 @@ import {
 import { createPortal } from 'react-dom';
 import {
   ClockCircleOutlined,
+  CopyOutlined,
   OrderedListOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
+import { copyText } from '../../utils/clipboard';
 import { sessionStatusLabel } from './statusLabel';
+import {
+  formatIdentityCopy,
+  truncateHeadKeepTail,
+} from './rail/path-truncate';
 import './workbench-delight-wave55.css';
+import './rail/rail-w59.css';
 
 export type SessionPreviewStatusTone =
   | 'running'
@@ -71,6 +78,10 @@ export interface SessionHoverPreviewData {
   /** Convenience shorthand aliases when not nesting under `exchange`. */
   lastUserMessage?: string | null;
   lastAssistantMessage?: string | null;
+  /** Optional execution node shown in the identity info block. */
+  executionNode?: string | null;
+  /** Optional working directory shown in the identity info block (tail preserved). */
+  workingDir?: string | null;
 }
 
 export interface SessionHoverPreviewCardProps {
@@ -149,7 +160,7 @@ function computePopoverPosition(
   }
   const rect = anchor.getBoundingClientRect();
   const cardWidth = 316;
-  const approxHeight = 200;
+  const approxHeight = 280;
   const gap = 10;
   const margin = 12;
   const vw = window.innerWidth || 1280;
@@ -198,6 +209,8 @@ export const SessionHoverPreviewCard = memo(function SessionHoverPreviewCard({
 
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<CSSProperties>({ top: 12, left: 12 });
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; ok: boolean } | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -211,6 +224,12 @@ export const SessionHoverPreviewCard = memo(function SessionHoverPreviewCard({
   }, []);
 
   useEffect(() => clearTimers, [clearTimers]);
+
+  useEffect(() => () => {
+    if (copyFeedbackTimerRef.current !== null) {
+      window.clearTimeout(copyFeedbackTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (disabled && open) {
@@ -315,6 +334,26 @@ export const SessionHoverPreviewCard = memo(function SessionHoverPreviewCard({
   const relativeTime = session.updatedAt ? formatRelativeTime(session.updatedAt, t) : null;
   const exactTime = session.updatedAt ? formatDateTime(session.updatedAt) : undefined;
   const hasSteps = typeof session.stepCount === 'number' && Number.isFinite(session.stepCount);
+  const identityRows = [
+    { key: 'session', label: t('workbench.rail.preview.sessionName'), value: session.title },
+    { key: 'node', label: t('workbench.rail.preview.executionNode'), value: session.executionNode },
+    { key: 'workdir', label: t('workbench.rail.preview.workingDir'), value: session.workingDir },
+  ].filter((row): row is { key: string; label: string; value: string } =>
+    typeof row.value === 'string' && row.value.trim().length > 0,
+  );
+
+  const handleCopyIdentity = (key: string, label: string, value: string) => {
+    void copyText(formatIdentityCopy(label, value)).then((ok) => {
+      setCopyFeedback({ key, ok });
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = window.setTimeout(() => {
+        copyFeedbackTimerRef.current = null;
+        setCopyFeedback(null);
+      }, 1800);
+    });
+  };
 
   const popoverNode = open ? (
     <div
@@ -367,6 +406,49 @@ export const SessionHoverPreviewCard = memo(function SessionHoverPreviewCard({
           <span>{resolvedStatusLabel}</span>
         </span>
       </div>
+
+      {identityRows.length > 0 ? (
+        <div className="acf-w55-preview-identity" data-testid="session-hover-preview-identity">
+          {identityRows.map((row) => {
+            const displayValue =
+              row.key === 'workdir' ? truncateHeadKeepTail(row.value) : row.value;
+            const isCopied = copyFeedback?.key === row.key && copyFeedback.ok;
+            return (
+              <div
+                key={row.key}
+                className="acf-w55-preview-identity-row"
+                data-testid={`session-hover-preview-identity-${row.key}`}
+              >
+                <span className="acf-w55-preview-identity-label">{row.label}</span>
+                <span
+                  className="acf-w55-preview-identity-value"
+                  title={row.value}
+                  data-testid={`session-hover-preview-identity-value-${row.key}`}
+                >
+                  {displayValue}
+                </span>
+                <button
+                  type="button"
+                  className="acf-w55-preview-identity-copy"
+                  data-testid={`session-hover-preview-copy-${row.key}`}
+                  aria-label={t('workbench.rail.preview.copyLabel', { label: row.label })}
+                  title={isCopied ? t('workbench.rail.preview.copied') : row.label}
+                  onClick={() => handleCopyIdentity(row.key, row.label, row.value)}
+                >
+                  <CopyOutlined aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+          <span role="status" aria-live="polite" className="acf-w55-preview-identity-feedback">
+            {copyFeedback
+              ? copyFeedback.ok
+                ? t('workbench.rail.preview.copied')
+                : t('workbench.rail.preview.copyFailed')
+              : ''}
+          </span>
+        </div>
+      ) : null}
 
       {showExchangeSection ? (
         <div className="acf-w55-preview-exchanges" data-testid="session-hover-preview-exchange">

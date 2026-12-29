@@ -1,0 +1,65 @@
+/* R16 — 工具组折叠态摘要预览：有界高度内部滚动，不撑高时间线。 */
+.acf-r16-toolgroup-preview {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px 6px;
+  border-top: 1px solid var(--acf-w57-border, rgba(0, 0, 0, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acf-r16-toolgroup-preview:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring, #1677ff);
+  outline-offset: -2px;
+}
+
+.acf-r16-toolgroup-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  box-sizing: border-box;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--acf-w57-ink-2, rgba(0, 0, 0, 0.65));
+}
+
+.acf-r16-toolgroup-preview-row--cluster {
+  color: var(--acf-w57-ink-3, rgba(0, 0, 0, 0.45));
+  font-size: 11px;
+}
+
+.acf-r16-toolgroup-preview-tool {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--acf-w57-ink, rgba(0, 0, 0, 0.88));
+}
+
+.acf-r16-toolgroup-preview-args {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--acf-w57-ink-3, rgba(0, 0, 0, 0.45));
+}
+
+.acf-r16-toolgroup-preview-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--acf-w57-ink-3, rgba(0, 0, 0, 0.45));
+}
+
+.acf-r16-toolgroup-preview-status--running,
+.acf-r16-toolgroup-preview-status--waiting {
+  color: var(--acf-color-warning, #d48806);
+}
+
+.acf-r16-toolgroup-preview-status--failed {
+  color: var(--acf-color-danger, #cf1322);
+}
+
+.acf-r16-toolgroup-preview-row--active .acf-r16-toolgroup-preview-tool {
+  font-weight: 600;
+}

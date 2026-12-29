@@ -64,6 +64,14 @@ export interface Delegation {
   depth?: number;
   /** 父委派单 id；链根为 null。 */
   parentDelegationId?: string | null;
+  /** 圆桌来源（W59）：来源圆桌所属项目 id。 */
+  roundtableProjectId?: string | null;
+  /** 圆桌来源（W59）：来源圆桌房间 id；普通委派为 null。 */
+  roundtableRoomId?: string | null;
+  /** 圆桌来源（W59）：行动项来源发言 id。 */
+  roundtableTurnId?: string | null;
+  /** 圆桌来源（W59）：Decision Minutes 行动项 id。 */
+  roundtableActionItemId?: string | null;
   /** 直接子单汇总；无子单为 null（仅列表读面返回）。 */
   childSummary?: DelegationSummary | null;
   createdAt: string;

@@ -58,6 +58,13 @@ import type { TurnRegeneratePayload } from './TurnRegenerateMenu';
 import type { TurnBranchSibling } from './TurnBranchPicker';
 import type { TurnStopReason } from './TurnTimingAndStoppedFooter';
 import type { TurnFollowUpChip } from './TurnFollowUpChips';
+import ApprovalDecisionReceipts from './timeline/ApprovalDecisionReceipt';
+import { useApprovalDecisionProjections } from './timeline/approvalReceiptProjection';
+import MessageDeliveryStatus from './timeline/MessageDeliveryStatus';
+import {
+  deriveTimelineDeliveryState,
+  type MessageDeliveryState,
+} from './timeline/messageDelivery';
 import '../../styles/ux-workbench-timeline.css';
 
 const StepTagPopover = lazy(() => import('./StepTagPopover'));
@@ -323,6 +330,7 @@ const StepCard = memo(function StepCard({
   onUserMessageForked,
   findMatch,
   jumpHighlighted = false,
+  delivery,
 }: {
   step: WorkbenchStep;
   sessionId?: string;
@@ -343,6 +351,8 @@ const StepCard = memo(function StepCard({
   onUserMessageForked?: (forkedSessionId: string) => void;
   findMatch?: 'match' | 'active';
   jumpHighlighted?: boolean;
+  /** R16：最后一条用户消息的四态发送反馈（其它步骤不传）。 */
+  delivery?: MessageDeliveryState | null;
 }) {
   const { t, i18n } = useTranslation();
   const isEn = (i18n.resolvedLanguage ?? i18n.language ?? 'zh')
@@ -455,6 +465,12 @@ const StepCard = memo(function StepCard({
         <div className="cxwb-msg-head">
           <span className="cxwb-msg-role">{stepRoleLabel(t, step.role)}</span>
           <span className="cxwb-msg-time">{formatTime(step.createdAt)}</span>
+          {isUser && delivery ? (
+            <MessageDeliveryStatus
+              state={delivery}
+              onRetry={onRetry ? handleRerunStep : undefined}
+            />
+          ) : null}
           {showActions ? (
             <div
               className="wb-ux-msg-actions"
@@ -1122,6 +1138,9 @@ export default function WorkbenchTimeline({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  // R16：审批「只读回执行」本地投影（按 approvalKey 记录一次裁决，切会话/重连清态）。
+  const approvalProjections = useApprovalDecisionProjections(detail.sessionId, detail.approvalItems);
+  const { record: recordApprovalDecision, settle: settleApprovalDecision } = approvalProjections;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -1205,6 +1224,17 @@ export default function WorkbenchTimeline({
   const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
+  const lastUserSeq = lastUserStep?.seq ?? null;
+  const hasReplyAfterLastUser = lastUserSeq !== null && conversationSteps.some(
+    (step) => step.role === 'assistant' && step.seq > lastUserSeq,
+  );
+  const lastUserDelivery = deriveTimelineDeliveryState({
+    hasUser: lastUserStep !== undefined,
+    isRunning,
+    live,
+    hasReplyAfterLastUser,
+    errorMessage: hideError ? null : detail.errorMessage ?? null,
+  });
   const conclusionText = typeof detail.conclusion === 'string'
     ? detail.conclusion
     : detail.conclusion ? JSON.stringify(detail.conclusion) : '';
@@ -1274,6 +1304,27 @@ export default function WorkbenchTimeline({
       pauseAutoFollow();
     }
   }, [follow, pauseAutoFollow]);
+
+  // R16：包装 onDecide —— 记录本地投影，并原样透传返回值/参数个数（空附言两参调用不变）。
+  const handleApprovalDecide = useCallback<WorkbenchApprovalDecide>(
+    (key, decision, note) => {
+      recordApprovalDecision(key, decision, note);
+      const result = note === undefined ? onDecide(key, decision) : onDecide(key, decision, note);
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        return Promise.resolve(result).then((applied) => {
+          settleApprovalDecision(key, applied);
+          return applied;
+        }).catch((error: unknown) => {
+          settleApprovalDecision(key, false);
+          throw error;
+        });
+      }
+      // 同步失败返回（旧调用方可能直接返回 false）与 void 的联合类型无法直接比较，按 unknown 收窄。
+      if ((result as unknown) === false) settleApprovalDecision(key, false);
+      return result;
+    },
+    [onDecide, recordApprovalDecision, settleApprovalDecision],
+  );
 
   const handleFlowClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!follow) return;
@@ -1739,6 +1790,7 @@ export default function WorkbenchTimeline({
                         : undefined
                   }
                   jumpHighlighted={highlightedSeq === step.seq}
+                  delivery={step.role === 'user' && step.seq === lastUserSeq ? lastUserDelivery : undefined}
                 />
               ))}
               {showFollowUpChips ? (
@@ -1811,8 +1863,12 @@ export default function WorkbenchTimeline({
                 items={detail.approvalItems}
                 toolCalls={detail.toolCalls}
                 actingKey={actingKey}
-                onDecide={onDecide}
+                onDecide={handleApprovalDecide}
                 onDisclosureExpand={handleDisclosureExpand}
+              />
+              <ApprovalDecisionReceipts
+                items={detail.approvalItems}
+                projections={approvalProjections.projections}
               />
 
               {showAskUserCard ? (

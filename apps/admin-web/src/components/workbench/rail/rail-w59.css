@@ -1,0 +1,235 @@
+/* R16 · 工作台会话栏常驻芯片 / 乐观占位行 / 身份悬浮卡信息区样式。
+ *
+ * 视觉一律消费既有 CSS token（含 `--acf-live` 活态蓝），不写裸色；
+ * 交互控件 ≥24×24 CSS px；芯片在工具带内独立成行，不与搜索框或行尾动作重叠。
+ */
+
+.acf-w59-rail-chips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  min-width: 0;
+  width: 100%;
+}
+
+.acf-w59-rail-chip-group {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  min-width: 0;
+  width: 100%;
+}
+
+.acf-w59-rail-chip-group-label {
+  flex: 0 0 auto;
+  color: var(--cx-ink-3, var(--acf-color-text-tertiary));
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  line-height: var(--acf-lh-tight);
+  white-space: nowrap;
+}
+
+.acf-w59-rail-chip-scroll {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+
+.acf-w59-rail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  flex: 0 0 auto;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px var(--acf-space-2);
+  border: 1px solid var(--acf-color-border, var(--cx-border));
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface, var(--cx-surface));
+  color: var(--acf-color-text-secondary, var(--cx-ink-2));
+  font-family: var(--acf-font-family-body);
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--acf-dur-fast) var(--acf-ease),
+    border-color var(--acf-dur-fast) var(--acf-ease),
+    color var(--acf-dur-fast) var(--acf-ease);
+}
+
+.acf-w59-rail-chip:hover {
+  background: var(--acf-color-surface-raised, var(--cx-surface-3));
+  color: var(--acf-color-text, var(--cx-ink));
+}
+
+.acf-w59-rail-chip[aria-pressed='true'] {
+  border-color: var(--acf-live, var(--acf-color-primary));
+  background: var(--acf-color-accent-soft, var(--cx-accent-soft));
+  color: var(--acf-live, var(--acf-color-primary));
+  font-weight: var(--acf-fw-medium);
+}
+
+.acf-w59-rail-chip:focus-visible {
+  outline: 2px solid var(--acf-focus-live, var(--acf-live, var(--acf-color-focus-ring)));
+  outline-offset: 2px;
+}
+
+/* 乐观占位行：与真实会话行同高，原地替换不跳动 */
+.acf-w59-optimistic-row {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  min-height: 34px;
+  margin-bottom: 2px;
+  padding: 6px 10px;
+  border: 1px dashed var(--acf-color-border, var(--cx-border));
+  border-radius: var(--cx-radius-sm, var(--acf-radius-sm));
+  background: var(--acf-color-surface-raised, var(--cx-surface-3));
+  color: var(--acf-color-text-secondary, var(--cx-ink-2));
+  font-family: var(--acf-font-family-body);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-w59-optimistic-row--failed {
+  border-color: var(--acf-color-danger-border, var(--cx-danger-line));
+  background: var(--acf-color-danger-bg, var(--cx-danger-soft));
+  color: var(--acf-color-danger-text, var(--cx-danger));
+}
+
+.acf-w59-optimistic-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--acf-live, var(--acf-color-primary));
+  animation: acf-w59-live-pulse var(--acf-dur-slow) var(--acf-ease) infinite;
+}
+
+.acf-w59-optimistic-row--failed .acf-w59-optimistic-dot {
+  background: var(--acf-color-danger, var(--cx-danger));
+  animation: none;
+}
+
+.acf-w59-optimistic-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acf-w59-optimistic-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.acf-w59-optimistic-action {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.acf-w59-optimistic-action:hover {
+  background: var(--acf-color-neutral-bg, var(--cx-surface-3));
+}
+
+.acf-w59-optimistic-action:focus-visible {
+  outline: 2px solid var(--acf-focus-live, var(--acf-live, var(--acf-color-focus-ring)));
+  outline-offset: 2px;
+}
+
+@keyframes acf-w59-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: var(--acf-opacity-loading, 0.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acf-w59-optimistic-dot { animation: none; }
+  .acf-w59-rail-chip { transition-duration: 0.01ms; }
+}
+
+/* 身份悬浮卡信息行：会话名 / 执行节点 / 工作目录 */
+.acf-w55-preview-identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+  margin-bottom: var(--acf-space-2);
+  padding-bottom: var(--acf-space-2);
+  border-bottom: 1px solid var(--acf-color-border, var(--cx-border));
+}
+
+.acf-w55-preview-identity-row {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-1);
+  min-width: 0;
+}
+
+.acf-w55-preview-identity-label {
+  flex: 0 0 56px;
+  color: var(--acf-color-text-tertiary, var(--cx-ink-3));
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-tight);
+}
+
+.acf-w55-preview-identity-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--acf-color-text, var(--cx-ink));
+  font-size: var(--acf-font-xs);
+  line-height: var(--acf-lh-tight);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--acf-font-family-mono);
+}
+
+.acf-w55-preview-identity-copy {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--acf-radius-sm);
+  background: transparent;
+  color: var(--acf-color-text-secondary, var(--cx-ink-2));
+  cursor: pointer;
+}
+
+.acf-w55-preview-identity-copy:hover {
+  background: var(--acf-color-surface-raised, var(--cx-surface-3));
+  color: var(--acf-live, var(--acf-color-primary));
+}
+
+.acf-w55-preview-identity-copy:focus-visible {
+  outline: 2px solid var(--acf-focus-live, var(--acf-live, var(--acf-color-focus-ring)));
+  outline-offset: 2px;
+}
+
+.acf-w55-preview-identity-feedback {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

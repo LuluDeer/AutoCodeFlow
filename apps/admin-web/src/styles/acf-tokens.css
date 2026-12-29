@@ -65,6 +65,25 @@
   --acf-color-link: var(--acf-color-primary);
   --acf-color-link-hover: var(--acf-color-primary-hover);
   --acf-color-focus-ring: var(--acf-color-link);
+
+  /* ── Wave 59 · R16 净室借鉴：增量语义别名 ──────────────────────────────
+   * 只新增语义名，不改既有 --acf-* 名称与色值基线；消费方按名使用。
+   * 视觉语法：单一 live 蓝 + 中性墨色 + 单档 lift + 极轻釉色窗底 +
+   * 键盘 2px live 焦点环。 */
+
+  /* 唯一「活态蓝」：运行中 / 实时流 / 活跃进度 / live 焦点只用这一蓝。
+     亮面别名指向主操作蓝 #175cd3；暗面在下方主题块切到现有交互浅蓝
+     #93c5fd（#0f172a 上 9.9:1）。只作文字/描边/状态点，不作实心填充
+     ——实心动作仍走 --acf-color-primary（白字 5.99:1）。 */
+  --acf-live: var(--acf-color-primary);
+  /* 单档浮层 lift：浮层/弹层/菜单只取这一档，不再叠加 shadow-1/2/3。 */
+  --acf-shadow-lift: var(--acf-shadow-3);
+  /* 极轻釉色窗底：窗口根单次绘制的冷光（≤5% live 蓝），不渗进正文与浮层。 */
+  --acf-shell-glaze:
+    radial-gradient(1200px 560px at 8% -10%, color-mix(in srgb, var(--acf-live) 5%, transparent), transparent 62%),
+    radial-gradient(960px 520px at 96% -8%, color-mix(in srgb, var(--acf-live) 3%, transparent), transparent 58%);
+  /* 键盘焦点环颜色：2px live 蓝（outline: 2px solid + outline-offset: 2px）。 */
+  --acf-focus-live: var(--acf-live);
   --acf-color-secondary: #1e293b;
   --acf-color-chart-grid: #e2e8f0;
   --acf-color-chart-axis: #475569;
@@ -338,6 +357,8 @@ html[data-theme='dark'],
 
   --acf-color-link: #93c5fd;
   --acf-color-link-hover: #bfdbfe;
+  /* 暗面 live 蓝切到现有交互浅蓝，保证状态点/描边在近黑面上 ≥3:1。 */
+  --acf-live: var(--acf-color-link);
   --acf-color-secondary: #1e293b;
   --acf-color-chart-grid: #334155;
   --acf-color-chart-axis: #94a3b8;
