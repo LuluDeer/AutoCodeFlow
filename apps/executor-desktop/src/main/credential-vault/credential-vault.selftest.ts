@@ -538,6 +538,51 @@ async function assertIpcSurface(): Promise<void> {
   };
   assert.equal(settled.data.state, "settled_ok", "H11 settle 信封");
 
+  // ── 只读使用列表（有界 / 最新在前 / 白名单入参零查询）──────────────────
+  const listed = (await handlers.get(CREDENTIAL_VAULT_CHANNELS.useList)!({}, {})) as {
+    ok: true;
+    data: { uses: Array<{ useId: string; state: string }>; total: number; truncated: boolean };
+  };
+  assert.equal(listed.ok, true, "H18 use-list 信封");
+  assert.equal(listed.data.total, 1, "H19 use-list 总数");
+  assert.equal(listed.data.uses.length, 1, "H20 use-list 条数");
+  assert.equal(listed.data.uses[0].useId, useId, "H21 use-list 命中已结算使用");
+  assert.equal(listed.data.uses[0].state, "settled_ok", "H22 use-list 状态");
+  assert.equal(listed.data.truncated, false, "H23 未截断");
+
+  h.service.beginUse({
+    requestId: "req-ipc-2",
+    credentialRef: "api:demo",
+    sinkId: "demo-sink",
+    actor: "user:2",
+    sessionId: "sess-ipc-2",
+  });
+  const limited = (await handlers.get(CREDENTIAL_VAULT_CHANNELS.useList)!({}, { limit: 1 })) as {
+    ok: true;
+    data: { uses: Array<{ requestId: string }>; total: number; truncated: boolean };
+  };
+  assert.equal(limited.ok, true, "H24 limit 信封");
+  assert.equal(limited.data.uses.length, 1, "H25 limit 生效");
+  assert.equal(limited.data.truncated, true, "H26 截断标记");
+  assert.equal(limited.data.total, 2, "H27 total 是全量");
+  assert.equal(limited.data.uses[0].requestId, "req-ipc-2", "H28 最新在前");
+
+  const scoped = (await handlers.get(CREDENTIAL_VAULT_CHANNELS.useList)!({}, { sessionId: "sess-ipc" })) as {
+    ok: true;
+    data: { uses: Array<{ sessionId: string }>; total: number };
+  };
+  assert.equal(scoped.data.total, 1, "H29 sessionId 过滤");
+  assert.equal(scoped.data.uses[0].sessionId, "sess-ipc", "H30 过滤命中");
+
+  for (const badInput of [{ limit: 0 }, { limit: 51 }, { limit: 1.5 }, { limit: "1" }, { sessionId: "../bad" }, { extra: 1 }, 123]) {
+    const rejected = (await handlers.get(CREDENTIAL_VAULT_CHANNELS.useList)!({}, badInput)) as {
+      ok: boolean;
+      code: string;
+    };
+    assert.equal(rejected.ok, false, "H31 非法入参拒绝");
+    assert.equal(rejected.code, "invalid_request", "H32 非法入参码");
+  }
+
   const missing = (await handlers.get(CREDENTIAL_VAULT_CHANNELS.useStatus)!({}, 123)) as {
     ok: boolean;
     code: string;
@@ -552,7 +597,7 @@ async function assertIpcSurface(): Promise<void> {
   assert.equal(notFound.ok, false, "H14 未知使用拒绝");
   assert.equal(notFound.code, "use_not_found", "H15 未知使用码");
 
-  const surface = JSON.stringify([status, bad, begun, prepared, submitted, outcome, settled, missing, notFound]);
+  const surface = JSON.stringify([status, bad, begun, prepared, submitted, outcome, settled, listed, limited, scoped, missing, notFound]);
   assertNoSecret(surface, "H16 IPC 信封");
   assert.equal(surface.includes("secret"), false, "H17 信封不暴露 secret 字段");
 }

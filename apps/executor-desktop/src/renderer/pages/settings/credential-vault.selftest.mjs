@@ -106,6 +106,16 @@ const textOf = (tree) => flatten(tree).join(' ');
 // ── 装载被测模块 ───────────────────────────────────────────────────────────
 const model = loadTs('credential-vault-model.ts', {});
 const texts = loadTs('credential-vault-texts.ts', {});
+const lookupResultComponent = loadTs('credential-vault-lookup-result.tsx', {
+  react,
+  '../../ui': createUiStub(createElement),
+  './credential-vault-model': model,
+});
+const useListComponent = loadTs('credential-vault-use-list.tsx', {
+  react,
+  '../../ui': createUiStub(createElement),
+  './credential-vault-model': model,
+});
 const section = loadTs('CredentialVaultDiagnosticsSection.tsx', {
   react,
   '../../ui': createUiStub(createElement),
@@ -113,6 +123,8 @@ const section = loadTs('CredentialVaultDiagnosticsSection.tsx', {
   './SettingsPrimitives': { SettingsGroup: function SettingsGroup() { return null; } },
   './credential-vault-texts': texts,
   './credential-vault-model': model,
+  './credential-vault-use-list': useListComponent,
+  './credential-vault-lookup-result': lookupResultComponent,
 });
 
 // ── ① 只读通道齐全性 ───────────────────────────────────────────────────────
@@ -125,6 +137,42 @@ eq(
   '四个只读通道齐全才可用',
 );
 eq(model.resolveVaultBridge(null), null, '非法桥 → null');
+
+// ── ①b 使用列表只读通道（可选通道，老 preload 缺它不拖垮整卡）────────────────
+ok(model.vaultUseListAvailable({ useList: async () => ({}) }), '有 useList → 可用');
+ok(!model.vaultUseListAvailable({ status() {} }), '无 useList → 不可用');
+eq(model.VAULT_USE_LIST_DEFAULT_LIMIT, 50, '使用列表默认上限 50');
+{
+  const view = model.normalizeVaultUseList({
+    uses: [{ useId: 'u1', state: 'blocked' }, { state: 'missing-use-id' }, null],
+    total: 7,
+    truncated: true,
+  });
+  eq(view.uses.length, 1, '非法使用项被丢弃');
+  eq(view.uses[0].state, 'blocked', '合法项保留');
+  eq(view.total, 7, 'total 保留');
+  eq(view.truncated, true, 'truncated 保留');
+  eq(model.normalizeVaultUseList({ notUses: [] }), null, '缺 uses → null');
+  eq(model.normalizeVaultUseList({ uses: [] }).total, 0, '缺 total 回落 uses.length');
+  eq(model.normalizeVaultUseList({ uses: [], total: -3 }).total, 0, '负 total 回落 uses.length');
+}
+{
+  const noChannel = { status() {}, list() {}, sinks() {}, useStatus() {} };
+  const missing = await model.loadVaultUses(noChannel);
+  eq(missing.ok, false, '缺通道 loadVaultUses 失败');
+  eq(missing.code, 'channel_unavailable', '缺通道 code');
+  const failing = { ...noChannel, useList: async () => ({ ok: false, code: 'invalid_request' }) };
+  const bad = await model.loadVaultUses(failing);
+  eq(bad.ok, false, '失败信封透传');
+  eq(bad.code, 'invalid_request', '失败信封 code');
+  const okBridge = { ...noChannel, useList: async () => ({ ok: true, data: { uses: [], total: 0, truncated: false } }) };
+  const good = await model.loadVaultUses(okBridge);
+  eq(good.ok, true, '成功装载');
+  eq(good.view.uses.length, 0, '空 uses');
+  const malformed = { ...noChannel, useList: async () => ({ ok: true, data: { nope: 1 } }) };
+  eq((await model.loadVaultUses(malformed)).code, 'invalid_use_list', '形状非法 code');
+  eq(model.vaultUsesAttentionCount([{ state: 'uncertain' }, { state: 'blocked' }, { state: 'settled_ok' }]), 2, '需关注计数');
+}
 
 // ── ② 信封与归一 ───────────────────────────────────────────────────────────
 {
@@ -229,7 +277,9 @@ eq(model.formatVaultTimestamp(Number.NaN), '—', '非法时间显示破折号')
     .replace(/^\s*\/\/.*$/gm, '');
   const sectionSrc = stripComments(read('CredentialVaultDiagnosticsSection.tsx'));
   const modelSrc = stripComments(read('credential-vault-model.ts'));
-  const all = sectionSrc + '\n' + modelSrc;
+  const useListSrc = stripComments(read('credential-vault-use-list.tsx'));
+  const lookupSrc = stripComments(read('credential-vault-lookup-result.tsx'));
+  const all = sectionSrc + '\n' + modelSrc + '\n' + useListSrc + '\n' + lookupSrc;
   for (const forbidden of ['beginUse', 'recordOutcome', '.prepare(', '.submit(', '.settle(', '.cancel(', 'credential-vault:use-']) {
     ok(!all.includes(forbidden), `代码不得调用交付/写入面 ${forbidden}`);
   }
@@ -253,6 +303,7 @@ function makeBridge(overrides = {}) {
         deliveredAt: null, settledAt: null, outcome: null, revokedReason: null,
       },
     }),
+    useList: async () => ({ ok: true, data: { uses: [], total: 0, truncated: false } }),
     ...overrides,
   };
 }
@@ -357,6 +408,79 @@ function makeBridge(overrides = {}) {
   globalThis.window = { acfCredentialVault: { status: async () => ({}), list: async () => ({}) } };
   const tree = render(section.default, { locale: 'zh' });
   eq(byTestId(tree, 'vault-diagnostics-unavailable').length, 1, '通道不全也走降级');
+}
+
+// ⑱ 使用列表枚举 → uncertain / blocked 行 + 原因 + 需关注徽标 + 截断提示
+{
+  resetHooks();
+  const b = makeBridge({
+    useList: async () => ({
+      ok: true,
+      data: {
+        total: 9,
+        truncated: true,
+        uses: [
+          { useId: 'u-uncertain-1', state: 'uncertain', uncertainReason: 'delivery_failed', credentialRef: 'api:demo' },
+          { useId: 'u-blocked-1', state: 'blocked', uncertainReason: 'pre_audit_failed', credentialRef: 'api:demo' },
+          { useId: 'u-ok-1', state: 'settled_ok', credentialRef: 'api:demo' },
+        ],
+      },
+    }),
+  });
+  globalThis.window = { acfCredentialVault: b };
+  let tree = render(section.default, { locale: 'zh' });
+  await byTestId(tree, 'vault-refresh')[0].props.onClick();
+  tree = render(section.default, { locale: 'zh' });
+  const rows = byTestId(tree, 'vault-use-row');
+  eq(rows.length, 3, '使用列表渲染 3 行');
+  eq(rows[0].props['data-use-id'], 'u-uncertain-1', '第一行 useId');
+  eq(rows[0].props['data-state'], 'uncertain', '第一行状态');
+  ok(textOf(rows[0]).includes('不确定'), 'uncertain 行状态文案上屏');
+  ok(textOf(byTestId(rows[0], 'vault-use-row-reason')[0]).includes('delivery_failed'), 'uncertain 行原因上屏');
+  ok(textOf(rows[1]).includes('已阻断'), 'blocked 行状态文案上屏');
+  ok(textOf(byTestId(rows[1], 'vault-use-row-reason')[0]).includes('pre_audit_failed'), 'blocked 行原因上屏');
+  eq(byTestId(tree, 'vault-use-row-attention').length, 2, '两条需关注行打徽标');
+  ok(textOf(byTestId(tree, 'vault-uses-truncated')[0]).includes('9'), '截断提示带总数');
+  ok(textOf(byTestId(tree, 'vault-uses-attention-summary')[0]).includes('2'), '需关注汇总上屏');
+  ok(textOf(byTestId(tree, 'vault-uses-total')[0]).includes('9'), '总数上屏');
+}
+
+// ⑲ 老 preload 没有 useList → 整卡仍可用，仅使用列表降级
+{
+  resetHooks();
+  const b = makeBridge();
+  delete b.useList;
+  globalThis.window = { acfCredentialVault: b };
+  let tree = render(section.default, { locale: 'zh' });
+  await byTestId(tree, 'vault-refresh')[0].props.onClick();
+  tree = render(section.default, { locale: 'zh' });
+  eq(byTestId(tree, 'vault-overview').length, 1, '无 useList 仍渲染概览');
+  eq(byTestId(tree, 'vault-uses-unavailable').length, 1, '无 useList → 使用列表降级文案');
+  eq(byTestId(tree, 'vault-use-row').length, 0, '无 useList 不渲染行');
+}
+
+// ⑳ 使用列表读失败 → 错误可见但不拖垮概览
+{
+  resetHooks();
+  const b = makeBridge({ useList: async () => ({ ok: false, code: 'invalid_request', error: 'bad' }) });
+  globalThis.window = { acfCredentialVault: b };
+  let tree = render(section.default, { locale: 'zh' });
+  await byTestId(tree, 'vault-refresh')[0].props.onClick();
+  tree = render(section.default, { locale: 'zh' });
+  eq(byTestId(tree, 'vault-overview').length, 1, '使用列表失败不拖垮概览');
+  ok(textOf(byTestId(tree, 'vault-uses-error')[0]).includes('invalid_request'), '使用列表错误码上屏');
+  eq(byTestId(tree, 'vault-use-row').length, 0, '失败时不渲染行');
+}
+
+// ㉑ 空使用列表 → 空态
+{
+  resetHooks();
+  globalThis.window = { acfCredentialVault: makeBridge() };
+  let tree = render(section.default, { locale: 'zh' });
+  await byTestId(tree, 'vault-refresh')[0].props.onClick();
+  tree = render(section.default, { locale: 'zh' });
+  eq(byTestId(tree, 'vault-uses-empty').length, 1, '空使用列表空态');
+  eq(byTestId(tree, 'vault-uses').length, 0, '空列表不渲染 ul');
 }
 
 console.log(`credential-vault.selftest: ${checks} checks passed`);

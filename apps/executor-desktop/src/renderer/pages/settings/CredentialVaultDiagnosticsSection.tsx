@@ -8,20 +8,19 @@
  */
 import React, { useCallback, useState } from 'react';
 import { AlertCircle, RefreshCw, ShieldCheck } from 'lucide-react';
-import { Badge, Button, Spinner } from '../../ui';
+import { Button, Spinner } from '../../ui';
 import type { RendererLocale } from '../../i18n';
 import { SettingsGroup } from './SettingsPrimitives';
 import { createCredentialVaultTexts } from './credential-vault-texts';
+import { renderCredentialVaultUseList } from './credential-vault-use-list';
+import { renderVaultUseLookupResult } from './credential-vault-lookup-result';
 import {
   formatVaultTimestamp,
+  VAULT_USE_LIST_DEFAULT_LIMIT,
   loadVaultDiagnostics,
+  loadVaultUses,
   lookupVaultUse,
   resolveVaultBridge,
-  vaultUseNeedsAttention,
-  vaultUseReason,
-  vaultUseReasonTextKey,
-  vaultUseStateTextKey,
-  vaultUseStateTone,
   type VaultCredentialView,
   type VaultSinkView,
   type VaultStatusView,
@@ -45,6 +44,11 @@ export default function CredentialVaultDiagnosticsSection({ locale }: { locale: 
   const [lookupResult, setLookupResult] = useState<VaultUseView | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [uses, setUses] = useState<VaultUseView[] | null>(null);
+  const [usesTotal, setUsesTotal] = useState<number | null>(null);
+  const [usesTruncated, setUsesTruncated] = useState(false);
+  const [usesError, setUsesError] = useState<string | null>(null);
+  const [usesUnavailable, setUsesUnavailable] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
     if (!bridge) return;
@@ -59,6 +63,23 @@ export default function CredentialVaultDiagnosticsSection({ locale }: { locale: 
     setOverview(result.snapshot.overview);
     setCredentials(result.snapshot.credentials);
     setSinks(result.snapshot.sinks);
+    const usesResult = await loadVaultUses(bridge, { limit: VAULT_USE_LIST_DEFAULT_LIMIT });
+    if (!usesResult.ok) {
+      setUses(null);
+      if (usesResult.code === 'channel_unavailable') {
+        setUsesUnavailable(true);
+        setUsesError(null);
+      } else {
+        setUsesUnavailable(false);
+        setUsesError(usesResult.code);
+      }
+      return;
+    }
+    setUsesUnavailable(false);
+    setUsesError(null);
+    setUses(usesResult.view.uses);
+    setUsesTotal(usesResult.view.total);
+    setUsesTruncated(usesResult.view.truncated);
   }, [bridge]);
 
   const runLookup = useCallback(async (): Promise<void> => {
@@ -96,8 +117,6 @@ export default function CredentialVaultDiagnosticsSection({ locale }: { locale: 
     );
   }
 
-  const reason = lookupResult ? vaultUseReason(lookupResult) : null;
-  const reasonKey = reason ? vaultUseReasonTextKey(reason.kind) : null;
 
   return (
     <SettingsGroup
@@ -237,6 +256,14 @@ export default function CredentialVaultDiagnosticsSection({ locale }: { locale: 
               </ul>
             )}
           </div>
+          {renderCredentialVaultUseList({
+            t,
+            uses,
+            total: usesTotal,
+            truncated: usesTruncated,
+            error: usesError,
+            unavailable: usesUnavailable,
+          })}
         </div>
       )}
 
@@ -292,66 +319,7 @@ export default function CredentialVaultDiagnosticsSection({ locale }: { locale: 
           </p>
         )}
 
-        {lookupResult && (
-          <div
-            data-testid="vault-use-result"
-            aria-label={t('settings.credentialVault.useResultAria')}
-            className="space-y-2 rounded-lg border border-border-subtle bg-subtle/30 px-3 py-2.5"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={vaultUseStateTone(lookupResult.state)} size="sm" data-testid="vault-use-state">
-                {t(vaultUseStateTextKey(lookupResult.state))}
-              </Badge>
-              {vaultUseNeedsAttention(lookupResult.state) && (
-                <Badge tone="warning" size="sm" data-testid="vault-use-attention">
-                  {t('settings.credentialVault.attention')}
-                </Badge>
-              )}
-              <code className="min-w-0 font-mono text-ui-xs text-fg-muted">{lookupResult.useId}</code>
-            </div>
-            {reasonKey && (
-              <p data-testid="vault-use-reason" className="text-ui-xs leading-relaxed text-warning">
-                {reason && reason.detail
-                  ? t(reasonKey, reason.detail)
-                  : t('settings.credentialVault.reasonNoDetail')}
-              </p>
-            )}
-            <dl data-testid="vault-use-details" className="grid gap-1 sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailCredential')}</dt>
-                <dd className="min-w-0 truncate font-mono text-fg-primary">{lookupResult.credentialRef || '—'}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailSink')}</dt>
-                <dd className="min-w-0 truncate font-mono text-fg-primary">{lookupResult.sinkId || '—'}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailActor')}</dt>
-                <dd className="min-w-0 truncate font-mono text-fg-primary">{lookupResult.actor || '—'}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailSession')}</dt>
-                <dd className="min-w-0 truncate font-mono text-fg-primary">{lookupResult.sessionId || '—'}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailCreated')}</dt>
-                <dd className="min-w-0 tabular-nums text-fg-primary">{formatVaultTimestamp(lookupResult.createdAt)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailDelivered')}</dt>
-                <dd className="min-w-0 tabular-nums text-fg-primary">{formatVaultTimestamp(lookupResult.deliveredAt)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailSettled')}</dt>
-                <dd className="min-w-0 tabular-nums text-fg-primary">{formatVaultTimestamp(lookupResult.settledAt)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
-                <dt className="text-fg-muted">{t('settings.credentialVault.detailOutcome')}</dt>
-                <dd className="min-w-0 font-mono text-fg-primary">{lookupResult.outcome ?? '—'}</dd>
-              </div>
-            </dl>
-          </div>
-        )}
+        {lookupResult && renderVaultUseLookupResult({ t, lookupResult })}
       </div>
     </SettingsGroup>
   );

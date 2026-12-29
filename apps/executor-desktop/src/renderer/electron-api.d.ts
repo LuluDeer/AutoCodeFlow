@@ -1911,6 +1911,11 @@ export interface AcfCredentialVaultBridge {
   settle(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
   cancel(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
   useStatus(useId: string): Promise<AcfCredentialVaultEnvelope<AcfCredentialVaultUseView>>;
+  useList(input?: { sessionId?: string; limit?: number }): Promise<AcfCredentialVaultEnvelope<{
+    uses: AcfCredentialVaultUseView[];
+    total: number;
+    truncated: boolean;
+  }>>;
 }
 
 declare global {

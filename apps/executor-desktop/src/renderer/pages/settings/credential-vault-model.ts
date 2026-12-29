@@ -33,6 +33,8 @@ export interface VaultReadOnlyBridge {
   list(): Promise<unknown>;
   sinks(): Promise<unknown>;
   useStatus(useId: string): Promise<unknown>;
+  /** 可选：老 preload 没有该通道时整卡仍可用，只是使用列表走降级文案。 */
+  useList?(input?: { sessionId?: string; limit?: number }): Promise<unknown>;
 }
 
 export interface VaultEnvelopeView<T> {
@@ -321,4 +323,65 @@ export async function lookupVaultUse(bridge: VaultReadOnlyBridge, useId: string)
     const message = err instanceof Error ? err.message : String(err ?? '');
     return { ok: false, code: boundedText(message, 240) || 'bridge_error' };
   }
+}
+
+/** 只读使用列表的默认上限（与主进程 USE_LIST_MAX 同口径）。 */
+export const VAULT_USE_LIST_DEFAULT_LIMIT = 50;
+
+export interface VaultUseListView {
+  uses: VaultUseView[];
+  total: number;
+  truncated: boolean;
+}
+
+export type VaultUsesResult =
+  | { ok: true; view: VaultUseListView }
+  | { ok: false; code: string };
+
+/** 老 preload 可能没有 useList：单独探测，不把整张诊断卡打成不可用。 */
+export function vaultUseListAvailable(bridge: unknown): boolean {
+  return isRecord(bridge) && typeof (bridge as { useList?: unknown }).useList === 'function';
+}
+
+/** 归一 {uses,total,truncated}；形状非法 → null（不伪造数据）。 */
+export function normalizeVaultUseList(raw: unknown): VaultUseListView | null {
+  if (!isRecord(raw) || !Array.isArray(raw.uses)) return null;
+  const uses: VaultUseView[] = [];
+  for (const entry of raw.uses) {
+    const use = normalizeVaultUse(entry);
+    if (use) uses.push(use);
+  }
+  const total = nonNegativeInt(raw.total);
+  return {
+    uses,
+    total: total === null ? uses.length : total,
+    truncated: raw.truncated === true,
+  };
+}
+
+/** 读最近使用列表（只读）；缺通道 / 信封失败 / 形状非法都返回稳定 code，不抛错。 */
+export async function loadVaultUses(
+  bridge: VaultReadOnlyBridge,
+  input?: { sessionId?: string; limit?: number },
+): Promise<VaultUsesResult> {
+  if (typeof bridge.useList !== 'function') return { ok: false, code: 'channel_unavailable' };
+  try {
+    const env = unwrapVaultEnvelope<unknown>(await bridge.useList(input));
+    if (!env.ok) return { ok: false, code: env.code ?? 'vault_error' };
+    const view = normalizeVaultUseList(env.data);
+    if (!view) return { ok: false, code: 'invalid_use_list' };
+    return { ok: true, view };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err ?? '');
+    return { ok: false, code: boundedText(message, 240) || 'bridge_error' };
+  }
+}
+
+/** 需要关注的使用条数（uncertain / blocked / revoked / settled_failed）。 */
+export function vaultUsesAttentionCount(uses: VaultUseView[]): number {
+  let count = 0;
+  for (const use of uses) {
+    if (vaultUseNeedsAttention(use.state)) count += 1;
+  }
+  return count;
 }

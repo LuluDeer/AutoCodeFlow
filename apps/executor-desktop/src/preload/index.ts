@@ -5421,4 +5421,11 @@ contextBridge.exposeInMainWorld('acfCredentialVault', {
     ipcRenderer.invoke('credential-vault:use-cancel', asString(useId, 128)),
   useStatus: (useId?: unknown) =>
     ipcRenderer.invoke('credential-vault:use-status', asString(useId, 128)),
+  useList: (input?: unknown) => {
+    const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const payload: Record<string, unknown> = {};
+    if (value.sessionId !== undefined) payload.sessionId = asString(value.sessionId, 128);
+    if (value.limit !== undefined) payload.limit = value.limit;
+    return ipcRenderer.invoke('credential-vault:use-list', payload);
+  },
 });

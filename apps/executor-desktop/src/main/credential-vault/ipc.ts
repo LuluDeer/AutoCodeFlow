@@ -16,6 +16,7 @@ export const CREDENTIAL_VAULT_CHANNELS = {
   status: "credential-vault:status",
   list: "credential-vault:list",
   sinks: "credential-vault:sinks",
+  useList: "credential-vault:use-list",
   useBegin: "credential-vault:use-begin",
   usePrepare: "credential-vault:use-prepare",
   useSubmit: "credential-vault:use-submit",
@@ -24,6 +25,15 @@ export const CREDENTIAL_VAULT_CHANNELS = {
   useCancel: "credential-vault:use-cancel",
   useStatus: "credential-vault:use-status",
 } as const;
+
+/** 只读使用列表的返回条数上限（有界返回，避免把整段使用历史推给渲染层）。 */
+export const USE_LIST_MAX = 50;
+
+export interface VaultUseListResult {
+  uses: ReturnType<CredentialVaultService["listUses"]>;
+  total: number;
+  truncated: boolean;
+}
 
 export interface CredentialVaultIpcRegistrar {
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
@@ -93,6 +103,35 @@ function parseOutcomeInput(raw: unknown): { useId: string; eventId: string; outc
   };
 }
 
+/**
+ * 只读使用列表入参：缺省（无参 / 空对象）= 全部会话、上限条；显式字段走白名单校验，
+ * 非法入参在调用 service 之前即抛 invalid_request（零查询）。
+ */
+function parseUseListQuery(raw: unknown): { sessionId?: string; limit: number } {
+  if (raw === undefined || raw === null) return { limit: USE_LIST_MAX };
+  const rec = requireKeys(raw, ["sessionId", "limit"]);
+  let sessionId: string | undefined;
+  if (rec.sessionId !== undefined) sessionId = requireId(rec.sessionId, "sessionId");
+  let limit = USE_LIST_MAX;
+  if (rec.limit !== undefined) {
+    const value = rec.limit;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > USE_LIST_MAX) {
+      throw new VaultError("invalid_request", "invalid limit");
+    }
+    limit = value;
+  }
+  return sessionId === undefined ? { limit } : { sessionId, limit };
+}
+
+/** 只读使用列表：最新在前，最多 limit 条；只回 UseView 投影（永不含明文）。 */
+export function listVaultUsesForIpc(service: CredentialVaultService, raw: unknown): VaultUseListResult {
+  const query = parseUseListQuery(raw);
+  const all = service.listUses(query.sessionId);
+  const truncated = all.length > query.limit;
+  const window = truncated ? all.slice(all.length - query.limit) : all;
+  return { uses: window.slice().reverse(), total: all.length, truncated };
+}
+
 export function registerCredentialVaultIpc(
   registrar: CredentialVaultIpcRegistrar,
   deps: { service: CredentialVaultService },
@@ -101,6 +140,9 @@ export function registerCredentialVaultIpc(
   registrar.handle(CREDENTIAL_VAULT_CHANNELS.status, () => envelope(() => service.status()));
   registrar.handle(CREDENTIAL_VAULT_CHANNELS.list, () => envelope(() => service.listCredentials()));
   registrar.handle(CREDENTIAL_VAULT_CHANNELS.sinks, () => envelope(() => service.listSinks()));
+  registrar.handle(CREDENTIAL_VAULT_CHANNELS.useList, (_event, raw) =>
+    envelope(() => listVaultUsesForIpc(service, raw)),
+  );
   registrar.handle(CREDENTIAL_VAULT_CHANNELS.useBegin, (_event, raw) =>
     envelope(() => service.beginUse(parseBeginInput(raw))),
   );
