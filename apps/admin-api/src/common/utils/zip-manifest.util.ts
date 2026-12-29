@@ -1,5 +1,5 @@
-﻿/**
- * P1-11（UX-AUDIT-2026-09-21）：从上传的应用 zip 中读取 `manifest.json`。
+/**
+ * P1-11（UX-AUDIT-2026-09-21）：从上传的应用 zip 中读取 manifest。
  *
  * 背景：git 路径的部署早就解析 manifest.json 并回填 app.manifest / entrypoint /
  * runtime（见 application.service.ts 的 deployFromGit）；但 zip 上传路径此前
@@ -8,11 +8,16 @@
  *
  * 读取策略（对齐 zip-guard.util.ts 的"只读中央目录 + 目标条目"思路）：
  *   1. 从文件尾找 EOCD，拿到中央目录偏移/大小；
- *   2. 只读中央目录区，定位名为 `manifest.json`（或根目录下同名）的条目；
+ *   2. 只读中央目录区，按优先级定位根目录 `manifest.json` → `manifest.yaml` /
+ *      `manifest.yml` → 子目录同名（对齐 executor-python/manifest.py）；
  *   3. 按该条目 local header 找到数据起点，只读它声明的压缩字节，按需 inflate。
  * 全程不把 up-to-200MB 的包读进内存。
  *
- * 容错：找不到条目 / 损坏 / 非法 JSON → 返回 null（调用方只 warn，不阻断上传）。
+ * YAML 用最小安全解析（只取顶层 entrypoint / runtime 的 key: value 标量行），
+ * 返回与 JSON 分支同形的 JSON 文本，不引入依赖、不执行求值。
+ *
+ * 容错：找不到条目 / 损坏 / 非法 JSON / 无法解析的 YAML → 返回 null
+ * （调用方只 warn，不阻断上传）。
  */
 import * as fs from "fs";
 import { inflateRawSync } from "zlib";
@@ -49,7 +54,63 @@ function readRange(filePath: string, start: number, length: number): Buffer {
 }
 
 /**
- * 读取 zip 中名为 `manifest.json` 的条目文本（优先根目录条目；其次任意子目录同名）。
+ * 最小安全 YAML 解析：只提取顶层 `entrypoint` / `runtime` 的标量 `key: value` 行，
+ * 去行内注释（引号内不截断）与成对引号；忽略缩进块、列表、flow 集合、块标量、
+ * 未闭合引号等复杂结构。不执行任何求值，返回与 JSON 分支同形的 JSON 文本。
+ */
+function parseMinimalYamlManifest(text: string): string | null {
+  const fields: Record<string, string> = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (!rawLine || /^[ \t]/.test(rawLine)) continue;
+    const match = /^(entrypoint|runtime)[ \t]*:[ \t]*(.*)$/.exec(rawLine);
+    if (!match) continue;
+    const value = match[2].trim();
+    let quote: '"' | "'" | null = null;
+    let commentAt = value.length;
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "#" && (i === 0 || /\s/.test(value[i - 1]))) {
+        commentAt = i;
+        break;
+      }
+    }
+    if (quote) continue;
+    let scalar = value.slice(0, commentAt).trim();
+    if (
+      scalar.length >= 2 &&
+      ((scalar[0] === '"' && scalar[scalar.length - 1] === '"') ||
+        (scalar[0] === "'" && scalar[scalar.length - 1] === "'"))
+    ) {
+      scalar = scalar.slice(1, -1).trim();
+    }
+    // 块标量 / flow 集合 / 锚点 / 标签等复杂结构不支持，避免误取半截值。
+    if (!scalar || /^[|>{[&*!]/.test(scalar)) continue;
+    fields[match[1]] = scalar;
+  }
+  return Object.keys(fields).length > 0 ? JSON.stringify(fields) : null;
+}
+
+/** 优先级：0=根 manifest.json，1=根 manifest.yaml/yml，2=子目录同名；负=不匹配。 */
+function manifestPriority(name: string): number {
+  if (name === "manifest.json") return 0;
+  if (name === "manifest.yaml" || name === "manifest.yml") return 1;
+  if (
+    (name.endsWith("/manifest.json") ||
+      name.endsWith("/manifest.yaml") ||
+      name.endsWith("/manifest.yml")) &&
+    !name.split("/").includes("..")
+  ) {
+    return 2;
+  }
+  return -1;
+}
+
+/**
+ * 读取 zip 中 manifest 的条目文本（根目录 manifest.json → manifest.yaml/yml → 子目录同名）。
  * 返回 null 表示没有 manifest 或无法解析——调用方不应把它当错误。
  */
 export function readManifestFromZip(zipPath: string): string | null {
@@ -76,13 +137,14 @@ export function readManifestFromZip(zipPath: string): string | null {
     // 2. 读中央目录区
     const cd = readRange(zipPath, cdOffset, cdSize);
 
-    let rootMatch: {
+    let chosen: {
       localOffset: number;
       method: number;
       cSize: number;
       uSize: number;
+      isYaml: boolean;
+      priority: number;
     } | null = null;
-    let nestedMatch = rootMatch;
     let off = 0;
     for (let seen = 0; seen < cdCount; seen++) {
       if (off + CD_HEADER_SIZE > cd.length || u32(cd, off) !== SIG_CD)
@@ -101,17 +163,19 @@ export function readManifestFromZip(zipPath: string): string | null {
       );
       off += CD_HEADER_SIZE + nameLen + extraLen + commentLen;
 
-      const isRoot = name === "manifest.json";
-      const isNested = name.endsWith("/manifest.json");
-      if (!isRoot && !isNested) continue;
-      const entry = { localOffset, method, cSize, uSize };
-      if (isRoot) {
-        rootMatch = entry;
-        break;
-      }
-      nestedMatch = nestedMatch ?? entry;
+      const priority = manifestPriority(name);
+      if (priority < 0) continue;
+      const entry = {
+        localOffset,
+        method,
+        cSize,
+        uSize,
+        isYaml: !name.endsWith(".json"),
+        priority,
+      };
+      if (chosen === null || priority < chosen.priority) chosen = entry;
+      if (priority === 0) break;
     }
-    const chosen = rootMatch ?? nestedMatch;
     if (!chosen) return null;
 
     // 3. 读 local header，定位数据起点
@@ -130,17 +194,21 @@ export function readManifestFromZip(zipPath: string): string | null {
     const payload = readRange(zipPath, dataStart, chosen.cSize);
     if (payload.length < chosen.cSize) return null;
 
-    if (chosen.method === 0) return payload.toString("utf8");
-    if (chosen.method === 8) {
+    let text: string;
+    if (chosen.method === 0) {
+      text = payload.toString("utf8");
+    } else if (chosen.method === 8) {
       try {
-        return inflateRawSync(payload, {
+        text = inflateRawSync(payload, {
           maxOutputLength: MANIFEST_MAX_BYTES,
         }).toString("utf8");
       } catch {
         return null;
       }
+    } else {
+      return null;
     }
-    return null;
+    return chosen.isYaml ? parseMinimalYamlManifest(text) : text;
   } catch {
     return null;
   }

@@ -155,6 +155,7 @@ const parts = loadTs('apps-parts.tsx', {
   '../../i18n': i18nStub,
   '../../log-read-classify': classify,
   './apps-texts': texts,
+  './admin-apps-link': { AdminAppsEntry: () => null },
   ...componentStubs,
 });
 {
@@ -221,6 +222,7 @@ const parts = loadTs('apps-parts.tsx', {
     '../../ipc-error': { ipcErrorMessage: (err) => String(err?.message ?? err) },
     './apps-texts': texts,
     './apps-parts': parts,
+    './admin-apps-link': { AdminAppsEntry: () => null },
     ...componentStubs,
   });
   eq(typeof page.default, 'function', '默认导出必须是 AppsPageV2 函数');

@@ -176,3 +176,26 @@ describe('空态执行频率', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 });
+
+describe('空态「制作自动化应用」起步示例', () => {
+  it('快速开始包含应用制作示例，点击只填入结构化 prompt 并聚焦文末，不直接发送', () => {
+    const { input, onSend } = start();
+    const cards = screen.getByTestId('workbench-center-empty').querySelectorAll('.cxwb-suggest-item');
+    expect(cards).toHaveLength(5);
+    const appBuild = screen.getByTestId('workbench-empty-quick-appBuild');
+    expect(appBuild.textContent).toContain('制作自动化应用');
+    expect(appBuild.getAttribute('title')).toContain('管理员权限');
+    fireEvent.click(appBuild);
+    const prompt = appBuild.getAttribute('title')!;
+    expect(prompt).toContain('目标');
+    expect(prompt).toContain('运行环境');
+    expect(prompt).toContain('验收标准');
+    for (const stage of ['开发', '本地试跑', '上传', '部署', '迭代']) {
+      expect(prompt).toContain(stage);
+    }
+    // 措辞刻意避开 /计划|方案|规划|拆解步骤/，否则推断为只读 plan 会话
+    expect(prompt).not.toMatch(/计划|方案|规划|拆解步骤/);
+    expectEditing(input, prompt);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});

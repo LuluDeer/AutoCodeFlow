@@ -9,6 +9,7 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Popover, Spin, Tooltip } from 'antd';
 import {
+  AppstoreOutlined,
   BulbOutlined,
   EyeInvisibleOutlined,
   FileSearchOutlined,
@@ -480,6 +481,13 @@ export default function WorkbenchCenter({
       benefit: t('console.wb.starter.review.benefit'),
       prompt: t('workbench.v2.starterReviewPrompt'),
       icon: <FileSearchOutlined aria-hidden />,
+    },
+    {
+      key: 'appBuild',
+      label: t('workbench.starter.appBuild.label'),
+      benefit: t('console.wb.starter.appBuild.benefit'),
+      prompt: t('workbench.starter.appBuild.prompt'),
+      icon: <AppstoreOutlined aria-hidden />,
     },
   ];
 

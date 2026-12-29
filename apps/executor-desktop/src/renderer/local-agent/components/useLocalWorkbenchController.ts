@@ -394,10 +394,15 @@ function parseDiscoveredModelSelection(value: string): {
   }
 }
 
+/** 未选工作区时的逻辑工作区；与 session-rail-parts 的默认分组 key 同值，仅作 UI 分组，绝不发给 IPC。 */
+export const DEFAULT_WORKSPACE_ROOT = '__default_workspace__';
+
 export function missingCreateFields(input: CreateInputShape): CreateMissingField[] {
   const missing: CreateMissingField[] = [];
   if (!input.goal.trim()) missing.push('goal');
-  if (!input.workspace.trim()) missing.push('workspace');
+  const workspace = typeof input.workspace === 'string' ? input.workspace.trim() : '';
+  // 逻辑分组哨兵不是合法绝对路径：IPC 信任闸会以英文内部错误拒绝，必须在前端按「缺工作区」拦截。
+  if (!workspace || workspace === DEFAULT_WORKSPACE_ROOT) missing.push('workspace');
   const relay = isRelaySelectionModel(input.model);
   if (!input.model || (relay ? !input.relayReady : !input.selectedProvider)) missing.push('model');
   return missing;
@@ -445,8 +450,6 @@ const WB_STORE = {
   model: 'localwb.v1.model',
   draft: (id: string) => `localwb.v1.draft.${id}`,
 };
-/** 未选工作区时的逻辑工作区；与 session-rail-parts 的默认分组 key 同值。 */
-const DEFAULT_WORKSPACE_ROOT = '__default_workspace__';
 function wbStoreRead(key: string): string {
   try {
     return typeof window !== 'undefined' && window.sessionStorage
@@ -1333,7 +1336,8 @@ export function useLocalWorkbenchController(active: boolean) {
   /**
    * 一句话开工：UI 直接把输入框里的 prompt 传进来，不经过 setGoal + create 的两段式竞态。
    * 缺失模型按「当前有效模型/relay → 首个 provider → relayReady」补齐；
-   * 未选工作区时挂逻辑默认工作区（与左侧「默认工作区」分组同 key）。
+   * 未选工作区时挂逻辑默认工作区（与左侧「默认工作区」分组同 key），
+   * 随后由缺项校验按「还没选择工作文件夹」拦截，绝不把哨兵发给 IPC。
    */
   async function createFromPrompt(prompt: string): Promise<void> {
     if (busy || createInFlightRef.current) return;
@@ -1970,7 +1974,7 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  /** 下拉一键切换：直接改新建表单的 workspace（'' = 未选，走默认工作区），不发 IPC、不改已选会话。 */
+  /** 下拉一键切换：直接改新建表单的 workspace（'' = 未选，保留缺项引导），不发 IPC、不改已选会话。 */
   function useRecentWorkspace(path: string): void {
     setWorkspace(typeof path === 'string' ? path.trim() : '');
   }

@@ -12,6 +12,7 @@ import {
   readLogView, resultError,
   type AppEntryView, type LogView, type PendingAction,
 } from './apps-parts';
+import { AdminAppsEntry } from './admin-apps-link';
 
 const POLL_MS = 10000, LOG_POLL_MS = 3000, NOTICE_MS = 8000;
 type ActionKind = 'start' | 'stop' | 'openApp' | 'openRelease' | 'uninstall' | 'deleteRelease';
@@ -212,6 +213,7 @@ export default function AppsPageV2({ active }: { active: boolean }): React.JSX.E
             ) : (
               <EmptyState icon="box" size="large" title={t('apps2.detail.empty')} className="min-h-0 flex-1">
                 <p>{t('apps2.detail.emptyHint')}</p>
+                <AdminAppsEntry testId="apps2-admin-applications" />
               </EmptyState>
             )}
           </div>

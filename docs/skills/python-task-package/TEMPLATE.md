@@ -167,4 +167,4 @@ python scripts/package.py my-app/          # 校验 + 产出 ../my-app-<version>
 ```
 
 > 产物名的版本号来自包内可选的 `VERSION` 文件或 `--out` 参数（manifest 不再携 `version`）；
-> 真正的版本递增由平台的应用记录维护。
+> 平台应用记录上的 `version` 则由上传表单的可选 `version` 字段显式维护（不传则沿用既有版本号，不会自动递增）。

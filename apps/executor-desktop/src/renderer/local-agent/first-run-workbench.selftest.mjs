@@ -596,3 +596,6 @@ function extractJsFn(js, name) {
 }
 
 console.log(`ONE-LINE-START selftest: ${checks} checks passed`);
+
+// 客户端旅程三项修复（默认工作区哨兵 / 结论验收措辞 / 中台应用页直达入口）
+await import('./client-journey-desktop-fixes.selftest.mjs');

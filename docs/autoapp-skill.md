@@ -25,13 +25,13 @@
 - 管理后台：`http://<YOUR_HOST>`
 - API 基础路径：`http://<HOST>:3105/api`
 - Swagger：`http://<HOST>:3105/api/docs`
-- 登录：`POST /api/auth/login`，响应字段是 **`accessToken`**（驼峰）——**不是** `access_token`。
+- 登录：`POST /api/auth/login`，成功返回 `201`，响应为统一信封 `{code, message, data}`：token 在 **`data.accessToken`**（驼峰）——**不是** 顶层 `accessToken`，也不是 `access_token`。
 
 ```bash
 TOKEN=$(curl -s -X POST http://<HOST>:3105/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"<PASSWORD>"}' \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['accessToken'])")
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['accessToken'])")
 ```
 
 > **全局 ValidationPipe 开了 `whitelist: true` + `forbidNonWhitelisted: true`**：
@@ -81,7 +81,7 @@ timeout: 300              # 秒；0=不限时
 | 别写 | 为什么 |
 |------|--------|
 | `name` | 应用名由上传时的 `name` 表单字段承载 |
-| `version` | 版本挂在**应用(application)记录**上，上传时**自动递增** |
+| `version` | 版本挂在**应用(application)记录**上；上传表单的 `version` 可选，不传则沿用既有版本号 |
 | `description` | 同上，属于应用记录 |
 | `tasks[]` | 执行器在 zip 渠道**完全不读**；多任务自动注册只在 **git 仓库部署**时读根目录的 **`manifest.json`**（JSON，**不是** YAML），任务项字段是 `entrypoint`。**zip 单入口任务不涉及，别混用两套。** |
 
@@ -393,8 +393,8 @@ curl -X POST http://<HOST>:3105/api/tasks \
 | `taskEntry` | **`entrypoint`** | 入口脚本路径 |
 | `executorPackageName` | **`applicationId` + `codeSource: "application_zip"`** | 业务包是应用 zip |
 | `notificationConfig` | **`alarmEmail` / `alarmChannels`** | 告警字段是这两个 |
-| `access_token`（登录响应） | **`accessToken`** | 驼峰 |
-| manifest 里的 `name` / `version` / `description` | 上传表单的 `name` / 应用记录自动递增的版本 | manifest 只读 4 个字段 |
+| `access_token`（登录响应） | **`data.accessToken`**（统一信封内，驼峰） | 顶层无 `accessToken` |
+| manifest 里的 `name` / `version` / `description` | 上传表单的 `name` / 可选 `version`（默认 `1.0.0`，不传则不改版本号） | manifest 只读 4 个字段 |
 | manifest 里的 `tasks[]` | 单入口用 `entrypoint` | `tasks[]` 只在 **git 仓库部署**读根目录 `manifest.json` |
 | manifest 里声明 Python 版本 | 任务上的 **`runtimeVersion`** | 版本声明在任务侧 |
 | requirements.txt 里的 `--index-url` | 执行器侧 `PYPI_REGISTRY_URL` | option 行被拒 |
@@ -406,12 +406,12 @@ curl -X POST http://<HOST>:3105/api/tasks \
 ## Step 8 · 版本迭代（发新版）
 
 `Application` 带 `version` 列，平台按应用维度保留版本历史/快照（`ApplicationVersion`）。
-**版本号由上传自动递增，不写在 manifest.yaml 里。**
+**版本号不写在 manifest.yaml 里，也不会由上传自动递增**：由上传表单的可选 `version` 字段显式提供；不传时沿用应用记录上的既有版本号（首次上传默认 `1.0.0`）。
 
 1. 改代码 / 依赖。
 2. 重新打包：`zip -r ../my-app.zip manifest.yaml main.py requirements.txt`。
-3. 以**同一 `name`** 重新上传（`POST /api/applications/upload`）→ 平台按 name upsert、**版本递增**。
-4. 让任务指向新版本：更新任务的 `applicationId` 指向新记录。
+3. 以**同一 `name`** 重新上传（`POST /api/applications/upload`），并按需要传 `-F "version=1.0.1"` → 平台按 name upsert **复用同一条应用记录（`id` 不变）**；仅当传了 `version` 才会改动版本号并生成/刷新对应的 `ApplicationVersion` 快照。
+4. 任务无需改 `applicationId`（指向的是同一条应用记录）：下次执行按 `packageUrl` 拉取新包；如要回滚，使用该应用的历史版本快照。
 
 ```bash
 # 旧执行器包如需废弃（仅 executor-packages 渠道有此端点；applications 渠道以版本历史管理）

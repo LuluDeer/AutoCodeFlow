@@ -8,6 +8,7 @@ import EmptyState from '../../components/EmptyState';
 import { formatLocaleDateTime } from '../../i18n';
 import { classifyLogRead, type LogReadResultLike } from '../../log-read-classify';
 import type { AppsTextKey, Lt } from './apps-texts';
+import { AdminAppsEntry } from './admin-apps-link';
 
 /* ── 数据与纯判定 ────────────────────────────────────────────────────────── */
 export interface AppEntryView {
@@ -266,6 +267,12 @@ export function ReleasePane(props: {
           </div>
         );
       })}
+      {app.entries.length > 0 && app.entries.some((entry) => deleteBlockKey(entry, app, props.running, props.runningUnknown) === 'apps2.release.blockedCurrent') ? (
+        <div role="note" className="mt-3 rounded-card border border-border-subtle bg-subtle/40 px-3 py-2">
+          <p className="text-ui-xs text-fg-muted">{t('apps2.release.blockedCurrent')}</p>
+          <AdminAppsEntry testId="apps2-release-admin-applications" compact className="mt-1" />
+        </div>
+      ) : null}
     </Card>
   );
 }

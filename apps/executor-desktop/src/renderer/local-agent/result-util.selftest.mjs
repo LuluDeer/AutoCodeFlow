@@ -273,6 +273,7 @@ try {
         },
       },
       './settings-resources': { createSettingsResourcesService: () => ({}), decodeWorkspaceTarget: () => null, isSettingsResourceKind: () => false },
+      './skill-guidance': { setSkillGuidanceProvider: () => {} },
       './terminal-pty': {
         activeTerminalCount: () => 0,
         createTerminalSession: () => ({}),

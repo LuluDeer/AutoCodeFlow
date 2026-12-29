@@ -25,6 +25,7 @@ import type { GuardedIpcMain } from '../ipc-sender-guard';
 import log from '../logger';
 import { shouldEmitLocalSessionAttention } from '../notifier';
 import { localAgentService } from './service';
+import { setSkillGuidanceProvider } from './skill-guidance';
 import { revertFileFromIpc, rewindToCheckpointFromIpc } from './revert';
 import { GitWriteError, gitWriteFromIpc } from './git-write';
 import { connectionService } from './connection';
@@ -1620,6 +1621,8 @@ export function registerLocalAgentIpcHandlers(
   ipcMain: GuardedIpcMain,
   deps?: Partial<IpcWorkspaceRootDeps>,
 ): void {
+  // 最小接线：把既有 settingsResources() 暴露给本地 agent 运行期（惰性构造，零副作用）。
+  setSkillGuidanceProvider(() => settingsResources());
   registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
   registerLocalJobIpcHandlers(ipcMain, deps);

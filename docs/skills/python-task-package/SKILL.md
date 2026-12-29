@@ -1,6 +1,6 @@
 ---
 name: acf-python-task-package
-description: Generate AutoCodeFlow-compatible automation Python task packages that can be zipped, uploaded (executor-package / application-zip channel), and version-iterated. Use when the user asks to create, scaffold, package, upload, or version a Python automation task/script for the AutoCodeFlow platform, or mentions manifest.yaml / requirements.txt task upload, 打包上传, 执行器包, 任务包, 版本迭代.
+description: Generate AutoCodeFlow-compatible automation Python task packages that can be zipped, uploaded (application-zip channel), and version-iterated. Use when the user asks to create, scaffold, package, upload, or version a Python automation task/script for the AutoCodeFlow platform, or mentions manifest.yaml / requirements.txt task upload, 打包上传, 执行器包, 任务包, 版本迭代.
 ---
 
 # AutoCodeFlow Python 任务包
@@ -142,7 +142,7 @@ Node 侧对等：`process.env.AUTOFLOW_ARTIFACTS_DIR`。
 
 ```bash
 python scripts/package.py my-app/
-# 产物：../my-app-1.0.0.zip（版本号取自 manifest.yaml）
+# 产物：../<name>-<version>.zip（name/version 取 manifest.yaml；缺省回退目录名 / VERSION 文件 / 0.0.0，manifest 不要求携带 version）
 ```
 
 手动打包（等价）：
@@ -170,11 +170,11 @@ zip 安全红线（执行器 vet+safe_extract 强制）：不得含 `..` 逃逸�
 API（AI agent 用这个）：
 
 ```bash
-# 1) 登录取 token（响应字段是 accessToken，驼峰；不是 access_token）
+# 1) 登录取 token（201 响应统一信封 {code, message, data}，token 在 data.accessToken，驼峰；不是 access_token）
 TOKEN=$(curl -s -X POST http://<HOST>:3105/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"<PASSWORD>"}' \
-  | python3 -c "import sys,json;print(json.load(sys.stdin)['accessToken'])")
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['accessToken'])")
 
 # 2) 上传应用 zip（multipart 字段：file / name / runtime）
 curl -X POST http://<HOST>:3105/api/applications/upload \
@@ -223,7 +223,7 @@ curl -X POST http://<HOST>:3105/api/tasks \
 | `taskEntry` | `entrypoint` |
 | `executorPackageName` | `applicationId` + `codeSource="application_zip"` |
 | `notificationConfig` | `alarmEmail` / `alarmChannels` |
-| 响应字段 `access_token` | `accessToken`（驼峰）|
+| 响应字段 `access_token` | `data.accessToken`（统一信封内，驼峰）|
 
 ### cron 表达式：严格 5 段纯数字
 
@@ -247,8 +247,8 @@ curl -X POST http://<HOST>:3105/api/tasks \
 
 1. 改代码/依赖。
 2. 重新打包（产物名带新版本号，便于人工核对）：`python scripts/package.py my-app/`。
-3. 以同一 `name` 上传新版本 zip（`POST /api/applications/upload`）→ 平台按 name upsert、版本递增。
-4. 让任务指向新版本：更新任务的 `applicationId` 指向新记录，或对旧包执行废弃：
+3. 以同一 `name` 上传新版本 zip（`POST /api/applications/upload`），并按需传 `-F "version=1.0.1"` → 平台按 name upsert **复用同一条应用记录（`id` 不变）**；`version` 可选，不传则沿用既有版本号，仅传 `version` 才会改动版本号并生成/刷新对应的 `ApplicationVersion` 快照。
+4. 任务无需改 `applicationId`（指向同一条应用记录）：下次执行按 `packageUrl` 拉取新包；如需回滚，使用该应用的历史版本快照。旧执行器包废弃端点仅适用于 `executor-packages` 渠道：
 
 ```bash
 # 废弃旧执行器包（仅 executor-packages 渠道有该端点；applications 渠道以版本历史管理）

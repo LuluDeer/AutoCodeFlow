@@ -68,6 +68,101 @@ describe("readManifestFromZip（P1-11）", () => {
     expect(readManifestFromZip(zipPath)).toBeNull();
   });
 
+  // ── manifest.yaml / manifest.yml 兼容（与 executor-python/manifest.py 对齐） ──
+  it("能读出根目录 manifest.yaml 的 entrypoint/runtime", () => {
+    const manifest = [
+      "name: my-app",
+      "entrypoint: 'main.py' # 入口脚本",
+      'runtime: "python"',
+      "",
+      "requirements:",
+      "  - requests>=2.31",
+      "nested:",
+      "  entrypoint: decoy.py",
+    ].join("\n");
+    const zipPath = writeZip(tmpDir, "app.zip", [
+      { name: "manifest.yaml", data: Buffer.from(manifest) },
+      { name: "main.py", data: Buffer.from("print('hi')") },
+    ]);
+    const out = readManifestFromZip(zipPath);
+    expect(out).not.toBeNull();
+    const parsed = JSON.parse(out as string);
+    expect(parsed.entrypoint).toBe("main.py");
+    expect(parsed.runtime).toBe("python");
+    expect(parsed).not.toHaveProperty("nested");
+  });
+
+  it("manifest.yml 后缀同样兼容（stored 方法 0）", () => {
+    const manifest = "entrypoint: tasks/main.py\nruntime: python\n";
+    const zipPath = writeZip(tmpDir, "app.zip", [
+      { name: "manifest.yml", data: Buffer.from(manifest), method: 0 },
+    ]);
+    const out = readManifestFromZip(zipPath);
+    expect(out).not.toBeNull();
+    expect(JSON.parse(out as string)).toMatchObject({
+      entrypoint: "tasks/main.py",
+      runtime: "python",
+    });
+  });
+
+  it("根目录 manifest.json 优先于 manifest.yaml", () => {
+    const zipPath = writeZip(tmpDir, "app.zip", [
+      {
+        name: "manifest.yaml",
+        data: Buffer.from("entrypoint: from-yaml.py\nruntime: python\n"),
+      },
+      {
+        name: "manifest.json",
+        data: Buffer.from(
+          JSON.stringify({ entrypoint: "from-json.py", runtime: "node" }),
+        ),
+      },
+    ]);
+    const out = readManifestFromZip(zipPath);
+    expect(JSON.parse(out as string)).toMatchObject({
+      entrypoint: "from-json.py",
+      runtime: "node",
+    });
+  });
+
+  it("嵌套一层目录的 manifest.yaml 也能兜底命中", () => {
+    const zipPath = writeZip(tmpDir, "app.zip", [
+      { name: "my-app/main.py", data: Buffer.from("print('hi')") },
+      {
+        name: "my-app/manifest.yaml",
+        data: Buffer.from("entrypoint: main.py\nruntime: python\n"),
+      },
+    ]);
+    const out = readManifestFromZip(zipPath);
+    expect(out).not.toBeNull();
+    expect(JSON.parse(out as string)).toMatchObject({
+      entrypoint: "main.py",
+      runtime: "python",
+    });
+  });
+
+  it("坏 YAML / 复杂块结构不抛错，且不会产出伪字段", () => {
+    const broken = writeZip(tmpDir, "broken-yaml.zip", [
+      {
+        name: "manifest.yaml",
+        data: Buffer.from(
+          "entrypoint: |\n  line1\n  line2\nruntime: {name: python}\n\tbad-indent: 1\n",
+        ),
+      },
+    ]);
+    expect(readManifestFromZip(broken)).toBeNull();
+  });
+
+  it("路径遍历条目 ../manifest.yaml 不被当嵌套 manifest 命中", () => {
+    const zipPath = writeZip(tmpDir, "traversal.zip", [
+      {
+        name: "../manifest.yaml",
+        data: Buffer.from("entrypoint: evil.py\nruntime: python\n"),
+      },
+    ]);
+    expect(readManifestFromZip(zipPath)).toBeNull();
+  });
+
   it("损坏/非 zip 文件返回 null，不抛错", () => {
     const badPath = path.join(tmpDir, "broken.zip");
     fs.writeFileSync(badPath, Buffer.from([1, 2, 3, 4, 5]));

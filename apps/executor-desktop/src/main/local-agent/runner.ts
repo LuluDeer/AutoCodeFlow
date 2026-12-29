@@ -41,6 +41,7 @@ import {
 import { listWorkspaceFiles } from './workspace';
 import {
   LOCAL_TOOL_PREFLIGHT,
+  PREFLIGHT_TAG,
   runPreflight,
   type PreflightEditApprovalArgs,
 } from './tool-preflight';
@@ -57,6 +58,11 @@ import {
   type LocalSessionStopStatus,
   type WorkspaceHooksRuntime,
 } from './local-hooks-engine';
+import {
+  DEFAULT_SKILL_TARGET,
+  SKILL_GUIDANCE_TAG,
+  buildSkillGuidance,
+} from './skill-guidance';
 
 export type LocalRunnerEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 export type LocalApprovalDecision = 'granted' | 'denied';
@@ -754,6 +760,9 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   });
   if ((first.runEpoch ?? 0) !== expectedEpoch) throw new AbortError();
 
+  // 技能引导（内置「自动化应用制作」+ 用户已启用技能）：settingsResources 不可用时零影响。
+  const skillGuidance = await buildSkillGuidance({ target: DEFAULT_SKILL_TARGET });
+
   const permissionMode = resolveSessionPermissionMode(session.permissionMode);
   // Wave 58 DESKTOP-2：工作区声明式 Hooks 运行时（无 .acf/hooks.json 时零额外开销 no-op）。
   const hooksRuntime: WorkspaceHooksRuntime | null = session.workspaceRoot
@@ -792,7 +801,15 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   };
   const trackedLlm: LlmClient = {
     chat: async (input) => {
-      const res = await deps.llm.chat(input);
+      // 预检维持严格 JSON 协议不注入技能正文；其余调用统一追加一次技能块（幂等）。
+      const isPreflight = input.messages.some((m) =>
+        typeof m.content === 'string' && m.content.includes(PREFLIGHT_TAG));
+      const alreadyGuided = input.messages.some((m) =>
+        typeof m.content === 'string' && m.content.includes(SKILL_GUIDANCE_TAG));
+      const messages = (!isPreflight && !alreadyGuided && skillGuidance)
+        ? [...input.messages, { role: 'system' as const, content: skillGuidance }]
+        : input.messages;
+      const res = await deps.llm.chat({ ...input, messages });
       const usage = extractLlmUsage((res as { usage?: unknown }).usage) ?? extractLlmUsage(res);
       if (usage) pendingUsage = mergeLlmUsage(pendingUsage, usage);
       return res;

@@ -9,6 +9,7 @@ import {
 } from '../../ui';
 import EmptyState from '../../components/EmptyState';
 import { historyV2T } from './history-texts';
+import { AdminAppsEntry } from './admin-apps-link';
 import {
   type HistoryStatusFilter, type HistoryV2Record, formatDuration, formatTime, statusText,
 } from './history-v2-data';
@@ -180,6 +181,7 @@ export function HistoryDetail(props: {
           {!props.hasRecords && <>
             <p>{historyV2T('historyV2.empty.description')}</p>
             <Button type="button" variant="primary" size="sm" onClick={props.onGoWorkbench}>{historyV2T('historyV2.empty.action')}</Button>
+            <AdminAppsEntry testId="history-v2-admin-applications" compact />
           </>}
         </EmptyState>
       </section>

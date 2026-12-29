@@ -25,6 +25,11 @@ export interface ConclusionInput {
   steps: readonly LocalStep[];
   /** runner 从 runtime 的 `file` 事件同步捕获的已落盘路径（步骤落盘可能有竞态丢失）。 */
   files?: readonly string[];
+  /**
+   * SOP acceptance 中 `kind:'command'` 的机器可验项（未来接线用）。
+   * 未提供时按「仅有人工验收」保守处理：绝不说成机器已验证通过。
+   */
+  commandAcceptance?: readonly unknown[];
 }
 
 export interface ConclusionContent {
@@ -105,13 +110,24 @@ function trialFacts(steps: readonly LocalStep[]): { rounds: number; passed: numb
   return { rounds, passed };
 }
 
-/** 最后一条 verify step 才是本次验收口径；没有 verify 只说「验收完成」。 */
-function verifyFact(steps: readonly LocalStep[]): string {
+function hasCommandAcceptance(items: readonly unknown[] | undefined): boolean {
+  return Array.isArray(items) && items.some(
+    (item) => Boolean(item) && typeof item === 'object'
+      && (item as Record<string, unknown>).kind === 'command',
+  );
+}
+
+/**
+ * 最后一条 verify step 才是本次验收口径；没有 verify 只说「验收完成」。
+ * 本地 SOP acceptance 当前只有 manual 项且 runtime.verify 无 command 项恒 true，
+ * 因此无机器可验项时即便 verify step 记录「验收通过」，也只报「待人工验收」。
+ */
+function verifyFact(steps: readonly LocalStep[], machineVerified: boolean): string {
   for (let i = steps.length - 1; i >= 0; i -= 1) {
     const step = steps[i];
     if (step?.kind !== 'verify') continue;
     return typeof step.summary === 'string' && step.summary.includes('验收通过')
-      ? '通过'
+      ? (machineVerified ? '通过' : '待人工验收')
       : '未通过';
   }
   return '完成';
@@ -134,7 +150,7 @@ export function buildConclusion(input: ConclusionInput): ConclusionContent {
     ...(Array.isArray(input.files) ? input.files : []),
   ]);
   const { rounds, passed } = trialFacts(steps);
-  const verify = verifyFact(steps);
+  const verify = verifyFact(steps, hasCommandAcceptance(input.commandAcceptance));
   const succeeded = input.status === 'succeeded';
   const digest = goalDigest(input.goal);
 
@@ -150,9 +166,10 @@ export function buildConclusion(input: ConclusionInput): ConclusionContent {
   const rawError = typeof input.error === 'string' && input.error.trim() !== ''
     ? input.error
     : input.status === 'cancelled' ? '用户取消' : '未知原因';
+  const acceptanceText = verify === '待人工验收' ? '待人工验收' : `验收${verify}`;
   const detail = succeeded
-    ? `${fileText}；${trialText}，验收${verify}。`
-    : `错误：${clip(rawError, ERROR_MAX)}；${fileText}；${trialText}，验收${verify}。`;
+    ? `${fileText}；${trialText}，${acceptanceText}。`
+    : `错误：${clip(rawError, ERROR_MAX)}；${fileText}；${trialText}，${acceptanceText}。`;
 
   return {
     summary: clip(`${succeeded ? '已完成' : '未能完成'}：${digest}`, CONCLUSION_SUMMARY_MAX),
