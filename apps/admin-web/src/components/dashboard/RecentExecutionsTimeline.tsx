@@ -13,7 +13,7 @@
 import type { KeyboardEvent } from 'react';
 import { Button, Skeleton } from 'antd';
 import { RightOutlined } from '@ant-design/icons';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { TaskExecution } from '../../api/tasks';
@@ -24,7 +24,7 @@ interface RecentExecutionsTimelineProps {
   executions: TaskExecution[] | undefined;
   loading: boolean;
   error: unknown;
-  onOpenExecution: (executionId: string, taskId: string) => void;
+  projectId?: string;
   onRetry: () => void;
 }
 
@@ -68,10 +68,11 @@ export default function RecentExecutionsTimeline({
   executions,
   loading,
   error,
-  onOpenExecution,
+  projectId,
   onRetry,
 }: RecentExecutionsTimelineProps) {
   const { t } = useTranslation();
+  const nav = useNavigate();
 
   if (error) {
     return (
@@ -130,7 +131,8 @@ export default function RecentExecutionsTimeline({
           {rows.map((row) => {
             const status = statusMeta(row.status, t);
             const summary = summaryOf(row, t);
-            const open = () => onOpenExecution(row.id, row.taskId);
+            const href = `/tasks/${row.taskId}/executions/${row.id}${projectId ? `?project=${encodeURIComponent(projectId)}` : ''}`;
+            const open = () => nav(href);
             return (
               <tr
                 key={row.id}
@@ -163,7 +165,7 @@ export default function RecentExecutionsTimeline({
                 <td>
                   <Link
                     className="cx-link dash5-recent-detail"
-                    to={`/tasks/${row.taskId}/executions/${row.id}`}
+                    to={href}
                     data-testid="dashboard-recent-executions-detail"
                     aria-label={`${t('execs.action.detail')} · ${row.taskName || row.taskId}`}
                     onClick={event => event.stopPropagation()}

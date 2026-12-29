@@ -65,8 +65,8 @@ import '../styles/dashboard-v5.css';
  *    **机队全局口径**（`executorRepo.count()` 不带 projectId），与常挂的
  *    `GET /metrics/executors` 读同一张表、同一 `status` 判定 ⇒ 从后者派生同口径的
  *    两个数字，零新增请求（见 `deriveFleetCounts`）。
- * ④ `refetch()` **绕过** `enabled`（实测仍打网络），所以页头「刷新」必须在同一
- *    门控下跳过全局 summary，否则 scoped 用户每点一次就复活一次重复请求。
+ * ④ 页头「刷新」只调用当前范围的 summary：全部项目时两个观测者共享同一键，
+ *    两次 `refetch()` 会取消并重开同一请求；按项目筛选时不额外刷新全局 summary。
  */
 
 
@@ -326,10 +326,10 @@ export default function DashboardPage() {
 
   const { data: summary, isLoading: summaryLoading, isFetching: summaryFetching, refetch: refetchSummary, error: summaryError } = useMetricsSummary(backendProjectId);
   // F7-d①：仅在未按项目筛选时启用（理由见文件头 F7-d 注）
-  const { data: globalSummary, isFetching: globalSummaryFetching, refetch: refetchGlobalSummary } = useMetricsSummary(undefined, { enabled: !backendProjectId });
+  const { data: globalSummary, isFetching: globalSummaryFetching } = useMetricsSummary(undefined, { enabled: !backendProjectId });
   const { data: trend, isLoading: trendLoading, isFetching: trendFetching, refetch: refetchTrend, error: trendError } = useMetricsTrend(trendDays, backendProjectId);
   const sparkWindowIsMain = trendDays === 7; // F7-d②：7 天档主图与 sparkline 同 key
-  const { data: independentSparkTrend } = useMetricsTrend(7, backendProjectId, { enabled: !sparkWindowIsMain });
+  const { data: independentSparkTrend, refetch: refetchSparkTrend } = useMetricsTrend(7, backendProjectId, { enabled: !sparkWindowIsMain });
   const sparkTrend = sparkWindowIsMain ? trend : independentSparkTrend;
   const { data: executorStats, isLoading: execLoading, isFetching: execFetching, refetch: refetchExecutors, error: execError } = useExecutorStats();
   const { data: failures, isLoading: failLoading, isFetching: failFetching, refetch: refetchFailures, error: failError } = useRecentFailures(backendProjectId);
@@ -365,8 +365,8 @@ export default function DashboardPage() {
       refetchSummary(), refetchTrend(), refetchExecutors(),
       refetchFailures(), refetchSchedMetrics(), refetchSchedStats(), refetchRecent(),
     ];
-    // F7-d④：refetch() 绕过 enabled（实测仍打网络），故刷新按钮须在同一门控下跳过。
-    if (!backendProjectId) jobs.push(refetchGlobalSummary());
+    // F7-d②：refetch() 绕过 enabled；仅在长窗时刷新独立的 7 天小趋势。
+    if (!sparkWindowIsMain) jobs.push(refetchSparkTrend());
     void Promise.allSettled(jobs).finally(() => { if (mountedRef.current) setManualRefreshing(false); });
   };
 
@@ -487,7 +487,7 @@ export default function DashboardPage() {
           loading={recentLoading}
           error={recentError}
           onRetry={() => void refetchRecent()}
-          onOpenExecution={(id, taskId) => nav(`/tasks/${taskId}/executions/${id}`)}
+          projectId={backendProjectId}
         />
       </div>
     </section>

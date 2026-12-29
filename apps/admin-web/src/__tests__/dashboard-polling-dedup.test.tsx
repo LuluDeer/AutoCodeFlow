@@ -309,19 +309,139 @@ describe('F7-d d) 取消项目筛选：全局 summary 被启用', () => {
 });
 
 describe('F7-d f) 页头「刷新」不得绕过 enabled 重新制造重复请求', () => {
-  it('scoped 下点刷新：全局 summary 仍 0 发，随项目 summary 正常重取', async () => {
+  const flushQueryUpdates = () => vi.advanceTimersByTimeAsync(10);
+  const trendRequests = () => mockedMetrics.getDailyTrend.mock.calls
+    .map(([days, params]) => [days, params?.projectId])
+    .sort(([a], [b]) => Number(a) - Number(b));
+
+  it('热缓存下点刷新只请求一次全局 summary 且不取消，收到响应后更新 KPI', async () => {
+    vi.useFakeTimers();
     mockWiring();
-    renderPage(`/dashboard?project=${PROJECT_UUID}`);
+    mockedMetrics.getExecutorStats.mockRejectedValue(new Error('executors 502'));
+    renderPage('/dashboard');
+    await act(flushQueryUpdates);
+
+    const refresh = screen.getByRole('button', { name: /刷新/ });
+    const todayRuns = screen.getByTestId('kpi-today-runs-value');
+    const fleet = screen.getByTestId('kpi-online-executors-value');
+    expect(todayRuns.textContent).toBe('12');
+    expect(fleet.textContent).toBe('2 / 2');
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(false);
+    expect(globalSummaryCount()).toBe(1);
+
+    let finishSummary!: (data: typeof summaryFixture) => void;
+    const reply = new Promise<typeof summaryFixture>(resolve => { finishSummary = resolve; });
+    const onAbort = vi.fn();
+    mockedMetrics.getSummary.mockClear().mockImplementation((_params, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        onAbort();
+        reject(new Error('summary request aborted'));
+      }, { once: true });
+      void reply.then(resolve);
+    }));
+    const refreshAttempts = () => summaryCalls().map(([params, signal]) => ({
+      projectId: params?.projectId,
+      aborted: signal?.aborted,
+    }));
+    await act(async () => {
+      fireEvent.click(refresh);
+      await flushQueryUpdates();
+    });
+
+    const pending = {
+      attempts: refreshAttempts(),
+      aborts: onAbort.mock.calls.length,
+      loading: refresh.classList.contains('ant-btn-loading'),
+      today: todayRuns.textContent,
+    };
+    await act(async () => {
+      finishSummary({ ...summaryFixture, todayRuns: 73, onlineExecutors: 3, totalExecutors: 4 });
+      await flushQueryUpdates();
+    });
+    // 等 KPI 数字动画走完，仍远早于最短的轮询周期（24s）。
+    await act(() => vi.advanceTimersByTimeAsync(500));
+
+    expect(pending).toEqual({ attempts: [{ projectId: undefined, aborted: false }], aborts: 0, loading: true, today: '12' });
+    expect(refreshAttempts()).toEqual([{ projectId: undefined, aborted: false }]);
+    expect(onAbort).not.toHaveBeenCalled();
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(false);
+    expect(todayRuns.textContent).toBe('73');
+    expect(fleet.textContent).toBe('3 / 4');
+  });
+
+  it.each([PROJECT_UUID, 'default'])('项目 %s 下点刷新：全局 summary 仍 0 发，只重取当前项目一次', async (projectId) => {
+    mockWiring();
+    renderPage(`/dashboard?project=${projectId}`);
     await waitFor(() => expect(screen.getByTestId('kpi-today-runs')).toBeTruthy());
     expect(globalSummaryCount()).toBe(0);
 
     mockedMetrics.getSummary.mockClear();
     fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
-    await waitFor(() => expect(scopedSummaryCount()).toBeGreaterThan(0));
+    await waitFor(() => expect(summaryCalls().map(([params]) => params?.projectId)).toEqual([projectId]));
 
     // refetch() 会绕过 enabled 直接打网络（实测），所以 refetchAll 必须自己门控：
     // 否则 scoped 用户每点一次刷新就复活一条已消除的重复请求。
     expect(globalSummaryCount(), '刷新按钮不得唤醒已停用的全局 summary').toBe(0);
+  });
+
+  it.each([
+    [14, PROJECT_UUID],
+    [30, 'default'],
+  ] as const)('%i 天档刷新同时重取项目 %s 的 7 天迷你趋势，并等两者完成', async (days, projectId) => {
+    vi.useFakeTimers();
+    mockWiring();
+    renderPage(`/dashboard?project=${projectId}`);
+    await act(flushQueryUpdates);
+    await act(async () => {
+      fireEvent.click(screen.getByText(`${days}天`));
+      await flushQueryUpdates();
+    });
+    expect(trendRequests()).toEqual([[7, projectId], [days, projectId]]);
+
+    let finishMain!: (data: typeof trendFixture) => void;
+    let finishSpark!: (data: typeof trendFixture) => void;
+    const main = new Promise<typeof trendFixture>(resolve => { finishMain = resolve; });
+    const spark = new Promise<typeof trendFixture>(resolve => { finishSpark = resolve; });
+    mockedMetrics.getDailyTrend.mockClear().mockImplementation(windowDays => windowDays === 7 ? spark : main);
+    mockedMetrics.getSummary.mockClear();
+
+    const refresh = screen.getByRole('button', { name: /刷新/ });
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(false);
+    fireEvent.click(refresh);
+    await act(async () => {
+      finishMain(trendFixture);
+      await flushQueryUpdates();
+    });
+    expect(trendRequests()).toEqual([[7, projectId], [days, projectId]]);
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(true);
+
+    await act(async () => {
+      finishSpark(trendFixture);
+      await flushQueryUpdates();
+    });
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(false);
+    expect(trendRequests()).toEqual([[7, projectId], [days, projectId]]);
+    expect(globalSummaryCount()).toBe(0);
+  });
+
+  it('7 天档刷新仍只发一条同项目趋势请求，不唤醒备用观测者', async () => {
+    vi.useFakeTimers();
+    mockWiring();
+    renderPage(`/dashboard?project=${PROJECT_UUID}`);
+    await act(flushQueryUpdates);
+    expect(trendRequests()).toEqual([[7, PROJECT_UUID]]);
+    mockedMetrics.getDailyTrend.mockClear();
+    mockedMetrics.getSummary.mockClear();
+
+    const refresh = screen.getByRole('button', { name: /刷新/ });
+    await act(async () => {
+      fireEvent.click(refresh);
+      await flushQueryUpdates();
+    });
+
+    expect(trendRequests()).toEqual([[7, PROJECT_UUID]]);
+    expect(refresh.classList.contains('ant-btn-loading')).toBe(false);
+    expect(globalSummaryCount()).toBe(0);
   });
 });
 

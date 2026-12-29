@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import DashboardPage from '../pages/DashboardPage';
 import { metricsApi } from '../api/metrics';
-import { tasksApi } from '../api/tasks';
+import { tasksApi, type TaskExecution } from '../api/tasks';
 import { agentApi } from '../api/agent';
 import { useAuthStore } from '../store/auth';
 import i18n, { setLanguage } from '../i18n';
@@ -43,7 +43,7 @@ vi.mock('../api/metrics', async (importOriginal) => {
 });
 const mockedMetrics = vi.mocked(metricsApi, true);
 
-vi.mock('../api/tasks', () => ({ tasksApi: { schedulerStats: vi.fn() } }));
+vi.mock('../api/tasks', () => ({ tasksApi: { schedulerStats: vi.fn(), allExecutions: vi.fn() } }));
 const mockedTasks = vi.mocked(tasksApi, true);
 
 vi.mock('../api/agent', async (importOriginal) => {
@@ -97,6 +97,15 @@ Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 400 });
 
 const PROJECT_UUID = 'aaaaaaaa-0000-4000-8000-000000000001';
+const recentExecution: TaskExecution = {
+  id: 'cccccccc-0000-4000-8000-000000000001',
+  taskId: 'bbbbbbbb-0000-4000-8000-000000000001',
+  taskName: '最近执行样本',
+  status: 'success',
+  triggerType: 'manual',
+  createdAt: '2026-12-01T10:00:00Z',
+};
+const recentDetailPath = `/tasks/${recentExecution.taskId}/executions/${recentExecution.id}`;
 
 const summaryFixture = {
   totalTasks: 3, todayRuns: 12, totalExecutors: 2, onlineExecutors: 2,
@@ -154,6 +163,7 @@ function renderPage(entry = '/dashboard') {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/executions" element={<Probe id="executions-probe" />} />
           <Route path="/tasks" element={<Probe id="tasks-probe" />} />
+          <Route path="/tasks/:taskId/executions/:execId" element={<Probe id="execution-detail-probe" />} />
           <Route path="/inbox" element={<Probe id="inbox-probe" />} />
         </Routes>
       </MemoryRouter>
@@ -168,11 +178,17 @@ function mockAll(counts: Record<string, unknown> = countsFixture()) {
   mockedMetrics.getRecentFailures.mockResolvedValue(failuresFixture as never);
   mockedMetrics.getSchedulerMetrics.mockResolvedValue(schedulerMetricsFixture as never);
   mockedTasks.schedulerStats.mockResolvedValue(schedulerStatsFixture as never);
+  mockedTasks.allExecutions.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 8 });
   mockedAgent.inboxCounts.mockResolvedValue(counts as never);
   mockedAgent.listPendingApprovals.mockResolvedValue({
     items: [], total: counts.pendingApprovals ?? 0, sessionTotal: 2,
     truncated: false, degraded: false,
   } as never);
+}
+
+function mockRecentExecution() {
+  mockAll();
+  mockedTasks.allExecutions.mockResolvedValue({ items: [recentExecution], total: 1, page: 1, pageSize: 8 });
 }
 
 describe('Dashboard 跨页口径一致性（用户可验收路径）', () => {
@@ -207,6 +223,49 @@ describe('Dashboard 跨页口径一致性（用户可验收路径）', () => {
     await waitFor(() => expect(screen.getByTestId('quick-executions')).toBeTruthy(), { timeout: 5000 });
     fireEvent.click(screen.getByTestId('quick-executions'));
     expect(screen.getByTestId('executions-probe').textContent).toBe(`/executions?project=${PROJECT_UUID}`);
+  });
+
+  it('最近执行的详情链接和点击都保留具体项目，不携带无关参数', async () => {
+    mockRecentExecution();
+    renderPage(`/dashboard?project=${PROJECT_UUID}&tab=report&status=failed`);
+
+    const link = await screen.findByRole('link', { name: /详情 · 最近执行样本/ });
+    expect(link).toBeInstanceOf(HTMLAnchorElement);
+    expect(mockedTasks.allExecutions).toHaveBeenCalledWith({ page: 1, pageSize: 8, projectId: PROJECT_UUID }, expect.any(AbortSignal));
+    const href = link.getAttribute('href');
+    fireEvent.click(link);
+    const target = await screen.findByTestId('execution-detail-probe');
+    const expected = `${recentDetailPath}?project=${PROJECT_UUID}`;
+    expect([href, target.textContent]).toEqual([expected, expected]);
+  });
+
+  it.each(['Enter', ' '])('最近执行行按 %j 打开默认项目详情，不携带无关参数', async key => {
+    mockRecentExecution();
+    renderPage('/dashboard?project=default&tab=report&status=failed');
+
+    const row = await screen.findByTestId('dashboard-recent-executions-row');
+    expect(row.tabIndex).toBe(0);
+    expect(mockedTasks.allExecutions).toHaveBeenCalledWith({ page: 1, pageSize: 8, projectId: 'default' }, expect.any(AbortSignal));
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    fireEvent.keyDown(row, { key });
+
+    expect((await screen.findByTestId('execution-detail-probe')).textContent).toBe(`${recentDetailPath}?project=default`);
+  });
+
+  it.each([
+    ['未选择项目', '/dashboard'],
+    ['全局项目', '/dashboard?project=all'],
+    ['非法项目值', '/dashboard?project=%2F%2Fexample.invalid'],
+  ])('最近执行在%s下保持裸详情地址', async (_label, entry) => {
+    mockRecentExecution();
+    renderPage(entry);
+
+    const link = await screen.findByRole('link', { name: /详情 · 最近执行样本/ });
+    expect(mockedTasks.allExecutions).toHaveBeenCalledWith({ page: 1, pageSize: 8, projectId: undefined }, expect.any(AbortSignal));
+    expect(link.getAttribute('href')).toBe(recentDetailPath);
+    fireEvent.click(link);
+    expect((await screen.findByTestId('execution-detail-probe')).textContent).toBe(recentDetailPath);
   });
 
   it('运行中从项目内下钻，执行器保留全局入口，实时卡不伪造历史走势', async () => {
