@@ -250,20 +250,9 @@ export async function watchExecution(
     }
   };
 
-  const drainNewLogs = async (exec: WatchedExecution): Promise<void> => {
-    if (!options.logs) return;
-
-    const inlineLines = extractLogLines(exec.logs);
-    if (inlineLines.length > linesPrinted) {
-      emitLogLines(inlineLines.slice(linesPrinted));
-      logCursor = Math.max(logCursor, inlineLines.length);
-      return;
-    }
-
+  const drainPagedLogs = async (): Promise<void> => {
     if (logsEndpointDisabled) return;
 
-    // Fetch incrementally via paginated logs endpoint when live logs are stored
-    // out-of-band (e.g. execution_log_lines / S3) while exec.logs is still empty.
     const PAGE_LIMIT = 2000;
     try {
       for (let guard = 0; guard < 100; guard++) {
@@ -285,6 +274,28 @@ export async function watchExecution(
         logsEndpointDisabled = true;
       }
     }
+  };
+
+  const drainNewLogs = async (exec: WatchedExecution, firstTerminalSnapshot: boolean): Promise<void> => {
+    if (!options.logs) return;
+
+    const inlineLines = extractLogLines(exec.logs);
+    const preferPagedLogs = firstTerminalSnapshot && linesPrinted === 0 && inlineLines.length > 0;
+    if (preferPagedLogs) {
+      // The terminal inline snapshot can contain a head/tail preview, not a
+      // prefix of the stored log. Read from the untouched cursor instead of
+      // mixing sources. Fall back to the preview only if no page row was emitted.
+      await drainPagedLogs();
+      if (linesPrinted > 0) return;
+    }
+
+    if (inlineLines.length > linesPrinted) {
+      emitLogLines(inlineLines.slice(linesPrinted));
+      logCursor = Math.max(logCursor, inlineLines.length);
+      return;
+    }
+
+    await drainPagedLogs();
   };
 
   for (;;) {
@@ -333,6 +344,8 @@ export async function watchExecution(
     }
 
     const normalizedStatus = String(exec.status ?? 'unknown').trim().toLowerCase() || 'unknown';
+    const isTerminal = WATCH_TERMINAL_STATUSES.has(normalizedStatus);
+    const firstTerminalSnapshot = lastStatus === null && isTerminal;
     if (normalizedStatus !== lastStatus) {
       const previousStatus = lastStatus;
       lastStatus = normalizedStatus;
@@ -358,9 +371,9 @@ export async function watchExecution(
       }
     }
 
-    await drainNewLogs(exec);
+    await drainNewLogs(exec, firstTerminalSnapshot);
 
-    if (WATCH_TERMINAL_STATUSES.has(normalizedStatus)) {
+    if (isTerminal) {
       const exitCode = terminalExitCodeFor(normalizedStatus);
       const durationMs =
         typeof exec.durationMs === 'number'

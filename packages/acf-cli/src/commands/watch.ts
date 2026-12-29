@@ -345,6 +345,7 @@ async function runInteractive(opts: NormalizedWatchOptions): Promise<void> {
       }
     } catch (e: unknown) {
       if (stopped || seq < appliedSeq) return;
+      appliedSeq = seq;
       state = setWatchStatus(state, `Refresh failed: ${errorText(e)}`, 'error');
     }
     draw();

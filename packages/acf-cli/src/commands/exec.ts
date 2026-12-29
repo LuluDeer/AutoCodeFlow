@@ -18,6 +18,7 @@
  * 两者叠加使 `acf exec tail` 在任何路径上都不工作。
  */
 import { Command } from 'commander';
+import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import axios from 'axios';
 import chalk from 'chalk';
@@ -352,6 +353,7 @@ export function execCommand(): Command {
         const base = normalizeApiBase(getApiUrl());
         const url = `${base}/tasks/${encodePathParam(exec.taskId)}/executions/${encodedExecId}/logs/stream?ticket=${encodeURIComponent(ticket)}`;
         const res = await axios.get(url, { responseType: 'stream', timeout: 0 });
+        const stream = res.data as Readable;
 
         // --json：stderr 只留给「单行 JSON 错误」，进度/收尾人读行不写
         //（否则流异常路径的 stderr 会是「进度行 + JSON」两行，破坏机读契约）。
@@ -366,7 +368,6 @@ export function execCommand(): Command {
         // …` 把断流当成功。sawDone 记录是否见过 done 帧：见过才按最终状态退出，
         // 否则明示日志流中断并以非零码退出。
         let sawDone = false;
-        let doneHandled = false;
         let idleTimer: NodeJS.Timeout | undefined;
         const clearIdleTimer = (): void => {
           if (idleTimer) {
@@ -375,8 +376,7 @@ export function execCommand(): Command {
           }
         };
         const finalizeDone = (doneRawData: string): void => {
-          if (doneHandled) return;
-          doneHandled = true;
+          sawDone = true;
           clearIdleTimer();
           void (async () => {
             let finalExec: ExecutionRef | undefined;
@@ -394,12 +394,14 @@ export function execCommand(): Command {
               }
               process.stderr.write(chalk.gray('[tail] done\n'));
             }
-            process.exit(succeeded ? 0 : 1);
+            process.exitCode = succeeded ? 0 : 1;
+            // Let queued stdio writes drain without waiting for the peer to end the SSE response.
+            if (!stream.readableEnded && !stream.destroyed) stream.destroy();
           })();
         };
         const parser = createSseParser((msg) => {
+          if (sawDone) return; // A single chunk can contain more frames after done.
           if (msg.event === 'done') {
-            sawDone = true;
             finalizeDone(msg.data);
             return;
           }
@@ -439,27 +441,24 @@ export function execCommand(): Command {
         };
         armIdleTimer();
 
-        const stream = res.data as NodeJS.ReadableStream;
         // Use StringDecoder('utf8') so multi-byte UTF-8 sequences split across TCP
         // chunks are reassembled cleanly instead of emitting replacement characters.
         const decoder = new StringDecoder('utf8');
         stream.on('data', (chunk: Buffer | string) => {
+          if (sawDone) return;
           armIdleTimer(); // 任意数据帧（含心跳注释行）都重置空闲窗口
           const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
           if (text) parser.feed(text);
         });
         stream.on('end', () => {
+          if (sawDone) return;
           clearIdleTimer();
           const tail = decoder.end();
           if (tail) parser.feed(tail);
           // Flush any trailing line/frame delivered before EOF without a final blank line
           // BEFORE checking sawDone so a trailing `event: done` or final log line is never dropped.
           parser.flush();
-          if (sawDone) {
-            // finalizeDone was already scheduled by the `done` frame handler and
-            // will exit with the execution's terminal status code.
-            return;
-          }
+          if (sawDone) return; // EOF flushing may have dispatched done.
           // 断流且没有 done 帧：执行可能仍在运行。用 exitCode 赋值而非
           // process.exit(1)，让事件循环自然收尾（流已 end，无挂起句柄）。
           // --json 下 stderr 也必须是单行 JSON（exitCode 字段与真实退出码同源）。
@@ -478,6 +477,7 @@ export function execCommand(): Command {
           process.exitCode = EXIT_CODES.NETWORK;
         });
         stream.on('error', (err: Error) => {
+          if (sawDone) return; // The terminal lookup owns the outcome once done is seen.
           clearIdleTimer();
           const safeMsg = redactCredentialText(err?.message || 'unknown stream error');
           if (opts.json) {

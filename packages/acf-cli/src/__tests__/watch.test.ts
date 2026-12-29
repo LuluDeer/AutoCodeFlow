@@ -3,8 +3,9 @@
  * 1. 按键解码（跨 chunk 方向键）与 reducer（光标钳制、a/d 副作用、busy/空队列保护）；
  * 2. 模型归一化（--employee 过滤、排序、年龄/耗时、执行器汇总、错误保留）；
  * 3. 三面板渲染（宽/窄终端不越界、选中行游标、footer 按键栏、approvals-only、错误降级）；
- * 4. 命令注册与路由级执行（--once / --json / --approvals-only / --employee / 部分失败 / 全失败）。
+ * 4. 命令注册与路由级执行（--once / --json / 过滤 / 失败降级 / 交互刷新乱序）。
  */
+import { EventEmitter } from 'node:events';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('chalk', () => {
@@ -689,6 +690,76 @@ describe('registerWatchCommand', () => {
     expect(out).toContain('Pending approvals');
     expect(out).not.toContain('Sessions ·');
     expect(out).not.toContain('Executor fleet');
+  });
+
+  it('较旧的定时刷新成功不能覆盖较新的手动刷新失败', async () => {
+    let resolvePoll!: (snapshot: PendingApprovalsResponse) => void;
+    const poll = new Promise<PendingApprovalsResponse>((resolve) => { resolvePoll = resolve; });
+    mockedGet
+      .mockResolvedValueOnce(approvalsFixture)
+      .mockReturnValueOnce(poll)
+      .mockRejectedValueOnce(new Error('manual refresh unavailable'));
+
+    const input = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      resume: vi.fn(),
+      pause: vi.fn(),
+      setEncoding: vi.fn(),
+    });
+    const frames: string[] = [];
+    const output = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      columns: 100,
+      fd: -1, // No real terminal FD: writeOut falls back to this in-memory sink.
+      write(chunk: string) {
+        if (chunk.startsWith('\u001b[H')) frames.push(stripAnsi(chunk));
+        return true;
+      },
+    });
+    const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin);
+    const stdout = vi.spyOn(process, 'stdout', 'get').mockReturnValue(output as unknown as typeof process.stdout);
+    const events = ['exit', 'SIGINT', 'SIGTERM'] as const;
+    const originalListeners = events.map((event) => process.listeners(event));
+    vi.useFakeTimers();
+    const host = new Command();
+    registerWatchCommand(host);
+    const run = host.parseAsync(['node', 'acf', 'watch', '--approvals-only', '--interval', '2']);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frames.at(-1)).toContain('销售日报');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+
+      input.emit('data', 'r');
+      await vi.advanceTimersByTimeAsync(0);
+      const failure = 'Refresh failed: manual refresh unavailable';
+      expect(frames.at(-1)).toContain(failure);
+      expect(mockedGet.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => ['/agent/approvals/pending', { limit: 200 }]),
+      );
+
+      resolvePoll({ items: [], total: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frames.at(-1)).toContain(failure);
+      expect(frames.at(-1)).toContain('销售日报');
+    } finally {
+      try {
+        input.emit('data', 'q');
+      } catch (e) {
+        // The existing process.exit mock throws after watch restores its streams.
+        if (!(e instanceof Error) || e.message !== 'process.exit(0)') throw e;
+      } finally {
+        events.forEach((event, i) => {
+          for (const listener of process.listeners(event)) {
+            if (!originalListeners[i]?.includes(listener)) process.removeListener(event, listener);
+          }
+        });
+        vi.useRealTimers();
+        stdin.mockRestore();
+        stdout.mockRestore();
+      }
+      await run;
+    }
   });
 
   it('--employee 过滤：仍拉 sessions 以做归属映射，但只输出匹配员工的审批/会话', async () => {

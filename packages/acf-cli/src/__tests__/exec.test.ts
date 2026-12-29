@@ -3,6 +3,13 @@
  * 解析器必须跨 chunk 半行/半消息安全，并对 admin-api 的三种帧
  * （data: JSON line / event: done + data: [DONE] / : ping 保活）分类正确。
  */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 
 const { axiosInstance, tokenState } = vi.hoisted(() => ({
@@ -88,6 +95,121 @@ beforeEach(() => {
   exitSpy.mockImplementation((() => undefined) as never);
 });
 afterAll(() => exitSpy.mockRestore());
+
+describe('exec tail terminal output through a real CLI pipe', () => {
+  async function verifyTail(json: boolean, holdSse = false) {
+    const root = await mkdtemp(join(tmpdir(), 'acf-tail-terminal-'));
+    const lines = Array.from({ length: holdSse ? 8 : 2048 }, (_, i) => `seq=${i} 日志\t"\\|${'x'.repeat(2024)}`);
+    const body = lines.map((content, lineNumber) => `data: ${JSON.stringify({ lineNumber, content })}\n\n`).join('') +
+      'event: done\ndata: [DONE]\n\n';
+    const detail = '/api/tasks/executions/tail-fixture';
+    const stream = '/api/tasks/task-fixture/executions/tail-fixture/logs/stream?ticket=fixture';
+    const route = [`GET ${detail}`, 'POST /api/auth/sse-ticket', `GET ${stream}`, `GET ${detail}`];
+    const requests: string[] = [];
+    let sseFlushed = false;
+    let terminalFlushed = false;
+    let peerClosed = Promise.resolve(false);
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+    let releaseStdout = () => {};
+    let child: ReturnType<typeof spawn> | undefined;
+    let childClosed: Promise<void> | undefined;
+    const status = json ? 'success' : 'failed';
+    const server = createServer((req, res) => {
+      const step = requests.push(`${req.method} ${req.url}`) - 1;
+      if (req.headers.authorization || requests[step] !== route[step]) {
+        res.writeHead(400).end();
+      } else if (step === 2) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        if (holdSse) {
+          peerClosed = new Promise((resolve) => req.socket.once('close', () => resolve(!res.writableEnded)));
+          res.write(body, () => { sseFlushed = true; }); // deliberate: no EOF from server
+        } else {
+          res.end(body, () => { sseFlushed = true; });
+        }
+      } else {
+        const data = step === 0 ? { taskId: 'task-fixture', status: 'running' }
+          : step === 1 ? { ticket: 'fixture' }
+          : { taskId: 'task-fixture', status, exitCode: 42, failureReason: 'script_error', errorMessage: 'fixture failure' };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 200, data }), () => {
+          if (step !== 3) return;
+          terminalFlushed = true;
+          if (!holdSse) resumeTimer = setTimeout(releaseStdout, 700);
+        });
+      }
+    });
+    try {
+      await once(server.listen(0, '127.0.0.1'), 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected a loopback TCP address');
+      const url = `http://127.0.0.1:${address.port}`;
+      const spawned = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', '--api-url', url,
+        'exec', 'tail', 'tail-fixture', ...(json ? ['--json'] : [])], {
+        cwd: fileURLToPath(new URL('../..', import.meta.url)), stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, ACF_CONFIG_DIR: root,
+          XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root,
+          TMPDIR: root, TMP: root, TEMP: root, TSX_DISABLE_CACHE: '1', NO_COLOR: '1',
+          SystemRoot: process.env.SystemRoot,
+        },
+      });
+      child = spawned;
+      childClosed = new Promise<void>((resolve) => spawned.once('close', () => resolve()));
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      const pipe = spawned.stdout;
+      let canRead = holdSse;
+      const collect = () => {
+        if (!canRead) return;
+        let chunk: Buffer | null;
+        while ((chunk = pipe.read() as Buffer | null) !== null) stdout.push(chunk);
+      };
+      // Readable mode keeps Node's automatic stdio resume on child exit from draining the pipe.
+      pipe.on('readable', collect);
+      releaseStdout = () => { canRead = true; collect(); };
+      spawned.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+      let watchdogFired = false;
+      const watchdog = setTimeout(() => {
+        watchdogFired = true;
+        child?.kill('SIGKILL');
+        releaseStdout();
+        server.closeAllConnections();
+      }, 12_000);
+      try {
+        const result = await once(child, 'close');
+        if (holdSse) expect(await peerClosed, 'peer must close before the server ends the response').toBe(true);
+        expect(watchdogFired, 'CLI and SSE socket must close without fixture intervention').toBe(false);
+        expect(result).toEqual([json ? 0 : 1, null]);
+        expect(requests).toEqual(route);
+        expect([sseFlushed, terminalFlushed, canRead]).toEqual([true, true, true]);
+        const summary = '[tail] following execution tail-fixture (status: running) — Ctrl+C to detach\n' +
+          'Exit code      : 42\nFailure reason : script_error\n' +
+          'Suggestion     : the entry script exited with a non-zero code — inspect the log with: acf task logs <execId>\n' +
+          'Error          : fixture failure\n[tail] done\n';
+        expect(Buffer.concat(stderr).toString()).toBe(json ? '' : summary);
+        const expected = Buffer.from(lines.map((line, lineNumber) =>
+          (json ? JSON.stringify({ line, lineNumber }) : line) + '\n').join(''));
+        const actual = Buffer.concat(stdout);
+        expect(actual.length, 'all stdout bytes must reach the delayed reader').toBe(expected.length);
+        expect(actual.equals(expected), 'all log records must match in order, including NDJSON fields').toBe(true);
+      } finally {
+        clearTimeout(watchdog);
+      }
+    } finally {
+      clearTimeout(resumeTimer);
+      if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      releaseStdout();
+      const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      await Promise.all([childClosed, serverClosed]);
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  // On Windows Node pipe writes are synchronous, so they can block before the REST lookup.
+  it.skipIf(process.platform === 'win32').each([false, true])('drains a slow stdout pipe (json=%s)', (json) => verifyTail(json), 20_000);
+  it('closes a held-open SSE peer after done without losing logs', () => verifyTail(true, true), 20_000);
+});
 
 describe('createSseParser (ECO-02)', () => {
   it('parses a complete message and defaults the event name to message', () => {
@@ -304,8 +426,8 @@ describe('SEC-CLI-01: exec tail 契约', () => {
 /**
  * NETOPT-2②：SSE 断流（未收到 done 帧）不得静默按成功处理。此前 stream
  * 'end' 一律 process.exit(0)——反代超时/服务重启导致流在 done 帧前断开时，
- * `acf exec tail … && …` 在 CI 里假绿。修复后：end 时 sawDone 才 exit(0)，
- * 否则 stderr 明示中断并置 exitCode=1。
+ * `acf exec tail … && …` 在 CI 里假绿。未收到 done 就 end 时，
+ * stderr 明示中断并置网络错误退出码。
  */
 describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
   async function startTail() {
@@ -322,6 +444,7 @@ describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
     // 不会自动 end 的最小流桩：事件由用例手动推进。
     const listeners: Record<string, Array<(arg?: unknown) => void>> = {};
     const fakeStream = {
+      destroy: vi.fn(),
       on(evt: string, cb: (arg?: unknown) => void) {
         (listeners[evt] ??= []).push(cb);
         return fakeStream;
@@ -346,6 +469,7 @@ describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
 
     return {
       listeners,
+      destroy: fakeStream.destroy,
       stdoutChunks,
       stderrChunks,
       joinTail: async () => {
@@ -364,9 +488,6 @@ describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // 文件头注释：clearAllMocks 会清掉 spy 的 mockImplementation——本组用例
-    // 会真的触发 process.exit(0)（done 帧），必须在 clear 之后重新装回桩。
-    exitSpy.mockImplementation((() => undefined) as never);
     process.exitCode = undefined;
   });
   afterEach(() => {
@@ -400,17 +521,24 @@ describe('NETOPT-2②: SSE 断流（无 done 帧）不得静默 exit 0', () => {
     }
   });
 
-  it('收到 done 帧后 end → 重新拉取终态，success 仍 exit(0)（回归护栏）', async () => {
+  it.each([[true, '[DONE]', 0], [false, '[DONE]', 0], [false, '{"status":"failed"}', 1]] as const)('done finalizes once (REST ok=%s, payload=%s, exit=%s)', async (restOk, payload, code) => {
     const t = await startTail();
     try {
-      (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      if (restOk) axiosInstance.get.mockResolvedValueOnce({
         data: { code: 0, message: 'success', data: { taskId: 't-1', status: 'success' } },
       });
-      t.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
+      else axiosInstance.get.mockRejectedValueOnce(new Error('final GET failed'));
+      t.listeners['data']![0]!(`data: kept\n\nevent: done\ndata: ${payload}\n\ndata: late\n\n`);
+      t.listeners['data']![0]!('data: later\n\nevent: done\ndata: {"status":"timeout"}\n\n');
       t.listeners['end']![0]!();
+      t.listeners['error']![0]!(new Error('late stream error'));
       await t.joinTail();
-      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0));
-      expect(process.exitCode).not.toBe(1);
+      await vi.waitFor(() => expect(process.exitCode).toBe(code));
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(t.destroy).toHaveBeenCalledTimes(1);
+      expect(axiosInstance.get).toHaveBeenCalledTimes(2);
+      expect(t.stdoutChunks).toEqual(['kept\n']);
+      expect(t.stderrChunks).toEqual(['[tail] following execution e-1 (status: running) — Ctrl+C to detach\n', '[tail] done\n']);
     } finally {
       t.restore();
     }
@@ -533,6 +661,8 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
     });
     const listeners: Record<string, Listener[]> = {};
     const fakeStream = {
+      readableEnded: false,
+      destroy: vi.fn(),
       on(evt: string, cb: Listener) {
         (listeners[evt] ??= []).push(cb);
         return fakeStream;
@@ -559,6 +689,7 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
     if (waitForHandlers) await vi.waitFor(() => expect(listeners['data']).toBeTruthy());
     return {
       listeners,
+      fakeStream,
       stdout,
       stderr,
       join: async () => {
@@ -678,13 +809,14 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
       const splitPoint = fullUtf8.indexOf(0xe4) + 1;
       t.listeners['data']![0]!(fullUtf8.subarray(0, splitPoint));
       t.listeners['data']![0]!(fullUtf8.subarray(splitPoint));
+      t.fakeStream.readableEnded = true;
       t.listeners['end']![0]!();
       await t.join();
 
-      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0));
+      await vi.waitFor(() => expect(process.exitCode).toBe(0));
       expect(t.stdout.join('')).toBe('中文日志🚀\n');
       expect(t.stdout.join('')).not.toContain('\uFFFD');
-      expect(process.exitCode).toBeUndefined();
+      expect(t.fakeStream.destroy).not.toHaveBeenCalled();
     } finally {
       t.restore();
     }
@@ -740,7 +872,7 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
       });
       tHuman.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
       await tHuman.join();
-      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      await vi.waitFor(() => expect(process.exitCode).toBe(1));
       expect(tHuman.stderr.join('')).toContain('Exit code      : 137');
       expect(tHuman.stderr.join('')).toContain('Failure reason : oom_killed');
     } finally {
@@ -748,7 +880,7 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
     }
 
     // --json mode: exits 1 with completely clean stderr (no ANSI failure summary)
-    exitSpy.mockClear();
+    process.exitCode = undefined;
     const tJson = await bootTail(true);
     try {
       (axiosInstance.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
@@ -760,7 +892,7 @@ describe('R-AUDIT-CLI 报告项 B：exec tail --json 的流式错误面', () => 
       });
       tJson.listeners['data']![0]!('event: done\ndata: [DONE]\n\n');
       await tJson.join();
-      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      await vi.waitFor(() => expect(process.exitCode).toBe(1));
       expect(tJson.stderr).toEqual([]);
     } finally {
       tJson.restore();
