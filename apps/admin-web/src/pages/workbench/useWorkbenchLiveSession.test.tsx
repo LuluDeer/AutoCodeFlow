@@ -174,7 +174,7 @@ describe('useWorkbenchLiveSession lost and resume', () => {
     expect(hasUnreadBeyondCursor(50, undefined)).toBeNull();
   });
 
-  it('R82-X4：onSynced 在流建立（live）与 synced 帧到达时带真实到达时刻上报', async () => {
+  it('R82-X4: onSynced reports real arrival timestamps on live and on synced frames', async () => {
     const { onSynced } = setup();
     await act(async () => {});
     const first = captured()[0];
@@ -195,7 +195,7 @@ describe('useWorkbenchLiveSession lost and resume', () => {
     expect(onSynced.mock.calls[1][0]).toBeLessThanOrEqual(Date.now());
   });
 
-  it('R82-X5：heartbeat 帧只刷新存活时间（onSynced），不推进游标、不触发额外拉取、不产生未读', async () => {
+  it('R82-X5: heartbeat only refreshes liveness (onSynced) - no cursor advance, no extra fetch, no unread', async () => {
     const { onSynced, lastSeqRef, fetchDetail, onReadCursor, onStreamLost } = setup();
     await act(async () => {});
     const first = captured()[0];
