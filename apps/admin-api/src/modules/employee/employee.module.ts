@@ -13,6 +13,8 @@ import { AuditAction } from "./entities/audit-action.entity";
 import { AgentThread } from "./entities/agent-thread.entity";
 import { EmployeeClone } from "./entities/employee-clone.entity";
 import { EmployeeDecision } from "./entities/employee-decision.entity";
+import { ProjectMember } from "../project/entities/project-member.entity";
+import { EmployeeIdentityBlockService } from "./identity/employee-identity-block.service";
 import { Capability } from "../capability/entities/capability.entity";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
@@ -101,6 +103,8 @@ import { WorkItemService } from "./objects/work-item.service";
       // Phase 3 最小主动闭环：汇报落痕 + 用户级静音开关（迁移 1790000000252）。
       EmployeeProactiveReport,
       EmployeeProactiveMute,
+      // R16：员工会话 typed 身份块解析（owner 过滤需要项目成员仓储）。
+      ProjectMember,
     ]),
     AiModule,
     AuditModule,
@@ -162,6 +166,8 @@ import { WorkItemService } from "./objects/work-item.service";
     // Wave 34 · W34-1：工作项读端口（员工只看得到派给自己的单子）。
     // 自注册：本类 onModuleInit 调 setWorkItemReadPort(this)，端口缺席 ⇒ 摘要零注入。
     WorkItemReadPortAdapter,
+    // R16：员工会话 typed 身份块（只读投影；由 AgentModule 经 ModuleRef 惰性装配）。
+    EmployeeIdentityBlockService,
   ],
   exports: [
     EmployeeService,
@@ -183,6 +189,8 @@ import { WorkItemService } from "./objects/work-item.service";
     // R38 P0-1：A2A 入站委派复用工作项的冻结状态机（`WorkItemService.transition`
     // 的条件写），不另写一套状态迁移。只追加导出，不改任何现有 provider 行为。
     WorkItemService,
+    // R16：员工会话 typed 身份块解析服务（AgentModule 经 ModuleRef 惰性解析）。
+    EmployeeIdentityBlockService,
   ],
 })
 export class EmployeeModule {}
