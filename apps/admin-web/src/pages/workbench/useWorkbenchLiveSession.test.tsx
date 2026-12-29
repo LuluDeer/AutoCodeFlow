@@ -209,7 +209,7 @@ describe('useWorkbenchLiveSession lost and resume', () => {
     expect(lastSeqRef.current).toBe(7);
     const syncedCalls = onSynced.mock.calls.length;
     const fetchCalls = fetchDetail.mock.calls.length;
-    const readCursorCalls = onReadCursor.mock.calls.length;
+    const cursorAckCallCount = onReadCursor.mock.calls.length;
     const lostCalls = onStreamLost.mock.calls.length;
 
     const before = Date.now();
@@ -221,7 +221,7 @@ describe('useWorkbenchLiveSession lost and resume', () => {
     expect(onSynced.mock.calls[syncedCalls][0]).toBeGreaterThanOrEqual(before);
     expect(lastSeqRef.current).toBe(7);
     expect(fetchDetail).toHaveBeenCalledTimes(fetchCalls);
-    expect(onReadCursor).toHaveBeenCalledTimes(readCursorCalls);
+    expect(onReadCursor).toHaveBeenCalledTimes(cursorAckCallCount);
     expect(onStreamLost).toHaveBeenCalledTimes(lostCalls);
   });
 
