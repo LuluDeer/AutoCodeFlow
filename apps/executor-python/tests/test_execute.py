@@ -2252,7 +2252,9 @@ def test_run_task_injects_callback_env_triple(tmp_path, monkeypatch):
     assert parts[0] == 'v1'
     assert parts[1] == 'exec-cbenv'
     now = int(time.time())
-    assert now + 30 + 900 - 5 <= int(parts[2]) <= now + 30 + 900 + 5
+    # 全量套件在高负载下 _run_task_capture_env 到断言可能跨越数秒（曾实测 6s
+    # 令 ±5s 边界假红）；TTL 930s 保持不变，放宽容差到 ±30s 仍足以抓住 TTL 漂移。
+    assert now + 30 + 900 - 30 <= int(parts[2]) <= now + 30 + 900 + 30
     assert parts[3] == _compute_signature('test-secret-vector', '.'.join(parts[:3]))
 
     assert env['AUTOFLOW_ADMIN_API_URL'] == 'http://admin.local'
