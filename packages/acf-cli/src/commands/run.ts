@@ -216,7 +216,7 @@ export interface RunSopDeps {
   listAssignableExecutors?: () => Promise<AssignableExecutorRecord[]>;
   triggerAdhocPreset?: (body: Record<string, unknown>) => Promise<{ kind?: string; id: string }>;
   assignSop?: (encodedSopId: string, body: Record<string, unknown>) => Promise<SopAssignmentRecord>;
-  fetchAssignment?: (encodedId: string) => Promise<SopAssignmentEnvelope>;
+  fetchAssignment?: (encodedId: string, signal: AbortSignal) => Promise<SopAssignmentEnvelope>;
   readFile?: (filePath: string) => Promise<string>;
   statFile?: (filePath: string) => Promise<{ size: number }>;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -224,6 +224,8 @@ export interface RunSopDeps {
   writeStdout?: (chunk: string) => void;
   writeStderr?: (chunk: string) => void;
   signal?: AbortSignal;
+  onWaitStart?: () => void;
+  onFatalPollReadError?: (executionId: string) => void;
   maxTransientErrors?: number;
 }
 
@@ -390,6 +392,27 @@ function cancellableSleep(ms: number, signal?: AbortSignal): Promise<void> {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/** Stop waiting even if an injected dependency or an HTTP interceptor has yet to settle. */
+async function waitForWithSignal<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([
+      aborted,
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return operation();
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
 function normalizeAssignmentSnapshot(raw: SopAssignmentEnvelope): {
@@ -724,6 +747,7 @@ export async function executeRunSop(
   deps: RunSopDeps = {},
 ): Promise<RunSummary> {
   const now = deps.now ?? (() => Date.now());
+  const budgetNow = deps.now ?? (() => performance.now());
   const sleep = deps.sleep ?? cancellableSleep;
   const writeStdout = deps.writeStdout ?? ((s: string) => { process.stdout.write(s); });
   const writeStderr = deps.writeStderr ?? ((s: string) => { process.stderr.write(s); });
@@ -731,6 +755,8 @@ export async function executeRunSop(
   const isNdjson = Boolean(options.ndjson);
   const isJson = Boolean(options.json) && !isNdjson;
   const startedAt = now();
+  // Preserve the original budget start, but never impose it on setup calls or the trigger POST.
+  const deadlineMs = budgetNow() + options.timeout * 1000;
 
   const emitNdjson = (event: Record<string, unknown>): void => {
     if (!isNdjson) return;
@@ -869,9 +895,9 @@ export async function executeRunSop(
   // 5. Poll assignment status until terminal state, approval block, timeout, or signal abort.
   const fetchAssignment =
     deps.fetchAssignment ??
-    ((encodedId: string) => get<SopAssignmentEnvelope>(`/sop/assignments/${encodedId}`));
+    ((encodedId: string, signal: AbortSignal) =>
+      get<SopAssignmentEnvelope>(`/sop/assignments/${encodedId}`, undefined, { signal }));
   const encodedExecId = encodePathParam(executionId, 'executionId');
-  const deadlineMs = startedAt + options.timeout * 1000;
 
   let lastStatus: string | null = null;
   let lastStepsSig = '';
@@ -923,177 +949,182 @@ export async function executeRunSop(
     return summary;
   };
 
-  while (true) {
+  const waitController = new AbortController();
+  const waitSignal = waitController.signal;
+  const stopWaiting = () => waitController.abort();
+  const stoppedSummary = (): RunSummary | undefined => {
+    // When both are visible at a decision point, prefer user interruption. Once a
+    // summary is emitted, a later signal or late HTTP result cannot change it.
     if (deps.signal?.aborted) {
-      return finalize(
-        buildSummary({
-          ok: false,
-          failureReason: 'Interrupted by signal',
-          exitCode: RUN_EXIT_CODES.INTERRUPTED,
-        }),
-      );
+      return buildSummary({
+        failureReason: 'Interrupted by signal',
+        exitCode: RUN_EXIT_CODES.INTERRUPTED,
+      });
     }
-
-    if (now() >= deadlineMs) {
-      return finalize(
-        buildSummary({
-          ok: false,
-          timedOut: true,
-          failureReason: `Timed out after ${options.timeout}s while execution was "${lastStatus ?? initialStatus}"`,
-          exitCode: RUN_EXIT_CODES.TIMEOUT,
-        }),
-      );
+    if (waitSignal.aborted || budgetNow() >= deadlineMs) {
+      stopWaiting();
+      return buildSummary({
+        timedOut: true,
+        failureReason: `Timed out after ${options.timeout}s while execution was "${lastStatus ?? initialStatus}"`,
+        exitCode: RUN_EXIT_CODES.TIMEOUT,
+      });
     }
+    return undefined;
+  };
 
+  const waitForNextPoll = async (): Promise<void> => {
+    const remaining = deadlineMs - budgetNow();
+    if (remaining <= 0 || waitSignal.aborted) return;
     try {
-      const raw = await fetchAssignment(encodedExecId);
-      consecutiveErrors = 0;
-      const normalized = normalizeAssignmentSnapshot(raw);
-      lastSnapshot = normalized.assignment;
-      lastClarifications = normalized.clarifications;
+      await waitForWithSignal(waitSignal, () => sleep(Math.min(options.interval, remaining), waitSignal));
     } catch (err: unknown) {
-      if (isDeterministic4xx(err)) {
-        throw err;
-      }
-      consecutiveErrors += 1;
-      if (consecutiveErrors >= maxTransientErrors) {
-        throw err;
-      }
-      if (isNdjson) {
-        emitErrorJson('Transient poll error (retrying)', err);
-      } else if (!isJson) {
-        writeStderr(
-          chalk.yellow(
-            `[run] transient poll error (${consecutiveErrors}/${maxTransientErrors}) — retrying…\n`,
-          ),
-        );
-      }
-      const remaining = deadlineMs - now();
-      if (remaining <= 0) {
-        return finalize(
-          buildSummary({
-            ok: false,
-            timedOut: true,
-            failureReason: `Timed out after ${options.timeout}s during transient poll failures`,
-            exitCode: RUN_EXIT_CODES.TIMEOUT,
-          }),
-        );
-      }
-      await sleep(Math.min(options.interval, remaining), deps.signal);
-      continue;
+      if (!waitSignal.aborted) throw err;
     }
+  };
 
-    const status = String(lastSnapshot.status ?? 'unknown').trim().toLowerCase() || 'unknown';
-    const steps = extractStepCounts(lastSnapshot);
-    const stepsSig = `${steps.completed ?? '-'}/${steps.total ?? '-'}/${steps.failed ?? '-'}`;
+  deps.onWaitStart?.();
+  if (deps.signal?.aborted) stopWaiting();
+  else deps.signal?.addEventListener('abort', stopWaiting, { once: true });
+  const remaining = deadlineMs - budgetNow();
+  const deadlineTimer = !waitSignal.aborted && remaining > 0
+    ? setTimeout(stopWaiting, Math.ceil(remaining))
+    : undefined;
 
-    if (status !== lastStatus || stepsSig !== lastStepsSig) {
-      const previousStatus = lastStatus;
-      lastStatus = status;
-      lastStepsSig = stepsSig;
-      if (isNdjson) {
-        emitNdjson({
-          type: 'status',
-          executionId,
-          previousStatus,
-          status,
-          steps,
-          clarificationRounds: lastSnapshot.clarificationRound ?? lastClarifications.length,
-        });
-      } else if (!isJson) {
-        const colored = colorRunStatus(status);
-        const transition = previousStatus ? `${previousStatus} → ${colored}` : colored;
-        const stepPart = steps.total !== null ? ` [steps ${steps.completed ?? 0}/${steps.total}]` : '';
-        writeStderr(
-          chalk.gray(`[run] ${executionId} (${sop.slug}) status: `) +
-            `${transition}${chalk.gray(stepPart)}\n`,
-        );
+  try {
+    while (true) {
+      const stoppedBeforeFetch = stoppedSummary();
+      if (stoppedBeforeFetch) return finalize(stoppedBeforeFetch);
+
+      let snapshot: ReturnType<typeof normalizeAssignmentSnapshot>;
+      let status: string;
+      let steps: RunStepCounts;
+      let fetched = false;
+      try {
+        const raw = await waitForWithSignal(waitSignal, () => fetchAssignment(encodedExecId, waitSignal));
+        fetched = true;
+        snapshot = normalizeAssignmentSnapshot(raw);
+        status = String(snapshot.assignment.status ?? 'unknown').trim().toLowerCase() || 'unknown';
+        steps = extractStepCounts(snapshot.assignment);
+      } catch (err: unknown) {
+        const stoppedAfterError = stoppedSummary();
+        if (stoppedAfterError) return finalize(stoppedAfterError);
+        if (isDeterministic4xx(err) || ++consecutiveErrors >= maxTransientErrors) {
+          if (!fetched) deps.onFatalPollReadError?.(executionId);
+          throw err;
+        }
+        if (isNdjson) {
+          emitErrorJson('Transient poll error (retrying)', err);
+        } else if (!isJson) {
+          writeStderr(
+            chalk.yellow(
+              `[run] transient poll error (${consecutiveErrors}/${maxTransientErrors}) — retrying…\n`,
+            ),
+          );
+        }
+        await waitForNextPoll();
+        continue;
       }
-    }
 
-    // Check terminal states first.
-    if (RUN_SUCCESS_STATUSES.has(status)) {
-      return finalize(
-        buildSummary({
-          ok: true,
-          status,
-          exitCode: RUN_EXIT_CODES.SUCCEEDED,
-        }),
-      );
-    }
+      // Timer callbacks can be delayed by response processing; inspect the clock
+      // before accepting or printing the new snapshot, not just before the GET.
+      const stoppedAfterFetch = stoppedSummary();
+      if (stoppedAfterFetch) return finalize(stoppedAfterFetch);
+      consecutiveErrors = 0;
+      lastSnapshot = snapshot.assignment;
+      lastClarifications = snapshot.clarifications;
+      const stepsSig = `${steps.completed ?? '-'}/${steps.total ?? '-'}/${steps.failed ?? '-'}`;
 
-    if (RUN_TIMEOUT_STATUSES.has(status)) {
-      return finalize(
-        buildSummary({
-          ok: false,
+      if (status !== lastStatus || stepsSig !== lastStepsSig) {
+        const previousStatus = lastStatus;
+        lastStatus = status;
+        lastStepsSig = stepsSig;
+        if (isNdjson) {
+          emitNdjson({
+            type: 'status',
+            executionId,
+            previousStatus,
+            status,
+            steps,
+            clarificationRounds: lastSnapshot.clarificationRound ?? lastClarifications.length,
+          });
+        } else if (!isJson) {
+          const colored = colorRunStatus(status);
+          const transition = previousStatus ? `${previousStatus} → ${colored}` : colored;
+          const stepPart = steps.total !== null ? ` [steps ${steps.completed ?? 0}/${steps.total}]` : '';
+          writeStderr(
+            chalk.gray(`[run] ${executionId} (${sop.slug}) status: `) +
+              `${transition}${chalk.gray(stepPart)}\n`,
+          );
+        }
+      }
+
+      // Check terminal states first.
+      if (RUN_SUCCESS_STATUSES.has(status)) {
+        return finalize(buildSummary({ status, exitCode: RUN_EXIT_CODES.SUCCEEDED }));
+      }
+
+      if (RUN_TIMEOUT_STATUSES.has(status)) {
+        return finalize(buildSummary({
           status,
           timedOut: true,
           failureReason: extractFailureReason(lastSnapshot) ?? 'Execution timed out on executor',
           exitCode: RUN_EXIT_CODES.TIMEOUT,
-        }),
-      );
-    }
+        }));
+      }
 
-    if (RUN_FAILURE_STATUSES.has(status)) {
-      return finalize(
-        buildSummary({
-          ok: false,
+      if (RUN_FAILURE_STATUSES.has(status)) {
+        return finalize(buildSummary({
           status,
           failureReason: extractFailureReason(lastSnapshot),
           exitCode: RUN_EXIT_CODES.FAILED,
-        }),
-      );
-    }
-
-    // Check approval / human-intervention gate.
-    const approval = detectApprovalBlock(lastSnapshot, lastClarifications);
-    if (approval.blocked) {
-      if (!approvalNotified) {
-        approvalNotified = true;
-        emitNdjson({
-          type: 'approval_blocked',
-          executionId,
-          status,
-          reason: approval.reason,
-        });
-        if (!isJson && !isNdjson) {
-          writeStderr(
-            chalk.yellow(
-              `[run] ${executionId} awaiting human approval: ${approval.reason ?? 'blocked'}\n`,
-            ),
-          );
-        }
+        }));
       }
-      if (options.failOnApproval) {
-        return finalize(
-          buildSummary({
-            ok: false,
+
+      // Check approval / human-intervention gate.
+      const approval = detectApprovalBlock(lastSnapshot, lastClarifications);
+      if (approval.blocked) {
+        if (!approvalNotified) {
+          approvalNotified = true;
+          emitNdjson({
+            type: 'approval_blocked',
+            executionId,
+            status,
+            reason: approval.reason,
+          });
+          if (!isJson && !isNdjson) {
+            writeStderr(
+              chalk.yellow(
+                `[run] ${executionId} awaiting human approval: ${approval.reason ?? 'blocked'}\n`,
+              ),
+            );
+          }
+        }
+        if (options.failOnApproval) {
+          return finalize(buildSummary({
             status,
             approvalRequired: true,
             approvalReason: approval.reason,
             failureReason: approval.reason ?? 'Blocked awaiting human approval',
             exitCode: RUN_EXIT_CODES.AWAITING_APPROVAL,
-          }),
-        );
+          }));
+        }
+      } else {
+        approvalNotified = false;
       }
-    } else {
-      approvalNotified = false;
-    }
 
-    const remaining = deadlineMs - now();
-    if (remaining <= 0) {
-      return finalize(
-        buildSummary({
-          ok: false,
-          timedOut: true,
-          failureReason: `Timed out after ${options.timeout}s while execution was "${status}"`,
-          exitCode: RUN_EXIT_CODES.TIMEOUT,
-        }),
-      );
+      await waitForNextPoll();
     }
-
-    await sleep(Math.min(options.interval, remaining), deps.signal);
+  } finally {
+    clearTimeout(deadlineTimer);
+    deps.signal?.removeEventListener('abort', stopWaiting);
   }
+}
+
+let activeRunWaits = 0;
+
+/** Only the post-trigger wait owns process signals and can report an execution ID. */
+export function hasActiveRunWait(): boolean {
+  return activeRunWaits > 0;
 }
 
 export function runCommand(): Command {
@@ -1122,7 +1153,7 @@ export function runCommand(): Command {
     .option('--no-wait', 'Fire-and-forget: trigger execution and exit immediately with executionId')
     .option(
       '--timeout <sec>',
-      `Max seconds to wait before exiting with timeout code 3 (default: ${RUN_DEFAULT_TIMEOUT_SEC})`,
+      `Time budget in seconds for waiting (measured from run start; does not cancel the trigger; default: ${RUN_DEFAULT_TIMEOUT_SEC})`,
       parseRunTimeoutSec,
       RUN_DEFAULT_TIMEOUT_SEC,
     )
@@ -1146,25 +1177,45 @@ export function runCommand(): Command {
       const structured = Boolean(opts.json || opts.ndjson);
       const spinner = structured ? undefined : ora(`Starting SOP "${sopIdOrName}"…`).start();
       const abortController = new AbortController();
-      const onSigint = (): void => {
-        abortController.abort();
-      };
-      const onSigterm = (): void => {
-        abortController.abort();
-      };
-      process.once('SIGINT', onSigint);
-      process.once('SIGTERM', onSigterm);
+      const onSignal = () => abortController.abort();
+      let waiting = false;
+      let pollFailureExecutionId: string | undefined;
       try {
         spinner?.stop();
         const summary = await executeRunSop(sopIdOrName, opts, {
           signal: abortController.signal,
+          onWaitStart: () => {
+            // Before an ID is known, keep normal process interruption; a trigger
+            // already sent may have been accepted even if we never get its reply.
+            waiting = true;
+            activeRunWaits += 1;
+            process.on('SIGINT', onSignal);
+            process.on('SIGTERM', onSignal);
+          },
+          onFatalPollReadError: (id) => {
+            // NDJSON already carries the receipt in its triggered event. Only
+            // add server-issued UUIDs to the new human and JSON error output.
+            if (!opts.ndjson && typeof id === 'string' && id.length === 36 && UUID_SHAPE_RE.test(id)) {
+              pollFailureExecutionId = id;
+            }
+          },
         });
         process.exitCode = summary.exitCode;
       } catch (e: unknown) {
-        emitError(buildRunErrorScope(e), e, { json: structured });
+        const scope = buildRunErrorScope(e);
+        if (!pollFailureExecutionId) emitError(scope, e, { json: structured });
+        if (opts.json) emitError(scope, e, { json: true, executionId: pollFailureExecutionId });
+        emitError(
+          `${scope} — assignment ${pollFailureExecutionId} was accepted; could not read its status`,
+          e,
+          { json: false },
+        );
       } finally {
-        process.off('SIGINT', onSigint);
-        process.off('SIGTERM', onSigterm);
+        if (waiting) {
+          activeRunWaits -= 1;
+          process.off('SIGINT', onSignal);
+          process.off('SIGTERM', onSignal);
+        }
       }
     });
 }

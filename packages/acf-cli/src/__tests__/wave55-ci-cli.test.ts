@@ -15,6 +15,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { getEventListeners } from 'node:events';
+import axios from 'axios';
 import { Command } from 'commander';
 
 const { mockGet, mockPost, fd2 } = vi.hoisted(() => ({
@@ -98,6 +100,7 @@ import {
   parseRunTimeoutSec,
   resolveSopTarget,
   runCommand,
+  type SopAssignmentEnvelope,
 } from '../commands/run.js';
 import {
   REPLAY_FIXTURE_SCHEMA_VERSION,
@@ -228,6 +231,8 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
   process.exitCode = undefined;
   fd2.sink = null;
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -554,6 +559,190 @@ describe('acf run <sopIdOrName>', () => {
     );
     expect(failedSummary.exitCode).toBe(RUN_EXIT_CODES.FAILED);
     expect(failedSummary.failureReason).not.toContain('supersecret_token_abcdef123456');
+  });
+
+  it.each([
+    { stop: 'timeout', exitCode: 3, timedOut: true },
+    { stop: 'SIGINT', exitCode: 130, timedOut: false },
+  ])('settles with $exitCode on $stop while the polling GET is still pending', async ({ stop, exitCode, timedOut }) => {
+    vi.useFakeTimers();
+    const io = captureConsole();
+    const sigintCount = process.listenerCount('SIGINT');
+    const sigtermCount = process.listenerCount('SIGTERM');
+    let resolvePoll!: (snapshot: SopAssignmentEnvelope) => void;
+    const pending = new Promise<SopAssignmentEnvelope>((resolve) => { resolvePoll = resolve; });
+    const lateCompletion = { id: 'assignment-1', status: 'completed' };
+    mockGet.mockResolvedValueOnce({ id: 'sop-1', slug: 'daily', title: 'Daily' });
+    mockGet.mockReturnValueOnce(pending);
+    mockPost.mockResolvedValueOnce({ id: 'assignment-1', status: 'assigned' });
+
+    let settled = false;
+    const action = runCommand().parseAsync(
+      ['daily', '--executor', 'host:8080', '--timeout', '1', '--ndjson'],
+      { from: 'user' },
+    ).then(() => { settled = true; });
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockGet.mock.calls[1]?.[0]).toBe('/sop/assignments/assignment-1');
+      if (stop === 'SIGINT') process.emit('SIGINT');
+      await vi.advanceTimersByTimeAsync(timedOut ? 1000 : 0);
+      expect(settled).toBe(true);
+      expect(process.exitCode).toBe(exitCode);
+      const pollSignal = mockGet.mock.calls[1]?.[2]?.signal as AbortSignal;
+      expect(pollSignal.aborted).toBe(true);
+      expect(getEventListeners(pollSignal, 'abort')).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(process.listenerCount('SIGINT')).toBe(sigintCount);
+      expect(process.listenerCount('SIGTERM')).toBe(sigtermCount);
+
+      const output = io.stdoutText();
+      const events = output.trim().split('\n').map((line) => JSON.parse(line));
+      expect(events.map((event) => event.type)).toEqual(['triggered', 'summary']);
+      expect(events[1]).toMatchObject({
+        executionId: 'assignment-1', status: 'assigned', ok: false, exitCode, timedOut,
+      });
+      expect(io.stderrText()).toBe('');
+      resolvePoll(lateCompletion);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(io.stdoutText()).toBe(output);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    } finally {
+      resolvePoll(lateCompletion);
+      await action;
+      io.restore();
+    }
+  });
+
+  it.each([
+    { interrupt: false, exitCode: 3, timedOut: true },
+    { interrupt: true, exitCode: 130, timedOut: false },
+  ])('does not publish a completion at the deadline (interrupt=$interrupt)', async ({ interrupt, exitCode, timedOut }) => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let clock = 1000;
+    const out = vi.fn();
+    const summary = await executeRunSop('daily', {
+      executor: 'host:8080', param: [], wait: true, timeout: 1, interval: 500, ndjson: true,
+    }, {
+      getSopBySlug: vi.fn().mockResolvedValue({ id: 'sop-1', slug: 'daily', title: 'Daily' }),
+      assignSop: vi.fn().mockResolvedValue({ id: 'assignment-1', status: 'assigned' }),
+      fetchAssignment: async () => {
+        clock = 2000; // Response callback beats the deadline timer, but the budget is spent.
+        if (interrupt) controller.abort();
+        return { id: 'assignment-1', status: 'completed' };
+      },
+      writeStdout: out,
+      now: () => clock,
+      signal: controller.signal,
+    });
+
+    expect(summary).toMatchObject({ ok: false, status: 'assigned', exitCode, timedOut });
+    expect(out.mock.calls.map(([line]) => JSON.parse(line).type)).toEqual(['triggered', 'summary']);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('caps sleep at the remaining budget and releases the wait resources after completion', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    let clock = 1000;
+    const fetchAssignment = vi.fn().mockImplementationOnce(() => {
+      clock = 1950;
+      return { id: 'assignment-1', status: 'in_progress' };
+    }).mockResolvedValueOnce({ id: 'assignment-1', status: 'completed' });
+
+    const summary = await executeRunSop('daily', {
+      executor: 'host:8080', param: [], wait: true, timeout: 1, interval: 500, json: true,
+    }, {
+      getSopBySlug: vi.fn().mockResolvedValue({ id: 'sop-1', slug: 'daily', title: 'Daily' }),
+      assignSop: vi.fn().mockResolvedValue({ id: 'assignment-1', status: 'assigned' }),
+      fetchAssignment,
+      sleep,
+      now: () => clock,
+      signal: controller.signal,
+      writeStdout: () => {},
+    });
+
+    const pollSignal = fetchAssignment.mock.calls[0]?.[1] as AbortSignal;
+    expect(sleep).toHaveBeenCalledExactlyOnceWith(50, pollSignal);
+    expect(summary).toMatchObject({ ok: true, status: 'completed', exitCode: 0 });
+    expect(getEventListeners(pollSignal, 'abort')).toHaveLength(0);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { wait: true, exitCode: 3 },
+    { wait: false, exitCode: 0 },
+  ])('does not abort or race an in-flight trigger POST with --timeout (wait=$wait)', async ({ wait, exitCode }) => {
+    vi.useFakeTimers();
+    let resolvePost!: (assignment: { id: string; status: string }) => void;
+    const trigger = new Promise<{ id: string; status: string }>((resolve) => { resolvePost = resolve; });
+    const assignSop = vi.fn().mockReturnValue(trigger);
+    const fetchAssignment = vi.fn();
+    const out = vi.fn();
+    const run = executeRunSop('daily', {
+      executor: 'host:8080', param: [], wait, timeout: 1, interval: 500, json: true,
+    }, {
+      getSopBySlug: vi.fn().mockResolvedValue({ id: 'sop-1', slug: 'daily', title: 'Daily' }),
+      assignSop,
+      fetchAssignment,
+      now: () => Date.now(),
+      writeStdout: out,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(assignSop).toHaveBeenCalledExactlyOnceWith('sop-1', { executorAddress: 'host:8080' });
+    expect(fetchAssignment).not.toHaveBeenCalled();
+    expect(out).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    resolvePost({ id: 'assignment-1', status: 'assigned' });
+    await expect(run).resolves.toMatchObject({ executionId: 'assignment-1', exitCode, timedOut: wait });
+    expect(fetchAssignment).not.toHaveBeenCalled();
+  });
+
+  it('does not start a refresh for an aborted GET or replay a GET aborted during refresh', async () => {
+    vi.stubEnv('ACF_TOKEN', 'test-token');
+    vi.stubEnv('ACF_REFRESH_TOKEN', 'test-refresh-token');
+    const instance = axios.create();
+    const registerInterceptor = vi.spyOn(instance.interceptors.response, 'use');
+    const replay = vi.spyOn(instance, 'request');
+    vi.spyOn(axios, 'create').mockReturnValue(instance);
+    const refresh = vi.spyOn(axios, 'post');
+    const client = await vi.importActual<typeof import('../client.js')>('../client.js');
+    client.resetClient();
+    client.getClient();
+    const handle401 = registerInterceptor.mock.calls[0]?.[1];
+    expect(handle401).toBeTypeOf('function');
+
+    const unauthorized = (signal: AbortSignal) => Object.assign(new Error('Unauthorized'), {
+      config: { url: '/sop/assignments/assignment-1', signal },
+      response: { status: 401 },
+    });
+    try {
+      const alreadyAborted = new AbortController();
+      alreadyAborted.abort();
+      const before = unauthorized(alreadyAborted.signal);
+      await expect(handle401!(before)).rejects.toBe(before);
+      expect(refresh).not.toHaveBeenCalled();
+
+      const duringRefresh = new AbortController();
+      const during = unauthorized(duringRefresh.signal);
+      let finishRefresh!: (response: { data: { accessToken: string } }) => void;
+      refresh.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+      const handling = handle401!(during);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      duringRefresh.abort();
+      finishRefresh({ data: { accessToken: 'rotated-test-token' } });
+      await expect(handling).rejects.toBe(during);
+      expect(replay).not.toHaveBeenCalled();
+    } finally {
+      client.resetClient();
+    }
   });
 
   it('rejects combining --version with --param as UsageError', async () => {

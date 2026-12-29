@@ -276,6 +276,7 @@ export function getClient(): AxiosInstance {
       if (
         status !== 401 ||
         !cfg ||
+        cfg.signal?.aborted ||
         cfg._acfAuthRetried ||
         isAuthPath(cfg.url)
       ) {
@@ -298,6 +299,9 @@ export function getClient(): AxiosInstance {
         refreshInFlight = null;
       });
       const token = await refreshInFlight;
+      // The shared refresh may still serve other requests, but this canceled
+      // request must not replay or run the refresh-failure credential cleanup.
+      if (cfg.signal?.aborted) throw err;
       if (token) {
         // 重放走 getClient()：request 拦截器会用刚换发的新 token 重写
         // Authorization 头，无需手工改 cfg.headers。
@@ -318,8 +322,10 @@ export function getClient(): AxiosInstance {
 export async function get<T>(
   path: string,
   params?: Record<string, string | number | boolean | undefined>,
+  options?: { signal?: AbortSignal },
 ): Promise<T> {
-  const r = await getClient().get<unknown>(path, { params });
+  const request = options?.signal ? { params, signal: options.signal } : { params };
+  const r = await getClient().get<unknown>(path, request);
   return unwrap<T>(r.data);
 }
 

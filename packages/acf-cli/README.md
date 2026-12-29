@@ -83,6 +83,8 @@ When `stdin` is not a TTY (CI, pipes, or automation scripts), destructive comman
 {"ok":false,"scope":"Failed to fetch task","code":404,"errorCode":"TASK_NOT_FOUND","category":"not_found","params":{"taskId":"t1"},"message":"任务不存在","exitCode":1}
 ```
 
+- If `acf run --json` receives a valid execution ID from the trigger but then stops because it cannot read the run's status, the same stderr error object includes an optional top-level `executionId`. It identifies the accepted run, not its outcome. With `--ndjson`, use the ID from the existing `triggered` event.
+
 ### Authentication, Environment Variables & Local Config
 
 Inspect your local config file path via `acf config show`; credentials are saved with `0600` permissions. Environment variables and per-invocation CLI flags are never persisted to disk:
@@ -207,6 +209,8 @@ ACF_API_URL=http://localhost:3105 acf task list
 ```json
 {"ok":false,"scope":"Failed to fetch task","code":404,"errorCode":"TASK_NOT_FOUND","category":"not_found","params":{"taskId":"t1"},"message":"任务不存在","exitCode":1}
 ```
+
+- 若 `acf run --json` 触发后拿到有效执行 ID，却因无法读取状态而结束等待，原 stderr 错误对象会多一个可选的顶层 `executionId`。它标识已接受的执行，不表示执行结果。`--ndjson` 模式仍从原有的 `triggered` 事件取 ID。
 
 ### 认证、环境变量与本地配置
 

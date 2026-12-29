@@ -9,6 +9,7 @@ import * as path from 'path';
 import { get, post, put, patch, del, ANALYZE_TIMEOUT_MS } from '../client.js';
 import { encodePathParam, intOption, pageOption } from '../args.js';
 import { emitError, emitErrorJson, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
+import { TASK_WAIT_DEADLINE, pollBeforeDeadline } from './task-wait-deadline.js';
 
 interface Task {
   id: string;
@@ -246,7 +247,7 @@ export function tasksCommand(): Command {
     .option('--consume-next-fire-point', 'Cron tasks only: run now and skip the NEXT scheduled fire point (one-shot skip — NOT a pause; a non-cron task → 400, an already-registered unconsumed skip → 409)')
     // opts 用 Partial<>：可选属性 `?` 也计入分支密度，本文件已顶死基线。
     .action(async (id: string, opts: Partial<{ wait: boolean; waitTimeout: number; json: boolean; params: string; consumeNextFirePoint: boolean }>) => {
-      const spinner = ora('Triggering task…').start();
+      const spinner = opts.json ? undefined : ora('Triggering task…').start();
       try {
         // 本地 JSON 预检：坏 params 是用法错误（退出码 2），请求不发出。
         let params: Record<string, unknown> | undefined;
@@ -261,13 +262,9 @@ export function tasksCommand(): Command {
         const bodyEntries: Array<[string, unknown]> = [['params', params], ['consumeNextFirePoint', opts.consumeNextFirePoint]];
         const body = Object.fromEntries(bodyEntries.filter(([, v]) => v !== undefined));
         const exec = Object.keys(body).length > 0 ? await post<Execution>(`/tasks/${encodePathParam(id)}/trigger`, body) : await post<Execution>(`/tasks/${encodePathParam(id)}/trigger`);
-        if (opts.json) {
-          // ECO-02 同款：--json —— ora 默认写 stderr，stdout 仍是干净 JSON。
-          // P2（CLI-AGENT-UX-AUDIT）：--json **且** --wait 时不在这里输出中间态，
-          // 改由 pollExecution 在最末尾一次性输出**最终** execution 对象——
-          // 否则 stdout 会先来一段 execution JSON，再接死亡终态的人类可读行
-          // （Exit code / Failure reason），单行 JSON 解析器必崩。
-          spinner.stop();
+        if (!spinner) {
+          // JSON 模式不创建 spinner：非交互环境下 Ora 仍可能写进 stderr。
+          // --wait 时由 pollExecution 只输出最终 execution，不在此输出中间态。
           if (!opts.wait) {
             console.log(JSON.stringify(exec, null, 2));
           }
@@ -1201,21 +1198,21 @@ async function pollExecution(
   opts: { json?: boolean } = {},
 ): Promise<void> {
   const encodedExecId = encodePathParam(execId);
-  const INTERVAL = 2000, MAX_WAIT = waitTimeoutSeconds * 1000;
-  const spinner = ora('Waiting for execution…').start();
-  const start = Date.now();
-  while (Date.now() - start < MAX_WAIT) {
-    await sleep(INTERVAL);
+  const deadline = performance.now() + waitTimeoutSeconds * 1000;
+  const spinner = opts.json ? undefined : ora('Waiting for execution…').start();
+  while (performance.now() < deadline) {
     try {
-      const exec = await get<Execution>(`/tasks/executions/${encodedExecId}`);
+      const exec = await pollBeforeDeadline(deadline, (signal) =>
+        get<Execution>(`/tasks/executions/${encodedExecId}`, undefined, { signal }),
+      );
+      if (exec === TASK_WAIT_DEADLINE || performance.now() >= deadline) break;
       // killed 是后端 ExecutionStatus 的合法终态（acf task kill / Web 端），
-      // 遗漏会让 --wait 在被 kill 后空转到 MAX_WAIT 并误报超时（N10）。
+      // 遗漏会让 --wait 在被 kill 后空转到等待上限并误报超时（N10）。
       if (['success', 'failed', 'timeout', 'cancelled', 'killed'].includes(exec.status)) {
-        if (opts.json) {
+        if (!spinner) {
           // P2（CLI-AGENT-UX-AUDIT）：--json --wait 的唯一 stdout 出口 ——
           // 最终 execution 对象（含 status/exitCode/failureReason/errorMessage/
           // aiAnalysis），不再混入人类可读行。细节走 stderr 便于人眼旁读。
-          spinner.stop();
           console.log(JSON.stringify(exec, null, 2));
           if (exec.status !== 'success') {
             process.stderr.write(
@@ -1264,10 +1261,11 @@ async function pollExecution(
         }
         return;
       }
-      spinner.text = `Status: ${exec.status}…`;
+      if (spinner) spinner.text = `Status: ${exec.status}…`;
     } catch (e: unknown) {
+      if (performance.now() >= deadline) break;
       // 4xx（除 429）是确定性失败（token 失效/执行不存在等）——继续轮询只会
-      // 空转到 MAX_WAIT 并误报超时，掩盖真实错误；立即退出并透出后端消息。
+      // 空转到等待上限并误报超时，掩盖真实错误；立即退出并透出后端消息。
       const status = axios.isAxiosError(e) ? e.response?.status : undefined;
       if (status && status >= 400 && status < 500 && status !== 429) {
         // 统一错误出口：4xx 按类别映射退出码（401→3、其余→1），网络/5xx 继续
@@ -1275,6 +1273,7 @@ async function pollExecution(
         emitError('Waiting for execution failed', e, { spinner });
       }
       // transient (network / 429 / 5xx), keep polling
+      if (spinner?.isEnabled) spinner.text = 'Execution status temporarily unavailable; retrying…';
     }
   }
   // NETOPT-2①：--wait 的承诺是「等完并给出结果」，但轮询窗口耗尽时此前只
@@ -1282,14 +1281,11 @@ async function pollExecution(
   // `acf task trigger <id> --wait && …` 对任何超过等待上限的真实长任务假绿。
   // 与上方失败终态的 CLI-EXIT-01 语义对齐：置 exitCode=1，并明示执行仍在
   // 运行、如何继续观察（exec tail）或放宽等待上限（--wait-timeout）。
-  if (opts.json) {
+  if (!spinner) {
     // --json 下超时也只留 stderr：stdout 要么是干净的最终 JSON，要么什么都没有
     // （此处确实没有终态可输出——超时意味着没有终态）。且 stderr 必须是**单行
     // JSON 错误**（与 emitError 同 schema：ok/scope/message/exitCode/errorCode），
     // 不能是这行此前的人类可读文案——脚本 `2> err.json` 要能直接 parse。
-    // spinner 先 stop（不是 fail）：fail 会写 "✖ Timed out…" 人读行，混进
-    // 只有一行 JSON 的机读错误面（emitError 的 json 分支同一处理）。
-    spinner.stop();
     emitErrorJson(
       'Waiting for execution timed out',
       Object.assign(
@@ -1312,10 +1308,6 @@ async function pollExecution(
     ),
   );
   process.exitCode = 1;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 /**

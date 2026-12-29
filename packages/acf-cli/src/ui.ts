@@ -479,9 +479,11 @@ export function apiErrorToJson(
 export function emitErrorJson(
   scope: string,
   e: unknown,
-  opts: { exitCode?: number } = {},
+  opts: { exitCode?: number; executionId?: string } = {},
 ): void {
-  writeStderrSyncLine(JSON.stringify(apiErrorToJson(scope, e, opts)));
+  const payload = apiErrorToJson(scope, e, opts);
+  if (opts.executionId !== undefined) payload['executionId'] = opts.executionId;
+  writeStderrSyncLine(JSON.stringify(payload));
 }
 
 /**
@@ -497,7 +499,7 @@ export function emitErrorJson(
 export function emitError(
   scope: string,
   e: unknown,
-  opts: { spinner?: Failable; json?: boolean } = {},
+  opts: { spinner?: Failable; json?: boolean; executionId?: string } = {},
 ): never {
   const json = opts.json ?? isJsonInvocation();
   if (json) {
@@ -505,7 +507,8 @@ export function emitError(
     if (opts.spinner) opts.spinner.stop?.();
     // P3（本轮）：同步写 fd 2 而不是 console.error —— 见 writeStderrSyncLine
     // 的注释（管道/文件下未 flush 的尾部会被下面的 exit 丢掉）。
-    emitErrorJson(scope, e);
+    if (opts.executionId === undefined) emitErrorJson(scope, e);
+    else emitErrorJson(scope, e, { executionId: opts.executionId });
   } else {
     if (opts.spinner) {
       opts.spinner.fail?.(scope);

@@ -114,7 +114,7 @@ import { policyCommand } from './commands/policy.js';
 import { completionCommand } from './commands/completion.js';
 import { profileCommand, loadProfileByName } from './commands/profile.js';
 import { registerExecWatchSubcommand } from './commands/exec-watch.js';
-import { runCommand } from './commands/run.js';
+import { hasActiveRunWait, runCommand } from './commands/run.js';
 import { replayCommand } from './commands/replay.js';
 import { registerApprovalWatchSubcommand } from './commands/approval-watch.js';
 import { incidentCommand } from './commands/incident.js';
@@ -416,7 +416,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // SIGINT 统一出口：Ctrl+C 补换行（spinner 帧不留半行）并以 128+SIGINT 惯例
   // 码 130 退出。交互 readline 的 raw 模式不走进程信号，由各 prompt 内的
   // rl.on('SIGINT') 接住后也汇入同一个 interruptExit。
-  process.on('SIGINT', () => interruptExit());
+  process.on('SIGINT', () => {
+    // An active acf run wait handles the same signal and flushes its final summary.
+    if (!hasActiveRunWait()) interruptExit();
+  });
   program.parseAsync(process.argv).catch((e: unknown) => {
     if (e instanceof CommanderError) {
       // error 行与 help 已由 commander 经 outputError/print 写出，这里只做

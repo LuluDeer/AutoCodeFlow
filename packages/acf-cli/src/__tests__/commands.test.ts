@@ -703,7 +703,7 @@ describe('acf task trigger --wait (N10)', () => {
     mockedGet.mockResolvedValue({ id: 'x1', status: 'killed', createdAt: '2026-01-01T00:00:00Z' });
     await run(tasksCommand(), 'task trigger t1 --wait');
     expect(mockedGet).toHaveBeenCalledTimes(1);
-    expect(mockedGet).toHaveBeenCalledWith('/tasks/executions/x1');
+    expect(mockedGet).toHaveBeenCalledWith('/tasks/executions/x1', undefined, { signal: expect.any(AbortSignal) });
   }, 30_000);
 
   it('success 终态同样立即返回（回归护栏）', async () => {
@@ -850,15 +850,11 @@ describe('acf task trigger --wait (N10)', () => {
       })();
     }
 
-    it('窗口耗尽 → exitCode=1，且只轮询到窗口关闭为止', async () => {
+    it('窗口耗尽 → exitCode=1，不发送超过窗口的首轮 GET', async () => {
       mockedPost.mockResolvedValueOnce({ id: 'w3', status: 'running', createdAt: '2026-01-01T00:00:00Z' });
-      // 始终 running：只能靠超时退出循环
-      mockedGet.mockResolvedValue({ id: 'w3', status: 'running', createdAt: '2026-01-01T00:00:00Z' });
       await triggerWith('--wait-timeout 1');
       expect(process.exitCode).toBe(1);
-      // 1s 窗口：首轮 sleep(2000) 后就超过窗口，最多轮询 1 次
-      expect(mockedGet.mock.calls.length).toBeLessThanOrEqual(2);
-      expect(mockedGet).toHaveBeenCalledWith('/tasks/executions/w3');
+      expect(mockedGet).not.toHaveBeenCalled();
     }, 30_000);
 
     it('超时提示必须说明执行仍在运行（不能只报 Timed out）', async () => {
