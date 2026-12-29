@@ -39,7 +39,7 @@ describe('api/chatGroups', () => {
 
   it('maps list/create/get/update/archive to the contract paths', async () => {
     await listChatGroups();
-    expect(mocks.get).toHaveBeenLastCalledWith('/chat-groups', undefined);
+    expect(mocks.get).toHaveBeenLastCalledWith('/chat-groups', { skipGlobalToast: true });
 
     await createChatGroup({ name: '发布群', memberEmployeeIds: ['emp-1'] });
     expect(mocks.post).toHaveBeenLastCalledWith('/chat-groups', {

@@ -47,9 +47,18 @@ function groupPath(id: string): string {
   return `/chat-groups/${encodeURIComponent(id)}`;
 }
 
-/** GET /api/chat-groups — 我可见的群列表（含未读/最后消息预览）。 */
+/**
+ * GET /api/chat-groups — 我可见的群列表（含未读/最后消息预览）。
+ *
+ * `skipGlobalToast`：失败由调用方自己呈现——会话栏群聊入口约定「加载失败静默隐藏」，
+ * 群聊页自己有内联错误态 + 重试。不带该标记时，未登录/离线环境下会话栏一挂载就会
+ * 弹一条「网络连接失败」全局 toast，属于把背景探测的失败打扰到用户。
+ */
 export function listChatGroups(signal?: AbortSignal): Promise<ChatGroupListResponse> {
-  return client.get<ChatGroupListResponse>('/chat-groups', signal ? { signal } : undefined);
+  return client.get<ChatGroupListResponse>('/chat-groups', {
+    skipGlobalToast: true,
+    ...(signal ? { signal } : {}),
+  });
 }
 
 /** POST /api/chat-groups — 建群（创建者自动入群；可带人/员工成员）。 */

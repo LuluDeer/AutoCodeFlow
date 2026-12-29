@@ -342,6 +342,7 @@ function WorkbenchSessionRailImpl({
       >
         {!initialError && (
           <SessionRailToolband
+            key="toolband"
             t={t}
             searchRef={searchRef}
             filterRef={filterRef}
@@ -396,11 +397,14 @@ function WorkbenchSessionRailImpl({
           />
         )}
 
-        {!filterActive && (<><ChatGroupsRailEntry />{employeeSection}</>)}
+        {!filterActive && <ChatGroupsRailEntry key="chat-groups-entry" />}
 
-        <SessionRailOptimisticSlot activeId={activeId} sessions={sessions} state={state} onRetry={onReload} />
+        {!filterActive && employeeSection}
+
+        <SessionRailOptimisticSlot key="optimistic-slot" activeId={activeId} sessions={sessions} state={state} onRetry={onReload} />
 
         <SessionRailListContent
+          key="list-content"
           error={error}
           pageFailed={pageFailed}
           isEmpty={isEmpty}
