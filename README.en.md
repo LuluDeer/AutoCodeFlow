@@ -242,6 +242,11 @@ AutoCodeFlow/
 | **Platform core, executors & docs site** (`apps/*`, `packages/docs-site`) | [AGPL-3.0-only](LICENSE) |
 | **SDKs, CLI, MCP, Python helper libs, protocol & fixtures** (`@autocodeflow/sdk`, `autoflow-sdk`, `@autocodeflow/cli`, `autocodeflow-mcp-server`, `autocodeflow-{ai,db,http,notify}`, `executor-protocol`, `contract-fixtures`) | MIT |
 
+## Community
+
+- [LINUX DO](https://linux.do) — community friend link; this project is shared there under the community's open-source promotion rules.
+- **QQ group**: `140441528` — user chat and feedback.
+
 ---
 
 <p align="center"><sub>© 2026 LuluDeer · Built with TypeScript &amp; Python</sub></p>

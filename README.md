@@ -12,6 +12,7 @@
   <a href="https://www.npmjs.com/package/@autocodeflow/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@autocodeflow/sdk.svg"></a>
   <a href="https://pypi.org/project/autoflow-sdk/"><img alt="PyPI" src="https://img.shields.io/pypi/v/autoflow-sdk.svg"></a>
   <a href="https://luludeer.github.io/AutoCodeFlow/"><img alt="Docs" src="https://img.shields.io/badge/docs-GitHub%20Pages-2ea44f.svg"></a>
+  <a href="https://linux.do"><img alt="Community: LINUX DO" src="https://img.shields.io/badge/community-LINUX%20DO-2ea44f.svg"></a>
 </p>
 
 <a name="english"></a>
@@ -257,6 +258,11 @@ AutoCodeFlow/
 |---|---|
 | **Platform core, executors & docs site** (`apps/*`, `packages/docs-site`) | [AGPL-3.0-only](LICENSE) |
 | **SDKs, CLI, MCP, Python helper libs, protocol & fixtures** (`@autocodeflow/sdk`, `autoflow-sdk`, `@autocodeflow/cli`, `autocodeflow-mcp-server`, `autocodeflow-{ai,db,http,notify}`, `executor-protocol`, `contract-fixtures`) | MIT |
+
+## Community
+
+- [LINUX DO](https://linux.do) — community friend link; this project is shared there under the community's open-source promotion rules.
+- **QQ group**: `140441528` — user chat and feedback.
 
 ---
 
@@ -505,6 +511,11 @@ AutoCodeFlow/
 |---|---|
 | **平台核心、执行器与文档站**（`apps/*`、`packages/docs-site`） | [AGPL-3.0-only](LICENSE) |
 | **客户端 SDK、CLI、MCP、Python 辅助库与协议夹具包**（`@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`、`autocodeflow-{ai,db,http,notify}`、`executor-protocol`、`contract-fixtures`） | MIT |
+
+## 社区
+
+- [LINUX DO](https://linux.do) — 社区友链；本项目在该社区按开源推广规则进行分享，欢迎交流反馈。
+- **QQ 群**：`140441528` — 交流与反馈。
 
 ---
 

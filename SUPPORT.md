@@ -16,6 +16,7 @@
 |---|---|---|
 | Usage, deployment, and SDK docs | [Docs Hub](docs/README.md) / [Online Docs](https://luludeer.github.io/AutoCodeFlow/) | Role-oriented quickstarts, operations manuals, API & SDK references |
 | "How do I use / configure X?" or design discussions | [GitHub Discussions](https://github.com/LuluDeer/AutoCodeFlow/discussions) | Q&A, best practices, and architecture discussions |
+| Chat with other users in real time | QQ group `140441528` | Quick questions and feedback; detailed bug reports still belong in GitHub Issues |
 | Report a bug | [Open Bug Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=bug_report.yml) | Use the template to share repro steps, version info, and error logs |
 | Request a feature | [Open Feature Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=feature_request.yml) | Describe the use case, pain point, and expected behavior |
 | Report doc errors or outdated pages | [Open Docs Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=docs_issue.yml) | Note the page path and what is out of sync |
@@ -65,6 +66,7 @@ For private security reporting and response targets, see [SECURITY.md](SECURITY.
 |---|---|---|
 | 查阅使用、部署与 SDK 文档 | [文档中心](docs/README.md) / [在线文档站](https://luludeer.github.io/AutoCodeFlow/) | 按角色组织的入门教程、运维手册、API 与 SDK 文档 |
 | 咨询「怎么用 / 怎么配置」与方案交流 | [GitHub Discussions](https://github.com/LuluDeer/AutoCodeFlow/discussions) | 使用问答、实践分享与架构讨论 |
+| 实时交流与反馈 | QQ 群 `140441528` | 快速提问与交流；完整的问题报告仍建议走 GitHub Issue |
 | 报告产品缺陷（Bug） | [新建 Bug Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=bug_report.yml) | 按模板补充复现路径、版本信息与报错日志 |
 | 提交功能建议 | [新建 Feature Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=feature_request.yml) | 描述使用场景、痛点与期望行为 |
 | 反馈文档错误或过时内容 | [新建文档 Issue](https://github.com/LuluDeer/AutoCodeFlow/issues/new?template=docs_issue.yml) | 注明页面路径与不一致处 |

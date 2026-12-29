@@ -242,6 +242,11 @@ AutoCodeFlow/
 | **平台核心、执行器与文档站**（`apps/*`、`packages/docs-site`） | [AGPL-3.0-only](LICENSE) |
 | **客户端 SDK、CLI、MCP、Python 辅助库与协议夹具包**（`@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`、`autocodeflow-{ai,db,http,notify}`、`executor-protocol`、`contract-fixtures`） | MIT |
 
+## 社区
+
+- [LINUX DO](https://linux.do) — 社区友链；本项目在该社区按开源推广规则进行分享，欢迎交流反馈。
+- **QQ 群**：`140441528` — 交流与反馈。
+
 ---
 
 <p align="center"><sub>© 2026 LuluDeer · 使用 TypeScript 与 Python 构建</sub></p>
