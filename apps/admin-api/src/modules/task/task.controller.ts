@@ -655,36 +655,39 @@ export class TaskController {
 
     // 客户端取消（关闭标签页/取消下载）→ 立刻停止拉库，不空跑剩下的页。
     const ac = new AbortController();
-    res.on("close", () => ac.abort());
+    const onClose = () => ac.abort();
+    const stopped = () => {
+      if (res.destroyed || res.closed || res.writableEnded) onClose();
+      return ac.signal.aborted;
+    };
+    res.once("close", onClose);
 
-    /**
-     * 背压处理：`res.write()` 返回 false = 内核发送缓冲已满。此时**必须**等
-     * `drain` 再写下一块，否则后续数据全部堆进进程内存——那正是"流式"退化成
-     * "更慢的全量拼接"的形态（也是 OOM 的真实成因）。`writableEnded` 守卫防
-     * 止对已结束的响应写入（客户端中途断开后 Node 会抛 ERR_STREAM_WRITE_AFTER_END）。
-     */
-    const write = (chunk: string): Promise<void> =>
-      new Promise<void>((resolve, reject) => {
-        if (res.writableEnded) {
+    // 背压时等待 drain；断开则唤醒当前写入，让导出循环观察到中止信号。
+    const write = async (chunk: string): Promise<void> => {
+      if (stopped()) return;
+      const accepted = res.write(chunk);
+      if (stopped() || accepted) return;
+      return new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          res.off("drain", onReady);
+          res.off("error", onError);
+          ac.signal.removeEventListener("abort", onReady);
+        };
+        const onReady = () => {
+          cleanup();
           resolve();
-          return;
-        }
+        };
         const onError = (err: Error) => {
-          res.off("drain", onDrain);
+          cleanup();
           reject(err);
         };
-        const onDrain = () => {
-          res.off("error", onError);
-          resolve();
-        };
-        if (res.write(chunk)) {
-          resolve();
-          return;
-        }
-        res.once("drain", onDrain);
+        res.once("drain", onReady);
         res.once("error", onError);
+        ac.signal.addEventListener("abort", onReady, { once: true });
       });
+    };
 
+    let completed = false;
     try {
       await this.taskService.streamExecutionsCsv(
         {
@@ -702,9 +705,17 @@ export class TaskController {
         // limit 只在"调小"方向生效——归一逻辑在 service，此处原样透传。
         { limit: query.limit, signal: ac.signal },
       );
+      completed = true;
     } finally {
-      // 双保险：无论服务内部怎么收尾，响应都在这里关闭。已 end 过则幂等。
-      if (!res.writableEnded) res.end();
+      res.off("close", onClose);
+      if (!stopped()) {
+        try {
+          res.end();
+        } catch (err) {
+          // 收尾失败不能盖过已在传播的导出错误。
+          if (completed) throw err;
+        }
+      }
     }
   }
 
