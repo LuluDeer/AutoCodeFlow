@@ -22,6 +22,7 @@ import {
   LinkOutlined,
   LockOutlined,
   MailOutlined,
+  MessageOutlined,
   NotificationOutlined,
   ProfileOutlined,
   RadarChartOutlined,
@@ -117,6 +118,7 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/incident-war-room': <AlertOutlined />,
   '/runbook-packs': <SafetyCertificateOutlined />,
   '/roundtables': <TeamOutlined />,
+  '/chat-groups': <MessageOutlined />,
   '/shift-roster': <ScheduleOutlined />,
   '/automation-rules': <ThunderboltOutlined />,
 };

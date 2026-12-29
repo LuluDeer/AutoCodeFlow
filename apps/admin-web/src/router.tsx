@@ -341,7 +341,7 @@ export const router = createBrowserRouter(
         // 发布/rewind 仍 ADMIN，数据面由后端主体与五道闸收窄。
         {
           path: 'workbench',
-          element: gatedPage(['workbench', 'memoryHub', 'workbenchPrefs'], () => import('./pages/WorkbenchPage')),
+          element: gatedPage(['workbench', 'memoryHub', 'workbenchPrefs', 'chatGroups'], () => import('./pages/WorkbenchPage')),
         },
         {
           path: 'sops/from-video',
@@ -781,6 +781,14 @@ export const router = createBrowserRouter(
         {
           path: 'roundtables',
           element: gatedPage([], () => import('./pages/roundtables/RoundtableRoomPage')),
+        },
+        {
+          path: 'chat-groups',
+          element: gatedPage(['chatGroups'], () => import('./pages/chat-groups/ChatGroupsPage')),
+        },
+        {
+          path: 'chat-groups/:groupId',
+          element: gatedPage(['chatGroups'], () => import('./pages/chat-groups/ChatGroupsPage')),
         },
         {
           path: 'shift-roster',

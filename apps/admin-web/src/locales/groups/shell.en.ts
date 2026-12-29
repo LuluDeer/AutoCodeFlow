@@ -61,6 +61,8 @@ export default {
   'nav.runbookPacks': 'Runbook Packs',
   'palette.pageNav.runbookPacksDesc': 'Curated runbook packs marketplace: preflight validation, one-click install, and custom manifests',
   'nav.roundtables': 'Employee Roundtables',
+  'nav.chatGroups': 'Group chats',
+  'palette.pageNav.chatGroupsDesc': 'Persistent group chats with people and digital employees: @ wakes, replies, recipient preview and delegation',
   'palette.pageNav.roundtablesDesc': 'Structured multi-employee roundtables: multi-round debates, @mention routing, stance synthesis, and SHA-256 decision minutes',
   'nav.shiftRoster': 'Shift Roster',
   'palette.pageNav.shiftRosterDesc': 'Multi-employee shift rosters and handover logs: 7-day coverage matrix, shift briefs, and overrides',
@@ -636,4 +638,18 @@ export default {
     'A2A outbound webhook config and delivery ledger',
   'palette.pageNav.approvalCenterDesc':
     'Unified cross-domain approvals and SLA escalations',
+  // W59: roundtable action item → delegation (roundtable route gate is [], so keys live in shell)
+  'roundtableDelegation.alreadyDelegatedToast':
+    'This action item is already delegated; the existing delegation is kept.',
+  'roundtableDelegation.createdToast':
+    'Pending delegation created; the receiving employee must accept it.',
+  'roundtableDelegation.convertFailed': 'Failed to convert the action item',
+  'roundtableDelegation.delegatedBadge': 'Delegated',
+  'roundtableDelegation.viewDelegation': 'View delegation',
+  'roundtableDelegation.convertAction': 'Convert to delegation',
+  'roundtableDelegation.status.pending': 'Pending acceptance',
+  'roundtableDelegation.status.accepted': 'Accepted',
+  'roundtableDelegation.status.completed': 'Completed',
+  'roundtableDelegation.status.rejected': 'Rejected',
+  'roundtableDelegation.status.cancelled': 'Cancelled',
 } as const;

@@ -47,6 +47,8 @@ import {
   useSessionRailGroups,
   type StatusFilter,
 } from './SessionRailFilterPopover';
+import { SessionRailOptimisticSlot } from './rail/SessionRailOptimisticSlot';
+import { ChatGroupsRailEntry } from './rail/ChatGroupsRailEntry';
 import './workbench-session-rail.css';
 
 const NOOP = () => {};
@@ -221,9 +223,7 @@ function WorkbenchSessionRailImpl({
     searchRef.current?.focus();
   };
 
-  const applyPreferences = (next: SessionListPreferences) => {
-    setPreferences(saveSessionListPreferences(next));
-  };
+  const applyPreferences = (next: SessionListPreferences) => setPreferences(saveSessionListPreferences(next));
   const changeSort = (sort: SessionSortMode) => applyPreferences({ ...preferences, sort });
   const changeDensity = (density: SessionRowDensity) => applyPreferences({ ...preferences, density });
 
@@ -357,6 +357,7 @@ function WorkbenchSessionRailImpl({
             showCount={!loadingFiltered && !error && !archivedOnly}
             visibleCount={visibleCount}
             onClearFilters={clearFilters}
+            sessions={sessions}
             pageFailed={pageFailed}
             error={error}
             onLoadMore={onLoadMore}
@@ -395,7 +396,9 @@ function WorkbenchSessionRailImpl({
           />
         )}
 
-        {!filterActive && employeeSection}
+        {!filterActive && (<><ChatGroupsRailEntry />{employeeSection}</>)}
+
+        <SessionRailOptimisticSlot activeId={activeId} sessions={sessions} state={state} onRetry={onReload} />
 
         <SessionRailListContent
           error={error}

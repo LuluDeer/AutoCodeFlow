@@ -882,6 +882,15 @@ export const ROUTES: readonly RouteDescriptor[] = [
     shellVisible: ['admin', 'user'],
   },
   {
+    path: '/chat-groups',
+    labelKey: 'nav.chatGroups',
+    descriptionKey: 'palette.pageNav.chatGroupsDesc',
+    sidebar: true,
+    palette: true,
+    adminOnly: false,
+    shellVisible: ['admin', 'user'],
+  },
+  {
     path: '/shift-roster',
     labelKey: 'nav.shiftRoster',
     descriptionKey: 'palette.pageNav.shiftRosterDesc',
@@ -975,6 +984,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
       '/briefing-schedules',
       '/incident-war-room',
       '/roundtables',
+      '/chat-groups',
       '/inbox',
       '/executions',
       '/tasks',
