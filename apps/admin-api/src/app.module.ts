@@ -313,6 +313,8 @@ import { FallbackSimulatorModule } from "./modules/llm-gateway/fallback-simulato
 import { McpHubModule } from "./modules/mcp-hub/mcp-hub.module";
 import { EmployeeRoundtableModule } from "./modules/employee-roundtable";
 import { GroupChatModule } from "./modules/group-chat";
+import { EmployeeDeliveryModule } from "./modules/employee-delivery";
+import { EmployeeOnboardingModule } from "./modules/employee-onboarding";
 import { SourceInvestigationsModule } from "./modules/source-investigations";
 import { GoalControllerModule } from "./modules/agent/goal-controller/goal-controller.module";
 import { InboundEmailModule } from "./modules/inbound-email";
@@ -1312,6 +1314,8 @@ import { SessionProfilerModule } from "./modules/agent/session-profiler";
     McpHubModule,
     EmployeeRoundtableModule,
     GroupChatModule,
+    EmployeeDeliveryModule,
+    EmployeeOnboardingModule,
     SourceInvestigationsModule,
     GoalControllerModule,
     InboundEmailModule,
