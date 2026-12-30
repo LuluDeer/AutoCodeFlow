@@ -38,6 +38,12 @@ import { isAdminUser, useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import {
+  assertUnchanged,
+  baselineFingerprint,
+  createUnsavedGuardSnapshot,
+  type UnsavedGuardSnapshot,
+} from '../../utils/unsavedGuard';
+import {
   buildDraftFromContext,
   buildEventListRows,
   isDraftDirty,
@@ -66,6 +72,8 @@ function parseChannelParam(raw: string | null): NotificationTemplateChannel {
 interface PendingSwitch {
   eventType: string;
   channel: NotificationTemplateChannel;
+  /** 提示弹出时捕获的护栏快照；确认时须通过 assertUnchanged 才执行清理。 */
+  snapshot: UnsavedGuardSnapshot;
 }
 
 export default function NotificationTemplatesPage() {
@@ -189,6 +197,9 @@ export default function NotificationTemplatesPage() {
 
   const [draft, setDraft] = useState<TemplateDraft>(baselineDraft);
   const [hasEditedLocally, setHasEditedLocally] = useState(false);
+  // 未保存态护栏：草稿修订号（编辑/重置/随基线重同步时递增）与基线指纹。
+  const draftRevisionRef = useRef(0);
+  const baselineKey = useMemo(() => baselineFingerprint(baselineDraft), [baselineDraft]);
 
   // Re-sync draft whenever selection switches OR server baseline changes while user has no unsaved edits.
   const selectionKey = `${activeEventType}::${selectedChannel}`;
@@ -197,11 +208,13 @@ export default function NotificationTemplatesPage() {
     const selectionChanged = prevSelectionKeyRef.current !== selectionKey;
     if (selectionChanged) {
       prevSelectionKeyRef.current = selectionKey;
+      draftRevisionRef.current += 1;
       setDraft(baselineDraft);
       setHasEditedLocally(false);
       return;
     }
     if (!hasEditedLocally) {
+      draftRevisionRef.current += 1;
       setDraft(baselineDraft);
     }
   }, [baselineDraft, hasEditedLocally, selectionKey]);
@@ -213,11 +226,21 @@ export default function NotificationTemplatesPage() {
 
   const applySelection = useCallback(
     (nextEventType: string, nextChannel: NotificationTemplateChannel) => {
+      draftRevisionRef.current += 1;
       setSelectedEventType(nextEventType);
       setSelectedChannel(nextChannel);
       setHasEditedLocally(false);
     },
     [],
+  );
+
+  const guardStateFor = useCallback(
+    (target: { eventType: string; channel: NotificationTemplateChannel }) => ({
+      targetKey: `${target.eventType}::${target.channel}`,
+      draftRevision: draftRevisionRef.current,
+      baselineKey,
+    }),
+    [baselineKey],
   );
 
   const requestSwitch = useCallback(
@@ -229,27 +252,48 @@ export default function NotificationTemplatesPage() {
         return;
       }
       if (dirty) {
-        setPendingSwitch({ eventType: nextEventType, channel: nextChannel });
+        setPendingSwitch({
+          eventType: nextEventType,
+          channel: nextChannel,
+          snapshot: createUnsavedGuardSnapshot(
+            guardStateFor({ eventType: nextEventType, channel: nextChannel }),
+          ),
+        });
         return;
       }
       applySelection(nextEventType, nextChannel);
     },
-    [activeEventType, applySelection, dirty, selectedChannel],
+    [activeEventType, applySelection, dirty, guardStateFor, selectedChannel],
   );
 
   const handleConfirmSwitch = () => {
     if (!pendingSwitch) return;
     const target = pendingSwitch;
+    const current = guardStateFor(target);
+    const verdict = assertUnchanged(target.snapshot, current);
+    if (!verdict.ok) {
+      // 确认期间草稿/基线/目标发生变化：fail-closed 不清理未保存编辑，
+      // 用最新状态刷新快照并提示再次确认（不静默丢弃）。
+      setPendingSwitch({
+        eventType: target.eventType,
+        channel: target.channel,
+        snapshot: createUnsavedGuardSnapshot(current),
+      });
+      message.warning(text('unsavedModalStale'));
+      return;
+    }
     setPendingSwitch(null);
     applySelection(target.eventType, target.channel);
   };
 
   const handleChangeDraft = useCallback((patch: Partial<TemplateDraft>) => {
+    draftRevisionRef.current += 1;
     setDraft((prev) => ({ ...prev, ...patch }));
     setHasEditedLocally(true);
   }, []);
 
   const handleDiscardChanges = useCallback(() => {
+    draftRevisionRef.current += 1;
     setDraft(baselineDraft);
     setHasEditedLocally(false);
   }, [baselineDraft]);

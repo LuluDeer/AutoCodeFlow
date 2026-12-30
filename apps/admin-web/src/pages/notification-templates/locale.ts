@@ -127,6 +127,7 @@ const ZH_MESSAGES = {
   unsavedModalContent: '切换事件或渠道将丢弃当前未保存的编辑内容，确定继续吗？',
   unsavedModalDiscard: '放弃并切换',
   unsavedModalStay: '留在当前页',
+  unsavedModalStale: '内容在确认期间发生变化，未执行切换；请再次确认。',
 
   // Right Preview
   previewTitle: '实时预览',
@@ -292,6 +293,8 @@ const EN_MESSAGES: Record<NtMessageKey, string> = {
     'Switching event or channel will discard your unsaved edits. Continue anyway?',
   unsavedModalDiscard: 'Discard & Switch',
   unsavedModalStay: 'Stay Here',
+  unsavedModalStale:
+    'Content changed while the dialog was open; nothing was discarded. Please confirm again.',
 
   // Right Preview
   previewTitle: 'Live Preview',
