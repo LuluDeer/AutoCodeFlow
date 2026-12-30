@@ -46,6 +46,9 @@ export default {
   'changeLedger.modal.diverged':
     '资产已有后续修改，回滚将覆盖这些后续改动；确认请再次提交。',
   'changeLedger.modal.divergedConfirm': '确认覆盖并回滚',
+  'changeLedger.modal.divergedSummary':
+    '当前账本条目 {{id}}（资产 {{assetId}}）已有后续修改；后端未返回当前版本或差异摘要。',
+  'changeLedger.modal.reloadLatest': '重载最新',
 
   'changeLedger.rollback.success': '回滚成功',
 

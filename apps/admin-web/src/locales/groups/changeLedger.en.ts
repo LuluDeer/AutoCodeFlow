@@ -46,6 +46,9 @@ export default {
   'changeLedger.modal.diverged':
     'The asset has later modifications; rolling back will overwrite them. Submit again to confirm.',
   'changeLedger.modal.divergedConfirm': 'Overwrite and Roll Back',
+  'changeLedger.modal.divergedSummary':
+    'Ledger entry {{id}} (asset {{assetId}}) has later modifications; the server did not return a current version or diff summary.',
+  'changeLedger.modal.reloadLatest': 'Reload Latest',
 
   'changeLedger.rollback.success': 'Rollback succeeded',
 

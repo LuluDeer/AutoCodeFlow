@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Input, Modal, Typography } from 'antd';
+import { Alert, Button, Input, Modal, Typography } from 'antd';
 import { changeLedgerApi, type LedgerEntry } from './api';
 import { resolveRollbackTarget } from './rollbackTarget';
 import { showApiError } from '../../utils/error';
@@ -11,6 +11,8 @@ interface RollbackModalProps {
   entry: LedgerEntry | null;
   onClose: () => void;
   onSubmitted: () => void;
+  /** 冲突后显式重载最新数据的回调；未传时复用生产调用方的列表刷新 onSubmitted。 */
+  onReloadLatest?: () => void;
 }
 
 /**
@@ -23,6 +25,7 @@ export default function RollbackModal({
   entry,
   onClose,
   onSubmitted,
+  onReloadLatest,
 }: RollbackModalProps) {
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
@@ -37,6 +40,13 @@ export default function RollbackModal({
     setReason('');
     setDiverged(false);
     onClose();
+  };
+
+  /** 仅在用户显式点击「重载最新」后触发；绝不自动重载，也不提交回滚。 */
+  const handleReloadLatest = () => {
+    if (submitting || !diverged || !entry) return;
+    (onReloadLatest ?? onSubmitted)();
+    handleClose();
   };
 
   const handleSubmit = async () => {
@@ -100,8 +110,22 @@ export default function RollbackModal({
         <Alert
           type="warning"
           showIcon
+          role="alert"
           style={{ marginBottom: 12 }}
           title={t('changeLedger.modal.diverged')}
+          description={t('changeLedger.modal.divergedSummary', {
+            id: entry?.id ?? '',
+            assetId: entry?.assetId ?? '',
+          })}
+          action={(
+            <Button
+              size="small"
+              data-testid="change-ledger-reload-latest"
+              onClick={handleReloadLatest}
+            >
+              {t('changeLedger.modal.reloadLatest')}
+            </Button>
+          )}
         />
       )}
       <Input.TextArea
