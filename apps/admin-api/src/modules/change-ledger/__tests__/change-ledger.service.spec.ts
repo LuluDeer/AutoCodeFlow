@@ -316,3 +316,79 @@ describe("AppError 形态", () => {
     expect((err as AppError).message).toContain("变更记录");
   });
 });
+
+// R93-G2：回滚幂等（R16 history-revert 范式）——现有实现已有原子抢占 + ALREADY_ROLLED_BACK，
+// 这里用测试把三条性质钉死：并发抢占失败、成功后重复回滚、失败补偿后可重试。
+describe("ChangeLedgerService 回滚幂等（R93 钉死）", () => {
+  it("原子抢占被并发抢先（affected=0）→ already_rolled_back 且不写回滚条目", async () => {
+    const entry = makeEntry();
+    const { svc, repo, ds } = makeService([entry], entry.afterSnapshot);
+    (ds as unknown as { transaction: unknown }).transaction = jest.fn(
+      async (cb: (em: unknown) => unknown) =>
+        cb({
+          createQueryBuilder: () => ({
+            update: () => ({
+              set: () => ({
+                where: () => ({ execute: async () => ({ affected: 0 }) }),
+              }),
+            }),
+          }),
+        }),
+    );
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+    });
+    expect(repo.state).toHaveLength(1);
+  });
+
+  it("回滚成功后再次回滚同一条目 → already_rolled_back 且不再新增条目", async () => {
+    const entry = makeEntry();
+    const { svc, repo } = makeService([entry], entry.afterSnapshot);
+    const rb = await svc.rollback(admin, entry.id, { reason: "第一次" });
+    expect(repo.state).toHaveLength(2);
+    // 真实库里条件 UPDATE 会把原条目置为已回滚；mock 的 update 不回写 state，手动模拟。
+    entry.rolledBackAt = new Date();
+    entry.rolledBackById = rb.id;
+    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+      errorCode: "CHANGE_LEDGER_ALREADY_ROLLED_BACK",
+    });
+    expect(repo.state).toHaveLength(2);
+  });
+
+  it("回滚执行失败 → 释放抢占标记（补偿）并抛 rollback_failed；随后重试可成功", async () => {
+    const entry = makeEntry();
+    const { svc, repo, ds } = makeService([entry], entry.afterSnapshot);
+    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder = () => ({
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            execute: async () => {
+              throw new Error("boom");
+            },
+          }),
+        }),
+      }),
+    });
+    const err = await svc.rollback(admin, entry.id, {}).catch((e: unknown) => e);
+    expect((err as { errorCode?: string }).errorCode).toBe(
+      "CHANGE_LEDGER_ROLLBACK_FAILED",
+    );
+    // 补偿：把抢占标记释放回 null（否则账本卡在半回滚态）
+    expect(repo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: entry.id }),
+      { rolledBackAt: null },
+    );
+    // 补偿后重试（同一条目）可成功
+    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder = () => ({
+      update: () => ({
+        set: () => ({
+          where: () => ({ execute: async () => ({ affected: 1 }) }),
+        }),
+      }),
+    });
+    const rb = await svc.rollback(admin, entry.id, { reason: "retry" });
+    expect(rb.action).toBe("rollback");
+    expect(repo.state).toHaveLength(2);
+  });
+});
+

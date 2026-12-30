@@ -38,6 +38,8 @@ export default {
   'changeLedger.modal.title': '回滚变更',
   'changeLedger.modal.risk':
     '回滚将把该资产内容恢复到本次变更之前的状态；敏感凭据类配置不在可回滚范围。',
+  'changeLedger.modal.targetAssetVersion': '将回滚到内容版本 v{{version}}（本次变更之前的内容）',
+  'changeLedger.modal.targetLedgerVersion': '将回滚到账本版本 v{{version}}（本次变更之前的状态）',
   'changeLedger.modal.reason': '回滚原因（可选，不夹带凭据 / 密钥）',
   'changeLedger.modal.submit': '确认回滚',
   'changeLedger.modal.cancel': '取消',

@@ -38,6 +38,8 @@ export default {
   'changeLedger.modal.title': 'Roll Back Change',
   'changeLedger.modal.risk':
     'Rolling back restores the asset to the state before this change; credential-like configs are not rollbackable.',
+  'changeLedger.modal.targetAssetVersion': 'Will roll back to content version v{{version}} (the content before this change)',
+  'changeLedger.modal.targetLedgerVersion': 'Will roll back to ledger version v{{version}} (the state before this change)',
   'changeLedger.modal.reason': 'Rollback reason (optional; no credentials or secrets)',
   'changeLedger.modal.submit': 'Confirm Rollback',
   'changeLedger.modal.cancel': 'Cancel',

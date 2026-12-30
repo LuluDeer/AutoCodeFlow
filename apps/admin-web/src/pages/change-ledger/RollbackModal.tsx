@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Input, Modal, Typography } from 'antd';
 import { changeLedgerApi, type LedgerEntry } from './api';
+import { resolveRollbackTarget } from './rollbackTarget';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 
@@ -27,6 +28,9 @@ export default function RollbackModal({
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [diverged, setDiverged] = useState(false);
+  // 单飞锁：同一弹窗一次只允许一个在途回滚（连点/程序化重复触发只发一次请求）。
+  const inFlightRef = useRef(false);
+  const target = resolveRollbackTarget(entry);
 
   const handleClose = () => {
     if (submitting) return;
@@ -36,7 +40,8 @@ export default function RollbackModal({
   };
 
   const handleSubmit = async () => {
-    if (!entry) return;
+    if (!entry || inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     try {
       await changeLedgerApi.rollback(entry.id, {
@@ -56,6 +61,7 @@ export default function RollbackModal({
         showApiError(err);
       }
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -79,6 +85,17 @@ export default function RollbackModal({
       <Typography.Paragraph type="secondary">
         {t('changeLedger.modal.risk')}
       </Typography.Paragraph>
+      {target && (
+        <Typography.Paragraph
+          strong
+          data-testid="change-ledger-rollback-target"
+          style={{ marginBottom: 12 }}
+        >
+          {target.kind === 'asset-version'
+            ? t('changeLedger.modal.targetAssetVersion', { version: target.version })
+            : t('changeLedger.modal.targetLedgerVersion', { version: target.version })}
+        </Typography.Paragraph>
+      )}
       {diverged && (
         <Alert
           type="warning"
