@@ -436,6 +436,8 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
       switch (path) {
         case '/api/auth/profile': return reply(route, { id: 7, username: '值班员', role: accountRole });
         case '/api/projects': case '/api/metrics/failures': return reply(route, []);
+        // R91：收件箱普通用户也会读执行器下拉（仅 USER 发这条），离线桩给空数组。
+        case '/api/executors/mine': return reply(route, []);
         // 收件箱主动汇报面板的员工下拉：ADMIN / USER 均可读，USER 仅见 id/name/status。
         // 只登记下拉请求的第一页；空名册不触发默认选中员工后的汇报、静音查询。
         case '/api/employees':
