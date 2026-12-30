@@ -138,7 +138,7 @@ describe("R16 lost 中间态 / 能力声明", () => {
 
     it("normalizeStreamLostPayload：默认 reason=worker_exit、resumable=true；非法值收敛", () => {
       expect(
-        normalizeStreamLostPayload(SESSION_ID, { reason: "bogus" }),
+        normalizeStreamLostPayload(SESSION_ID, { reason: "bogus" as never }),
       ).toEqual({
         sessionId: SESSION_ID,
         reason: "worker_exit",

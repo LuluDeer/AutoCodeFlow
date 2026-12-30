@@ -6,6 +6,7 @@ import {
   readCursorSubjectKey,
 } from "../runtime/agent-read-cursor";
 import { UserRole } from "../../users/entities/user.entity";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 
 /**
  * R16：会话级 read-cursor（读位点）wire 契约。
@@ -19,7 +20,7 @@ type Any = Record<string, any>;
 
 const SESSION_ID = "66666666-6666-4666-8666-666666666666";
 
-function viewerOf(id: number, username: string): Any {
+function viewerOf(id: number, username: string): AuthUser {
   return {
     id,
     username,
@@ -150,10 +151,12 @@ describe("R16 会话级 read-cursor 纯判据", () => {
 
   it("readCursorSubjectKey：id 优先、username 兜底、undefined 为 internal、null 为 null", () => {
     expect(readCursorSubjectKey(viewerOf(7, "alice"))).toBe("user:7");
-    expect(readCursorSubjectKey({ username: "bob" } as Any)).toBe("user:bob");
+    expect(
+      readCursorSubjectKey({ username: "bob" } as unknown as AuthUser),
+    ).toBe("user:bob");
     expect(readCursorSubjectKey(undefined)).toBe("internal");
     expect(readCursorSubjectKey(null)).toBeNull();
-    expect(readCursorSubjectKey({} as Any)).toBeNull();
+    expect(readCursorSubjectKey({} as unknown as AuthUser)).toBeNull();
   });
 });
 

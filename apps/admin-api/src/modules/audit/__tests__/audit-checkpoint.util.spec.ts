@@ -16,6 +16,15 @@ import { SHA256_HEX_RE } from "../audit-hash-chain.util";
 const HEAD_A = "a".repeat(64);
 const HEAD_B = "b".repeat(64);
 
+// strictNullChecks=false 下布尔判别联合在失败分支内不收窄，用显式读取代替。
+function failReason(result: { ok: boolean }): string | undefined {
+  return (result as { reason?: string }).reason;
+}
+
+function failBackup<T>(result: { ok: boolean }): T | undefined {
+  return (result as { backup?: T }).backup;
+}
+
 function makeCheckpoint(
   migrationId = "1790000000465-AddAuditCheckpoints",
   chainHeadSha256 = HEAD_A,
@@ -26,7 +35,7 @@ function makeCheckpoint(
     chainHeadSha256,
     entries,
   });
-  if (!created.ok) throw new Error(created.reason);
+  if (!created.ok) throw new Error(failReason(created));
   return created.value;
 }
 
@@ -45,7 +54,7 @@ function makeInput(
 
 function ensurePrepared(input: AuditMutationInput): AuditMutationRecord {
   const prepared = prepareAuditMutation(input);
-  if (!prepared.ok) throw new Error(prepared.reason);
+  if (!prepared.ok) throw new Error(failReason(prepared));
   return prepared.value;
 }
 
@@ -139,7 +148,9 @@ describe("audit-checkpoint.util (R98-L3 pure model)", () => {
         digest: HEAD_B,
       });
       expect(corrupt.ok).toBe(false);
-      if (!corrupt.ok) expect(corrupt.backup).toBe(current);
+      if (!corrupt.ok) {
+        expect(failBackup<AuditCheckpoint>(corrupt)).toBe(current);
+      }
 
       const staged = stageBackupCheckpoint(current, candidate);
       if (!staged.ok) throw new Error("expected staging ok");
@@ -149,21 +160,21 @@ describe("audit-checkpoint.util (R98-L3 pure model)", () => {
       });
       expect(tampered.ok).toBe(false);
       if (!tampered.ok) {
-        expect(tampered.reason).toBe("staging_digest_mismatch");
-        expect(tampered.backup).toBe(current);
+        expect(failReason(tampered)).toBe("staging_digest_mismatch");
+        expect(failBackup<AuditCheckpoint>(tampered)).toBe(current);
       }
       const concurrent = makeCheckpoint("m-3", HEAD_B, ["c"]);
       const stale = commitStagedBackup(concurrent, staged.staged);
       expect(stale.ok).toBe(false);
       if (!stale.ok) {
-        expect(stale.reason).toBe("staging_conflict");
-        expect(stale.backup).toBe(concurrent);
+        expect(failReason(stale)).toBe("staging_conflict");
+        expect(failBackup<AuditCheckpoint>(stale)).toBe(concurrent);
       }
       const missing = commitStagedBackup(current, null);
       expect(missing.ok).toBe(false);
       if (!missing.ok) {
-        expect(missing.reason).toBe("staging_missing");
-        expect(missing.backup).toBe(current);
+        expect(failReason(missing)).toBe("staging_missing");
+        expect(failBackup<AuditCheckpoint>(missing)).toBe(current);
       }
     });
   });

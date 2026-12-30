@@ -124,7 +124,7 @@ function setup(options?: {
       : options.audit;
   const ai = options?.ai === undefined ? null : options.ai;
   const delegations = {
-    propose: jest.fn(async (dto: any) => ({
+    propose: jest.fn(async (dto: any, _user?: any, _options?: any) => ({
       id: "99999999-9999-4999-8999-999999999999",
       status: "pending",
       ...dto,

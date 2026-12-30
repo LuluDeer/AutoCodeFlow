@@ -89,8 +89,8 @@ describe("builtin app manifest", () => {
   it("manifest 视图是值拷贝：修改返回值不影响清单本体", () => {
     const view = buildBuiltinAppManifestView();
     expect(view.manifestVersion).toBe(BUILTIN_APP_MANIFEST_VERSION);
-    view.apps[0].name = "tampered";
-    view.apps[0].capabilities[0].title = "tampered";
+    (view.apps[0] as { name: string }).name = "tampered";
+    (view.apps[0].capabilities[0] as { title: string }).title = "tampered";
     const fresh = buildBuiltinAppManifestView();
     expect(fresh.apps[0].name).toBe("员工会话定时");
     expect(fresh.apps[0].capabilities[0].title).toBe("创建会话定时");

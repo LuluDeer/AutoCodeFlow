@@ -87,6 +87,9 @@ function makeSession(overrides: Partial<AgentSession> = {}): AgentSession {
     finishedAt: new Date("2026-12-26T10:01:20.000Z"),
     createdAt: now,
     updatedAt: new Date("2026-12-26T10:01:20.000Z"),
+    cancelledBy: null,
+    cancelReason: null,
+    cancelReasonDetail: null,
     ...overrides,
   };
 }

@@ -13,6 +13,8 @@
  */
 import type { Response } from "express";
 import { AgentEventStreamService } from "../agent-event-stream.service";
+import type { AuthUser } from "../../../../common/interfaces/auth-user.interface";
+import { UserRole } from "../../../users/entities/user.entity";
 import {
   DEFAULT_STREAM_AUTH_RECHECK_MS,
   MIN_STREAM_AUTH_RECHECK_MS,
@@ -27,10 +29,10 @@ import {
 type Any = Record<string, any>;
 
 const SESSION_ID = "77777777-7777-4777-8777-777777777777";
-const VIEWER: Any = {
+const VIEWER: AuthUser = {
   id: 7,
   username: "u7",
-  role: "user",
+  role: UserRole.USER,
   email: "u7@example.com",
   isActive: true,
 };

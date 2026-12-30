@@ -7375,6 +7375,10 @@ describe("TaskService (__tests__)", () => {
         expect(result).toEqual({
           success: true,
           message: "Execution marked as terminated",
+          // Wave 100（迁移 1790000000465）：结构化取消归因随 kill 结果返回；
+          // ADMIN_USER 夹具无 username ⇒ cancelledBy=null，原因恒为 admin_kill。
+          cancelledBy: null,
+          cancelReason: "admin_kill",
         });
         expect(mockedReleaseSlot).toHaveBeenCalledWith(
           expect.anything(),

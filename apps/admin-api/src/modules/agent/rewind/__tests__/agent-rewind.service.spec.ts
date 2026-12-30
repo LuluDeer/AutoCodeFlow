@@ -213,6 +213,9 @@ function createHarness(opts: HarnessOptions = {}) {
     subagentTimeoutAt: null,
     createdAt: new Date(1700000000000),
     updatedAt: new Date(1700000000000),
+    cancelledBy: null,
+    cancelReason: null,
+    cancelReasonDetail: null,
   };
 
   sessionsMap.set(SESSION_ID, baseSession);
