@@ -1277,7 +1277,6 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
             statusFilter={statusFilter}
             onQueryChange={onQueryChange}
             onClearFilter={() => c.core.changeStatusFilter('all')}
-            onNewSession={onNewSession}
           />
         ) : null}
       />

@@ -380,7 +380,7 @@ const newSessionChain = {};
   assert.deepEqual(rail(false, false, 'inspector', true), { offscreen: false, inert: true, ariaHidden: false }, '桌面 Inspector 抽屉：保持原 inert 语义，不误加 aria-hidden');
   assert.deepEqual(rail(false, false, 'none', false), { offscreen: false, inert: false, ariaHidden: false }, '桌面常驻 rail：完全可交互');
 
-  // ②-10 方案 A：showNewSession 只在 LocalWorkbench 算一次，Header.newSessionInRail 与 SessionRail.showNewSession 同源。
+  // ②-10：顶栏和左栏共用同一归属规则，不取决于是否有活动会话。
   const chainOf = (tree) => {
     const nodes = walk(tree);
     return {
@@ -392,12 +392,28 @@ const newSessionChain = {};
   newSessionChain.withSession = chainOf(renderPage({ active: true }));
   controller = fakeController({ sessions: [session], visibleSessions: [session], selectedId: null, activeSession: null });
   newSessionChain.noSession = chainOf(renderPage({ active: true }));
+  controller = fakeController({ bootstrapLoading: true });
+  newSessionChain.loading = chainOf(renderPage({ active: true }));
+  const oldWindow = globalThis.window;
+  try {
+    globalThis.window = { matchMedia: () => ({ matches: true }) };
+    controller = fakeController({ sessions: [session], visibleSessions: [session], selectedId: 's1', activeSession: session });
+    newSessionChain.narrowClosed = chainOf(renderPage({ active: true }));
+    controller = fakeController({ sessions: [session], visibleSessions: [session], selectedId: 's1', activeSession: session, drawer: 'rail' });
+    newSessionChain.narrowOpen = chainOf(renderPage({ active: true }));
+  } finally {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  }
   for (const [label, chain] of Object.entries(newSessionChain)) {
     assert.ok(chain.header && chain.rail, `方案 A（${label}）：组合层同时渲染 WorkbenchHeader 与 SessionRail`);
     assert.equal(chain.header.newSessionInRail, chain.rail.showNewSession, `方案 A（${label}）：Header.newSessionInRail 与 SessionRail.showNewSession 同源`);
   }
-  assert.equal(newSessionChain.withSession.rail.showNewSession, true, '方案 A：有活动会话 → showNewSession=true');
-  assert.equal(newSessionChain.noSession.rail.showNewSession, false, '方案 A：无活动会话 → showNewSession=false');
+  assert.equal(newSessionChain.withSession.rail.showNewSession, true, '有活动会话时，展开侧栏承载入口');
+  assert.equal(newSessionChain.noSession.rail.showNewSession, true, '无活动会话时，展开侧栏仍承载入口');
+  assert.equal(newSessionChain.loading.rail.showNewSession, false, '加载期由主区保留入口');
+  assert.equal(newSessionChain.narrowClosed.rail.showNewSession, false, '窄窗关闭抽屉时由主区承载入口');
+  assert.equal(newSessionChain.narrowOpen.rail.showNewSession, true, '窄窗打开抽屉后由左栏承载入口');
 
   console.log('CR-03 主区占位自检: 判定/分支/组件/文案 通过（真机 DOM 见 artifacts/verification/client-ui-r10/cr03-probe.cjs）');
 }
@@ -587,8 +603,12 @@ const newSessionChain = {};
     header: walk(RealHeader({ ...chain.header })).filter((node) => node.props?.['data-testid'] === 'wb-new-session').length,
     rail: walk(renderRail({ ...chain.rail })).filter(isRailNew).length,
   });
-  assert.deepEqual(newEntryCounts(newSessionChain.withSession), { header: 0, rail: 1 }, '方案 A 互斥：有活动会话 → 顶栏 wb-new-session 0 个、左栏 wb-rail-new 1 个');
-  assert.deepEqual(newEntryCounts(newSessionChain.noSession), { header: 1, rail: 0 }, '方案 A 互斥：无活动会话 → 顶栏 wb-new-session 1 个、左栏 wb-rail-new 0 个');
+  for (const key of ['withSession', 'noSession', 'narrowOpen']) {
+    assert.deepEqual(newEntryCounts(newSessionChain[key]), { header: 0, rail: 1 }, `${key}：唯一入口在侧栏`);
+  }
+  for (const key of ['loading', 'narrowClosed']) {
+    assert.deepEqual(newEntryCounts(newSessionChain[key]), { header: 1, rail: 0 }, `${key}：唯一入口在主区`);
+  }
 
   // ③-4 EmptyRail / 搜索零命中：不被 roving 逻辑破坏（仍然渲染各自空态）。
   const firstRun = walk(renderRail({ sessions: [], selectedId: null, emptyRail: true }));
@@ -596,16 +616,13 @@ const newSessionChain = {};
   assert.equal(firstRun.filter((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main')).length, 0, '首启空态没有会话 Tab 站');
   const noMatch = walk(renderRail({ sessions: [], selectedId: null, query: 'zzz' }));
   assert.ok(!noMatch.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), '搜索零命中：左栏不再重复空态（唯一反馈面在主区）');
-  // WB-14：无搜索/无筛选且无会话（含删除最后一个）→「暂无会话」+ 新建入口，不显示 no-match。
-  let emptyNewClicks = 0;
-  const deletedLast = walk(renderRail({ sessions: [], selectedId: null, onNewSession: () => { emptyNewClicks += 1; } }));
+  // WB-14：删除最后一个会话仍显示「暂无会话」，只保留同一个全宽新任务入口。
+  const deletedLast = walk(renderRail({ sessions: [], selectedId: null, showNewSession: true }));
   assert.ok(deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-session'), 'WB-14：无会话显示「暂无会话」空态');
   assert.ok(!deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), 'WB-14：无筛选时不得显示「没有匹配的会话」');
   assert.ok(deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-session' && node.props?.role === 'status'), 'WB-14：空态容器在位');
-  const emptyNew = deletedLast.find((node) => node.props?.['data-testid'] === 'wb-rail-empty-new');
-  assert.ok(emptyNew, 'WB-14：空态提供新建入口');
-  emptyNew.props.onClick();
-  assert.equal(emptyNewClicks, 1, 'WB-14：新建入口可点击');
+  assert.equal(deletedLast.filter(isRailNew).length, 1, 'WB-14：删除后保留唯一新建入口');
+  assert.ok(!deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-new'), 'WB-14：空态不重复渲染入口');
   // WB-03：列表加载失败时错误优先，不得叠加「没有匹配的会话」。
   const listErrorEmpty = walk(renderRail({ sessions: [], selectedId: null, listError: 'local_agent_failed' }));
   assert.ok(listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-load-error'), 'WB-03：rail 失败提示仍在');

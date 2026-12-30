@@ -237,7 +237,7 @@ export function emptyRailReasonOf({
   return firstRun ? 'first-run' : 'deleted-last';
 }
 export function RailEmptyState({
-  reason, onNewSession, query, statusFilter, onQueryChange, onClearFilter, drawerSearchRef,
+  reason, query, statusFilter, onQueryChange, onClearFilter, drawerSearchRef,
 }: {
   reason: EmptyRailReason;
   drawerSearchRef?: React.RefObject<HTMLInputElement | null>;
@@ -245,7 +245,6 @@ export function RailEmptyState({
   statusFilter: SessionStatusFilter;
   onQueryChange: (value: string) => void;
   onClearFilter: () => void;
-  onNewSession: () => void;
 }): React.JSX.Element | null {
   if (reason === 'error') return null;
   if (reason === 'first-run') {
@@ -263,12 +262,6 @@ export function RailEmptyState({
         <Sparkles className="size-5 text-fg-subtle" />
         <strong className="text-ui-xs font-semibold text-fg-primary">{lt('localWb4.rail.emptySessionTitle')}</strong>
         <p className="text-ui-xs text-fg-muted leading-relaxed">{lt('localWb4.rail.emptySessionBody')}</p>
-        <div className="pt-1">
-          <Button type="button" variant="secondary" size="xs" data-testid="wb-rail-empty-new" onClick={onNewSession}>
-            <Plus className="size-3" />
-            {lt('localWb4.action.newSession')}
-          </Button>
-        </div>
       </div>
     );
   }
@@ -452,16 +445,6 @@ export function RailHeader({
               <Search className="size-3.5" />
             </IconButton>
           ) : null}
-          {showNewSession ? (
-            <IconButton
-              type="button" variant="ghost" size="sm"
-              className="wb-rail-new size-7 rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
-              data-testid="wb-new-session" disabled={busy}
-              label={newSessionLabel} title={newSessionLabel} onClick={onNewSession}
-            >
-              <Plus className="size-3.5" />
-            </IconButton>
-          ) : null}
           {drawerOpen && onClose ? (
             <IconButton
               type="button" variant="ghost" size="sm"
@@ -474,18 +457,20 @@ export function RailHeader({
         </div>
       </div>
       <div className="app-no-drag shrink-0 px-2 pb-1.5">{modeSwitch}</div>
-      <div className="app-no-drag shrink-0 px-2 pb-1.5">
-        <button
-          type="button"
-          data-testid="wb-rail-new-session-primary"
-          disabled={busy}
-          onClick={onNewSession}
-          className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-card px-2 text-ui-sm font-medium text-fg-primary transition-colors hover:border-border-default hover:bg-menu-hover disabled:opacity-50 cursor-pointer"
-        >
-          <Plus className="size-4 shrink-0" />
-          <span className="truncate">{newSessionLabel}</span>
-        </button>
-      </div>
+      {showNewSession ? (
+        <div className="app-no-drag shrink-0 px-2 pb-1.5">
+          <button
+            type="button"
+            data-testid="wb-new-session"
+            disabled={busy}
+            onClick={onNewSession}
+            className="flex h-9 w-full items-center justify-center gap-[6px] rounded-lg border border-border-subtle bg-card px-2 text-sm leading-[16px] font-medium text-fg-primary transition-colors hover:border-border-default hover:bg-menu-hover disabled:opacity-50 cursor-pointer"
+          >
+            <Plus className="size-[14px] shrink-0" aria-hidden="true" />
+            <span className="truncate">{newSessionLabel}</span>
+          </button>
+        </div>
+      ) : null}
     </>
   );
 }

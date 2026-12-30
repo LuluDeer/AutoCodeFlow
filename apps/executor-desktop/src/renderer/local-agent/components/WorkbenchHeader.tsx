@@ -322,7 +322,6 @@ export default function WorkbenchHeader({
   connectionText,
   connectionTone,
   connectionOpen,
-  hasSession,
   busy,
   newSessionInRail = false,
   drawer,
@@ -363,8 +362,6 @@ export default function WorkbenchHeader({
   const lastActiveExactText = lastActiveText && lastActiveExact ? lastActiveExact : null;
   const isInspectorActive = inspectorOpen ?? drawer === 'inspector';
   const showInspectorToggle = Boolean(onToggleInspector && (session || inspectorOpen !== undefined));
-  // 常驻栏或已展开的抽屉自带「新任务」主按钮。保留空态顶栏的 DOM 供快捷键触发。
-  const railPrimaryVisible = drawer === 'rail' || (Boolean(onToggleSidebarCollapse) && !railToggleVisible && !sidebarCollapsed);
   const headerMoreMenu = useWorkbenchHeaderMoreMenu(session, onOpenConfig);
 
   const connectionButton = (
@@ -536,10 +533,7 @@ export default function WorkbenchHeader({
             type="button"
             variant="ghost"
             size="sm"
-            className={cn(
-              'h-7 gap-1.5 rounded-md px-1.5 text-ui-sm font-medium text-fg-secondary hover:bg-menu-hover hover:text-fg-primary',
-              !hasSession && railPrimaryVisible && 'hidden',
-            )}
+            className="h-7 gap-1.5 rounded-md px-1.5 text-ui-sm font-medium text-fg-secondary hover:bg-menu-hover hover:text-fg-primary"
             data-testid="wb-new-session"
             aria-label={lt('localWb4.action.newSession')}
             title={lt('localWb4.action.newSession')}

@@ -186,6 +186,11 @@ export interface RailSectionArgs {
   closeDrawer: () => void;
 }
 
+/** The rail and header share one command target, even while the rail is mounted inert. */
+function railOwnsNewSessionButton(shell: Shell): boolean {
+  return !shell.loading && (shell.railInline || shell.railDrawer) && !shell.railPanel.inert;
+}
+
 export function renderRailSection({
   c, shell, sidebarWidth, sidebarCollapsed, statusFilter, onStatusFilterChange,
   onSidebarWidthResize, onSidebarWidthReset, startNewSession, closeDrawer,
@@ -237,7 +242,7 @@ export function renderRailSection({
         panelInert={shell.railPanel.inert}
         panelAriaHidden={shell.railPanel.ariaHidden}
         emptyRail={shell.firstRun}
-        showNewSession={shell.showNewSession}
+        showNewSession={railOwnsNewSessionButton(shell)}
         onClose={closeDrawer}
         statusFilter={statusFilter}
         onStatusFilterChange={onStatusFilterChange}
@@ -309,7 +314,7 @@ export function renderWorkbenchHeader({
       connectionOpen={connectionOpen}
       hasSession={Boolean(c.activeSession)}
       busy={c.busy}
-      newSessionInRail={shell.showNewSession}
+      newSessionInRail={railOwnsNewSessionButton(shell)}
       drawer={shell.effectiveDrawer}
       railId="localwb-session-rail"
       connectionId="wb-connection-popover"
