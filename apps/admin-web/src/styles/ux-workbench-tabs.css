@@ -426,6 +426,38 @@ html[data-theme='dark'],
   outline-offset: 1px;
 }
 
+/* ── 宽度三档密度（R16 范式：root data-tab-density，由 ResizeObserver 实测驱动） ── */
+
+.acf-wb-tab-strip[data-tab-density='compact'] .acf-wb-tab-item {
+  min-width: 84px;
+}
+
+.acf-wb-tab-strip[data-tab-density='compact'] .acf-wb-tab-item:not(.acf-wb-tab-item--active) .acf-wb-tab-close {
+  display: none;
+}
+
+.acf-wb-tab-strip[data-tab-density='compact'] .acf-wb-tab-employee {
+  display: none;
+}
+
+.acf-wb-tab-strip[data-tab-density='icon'] .acf-wb-tab-item {
+  min-width: 32px;
+  max-width: 64px;
+  padding: 0 4px;
+  gap: 4px;
+  justify-content: center;
+}
+
+.acf-wb-tab-strip[data-tab-density='icon'] .acf-wb-tab-title,
+.acf-wb-tab-strip[data-tab-density='icon'] .acf-wb-tab-employee,
+.acf-wb-tab-strip[data-tab-density='icon'] .acf-wb-tab-secondary-badge {
+  display: none;
+}
+
+.acf-wb-tab-strip[data-tab-density='icon'] .acf-wb-tab-item:not(.acf-wb-tab-item--active) .acf-wb-tab-close {
+  display: none;
+}
+
 .acf-wb-tab-actions {
   display: inline-flex;
   align-items: center;

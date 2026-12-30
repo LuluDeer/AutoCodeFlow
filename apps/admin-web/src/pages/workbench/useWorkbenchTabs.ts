@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isEditableTarget, isInsideOverlay } from '../../hooks/useGlobalHotkeys';
+import { browserStorage, createTabPersistence } from '../../components/workbench/tab-persistence';
 
 export const MAX_WORKBENCH_TABS = 8;
 export const WORKBENCH_TABS_STORAGE_KEY = 'acf.workbench.tabs.v1';
@@ -148,51 +149,58 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
   return { id, sessionId, title, employeeName, status, scrollTop, lastActiveAt };
 }
 
-function readPersistedState(): PersistedTabsState {
-  if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') {
-    return { tabs: [], activeTabId: null, splitCompare: DEFAULT_SPLIT_COMPARE };
+const EMPTY_PERSISTED_TABS_STATE: PersistedTabsState = {
+  tabs: [],
+  activeTabId: null,
+  splitCompare: DEFAULT_SPLIT_COMPARE,
+};
+
+/** 归一化已持久化的原始 JSON（旧 schema 兼容）；坏形状返回 null 走 fallback。 */
+function sanitizePersistedTabsState(parsed: unknown): PersistedTabsState | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const record = parsed as Record<string, unknown>;
+  const rawTabs = Array.isArray(record.tabs) ? record.tabs : [];
+  const seen = new Set<string>();
+  const tabs: WorkbenchTab[] = [];
+  for (const item of rawTabs) {
+    const clean = sanitizeTab(item);
+    if (!clean || seen.has(clean.id)) continue;
+    seen.add(clean.id);
+    tabs.push(clean);
+    if (tabs.length >= MAX_WORKBENCH_TABS) break;
   }
-  try {
-    const raw = window.sessionStorage.getItem(WORKBENCH_TABS_STORAGE_KEY);
-    if (!raw) return { tabs: [], activeTabId: null, splitCompare: DEFAULT_SPLIT_COMPARE };
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const rawTabs = Array.isArray(parsed?.tabs) ? parsed.tabs : [];
-    const seen = new Set<string>();
-    const tabs: WorkbenchTab[] = [];
-    for (const item of rawTabs) {
-      const clean = sanitizeTab(item);
-      if (!clean || seen.has(clean.id)) continue;
-      seen.add(clean.id);
-      tabs.push(clean);
-      if (tabs.length >= MAX_WORKBENCH_TABS) break;
-    }
-    const rawActive = typeof parsed?.activeTabId === 'string' ? parsed.activeTabId : null;
-    const activeTabId = rawActive && seen.has(rawActive) ? rawActive : (tabs[0]?.id ?? null);
-    const rawSplit = parsed?.splitCompare as Record<string, unknown> | undefined;
-    const rawSecondary =
-      typeof rawSplit?.secondaryTabId === 'string' &&
-      seen.has(rawSplit.secondaryTabId) &&
-      rawSplit.secondaryTabId !== activeTabId
-        ? rawSplit.secondaryTabId
-        : null;
-    const splitCompare: WorkbenchSplitCompareState = {
-      enabled: Boolean(rawSplit?.enabled) && tabs.length >= 2 && rawSecondary !== null,
-      secondaryTabId: rawSecondary,
-    };
-    return { tabs, activeTabId, splitCompare };
-  } catch {
-    return { tabs: [], activeTabId: null, splitCompare: DEFAULT_SPLIT_COMPARE };
-  }
+  const rawActive = typeof record.activeTabId === 'string' ? record.activeTabId : null;
+  const activeTabId = rawActive && seen.has(rawActive) ? rawActive : (tabs[0]?.id ?? null);
+  const rawSplit = record.splitCompare as Record<string, unknown> | undefined;
+  const rawSecondary =
+    typeof rawSplit?.secondaryTabId === 'string' &&
+    seen.has(rawSplit.secondaryTabId) &&
+    rawSplit.secondaryTabId !== activeTabId
+      ? rawSplit.secondaryTabId
+      : null;
+  const splitCompare: WorkbenchSplitCompareState = {
+    enabled: Boolean(rawSplit?.enabled) && tabs.length >= 2 && rawSecondary !== null,
+    secondaryTabId: rawSecondary,
+  };
+  return { tabs, activeTabId, splitCompare };
 }
 
-function writePersistedState(state: PersistedTabsState): void {
-  if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(WORKBENCH_TABS_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* 隐私模式或配额不足时静默降级为纯内存态 */
-  }
-}
+/**
+ * 标签持久化契约（R16 范式：load(fallback) + start(getSnapshot) → disposer）。
+ * 同 sessionStorage key（acf.workbench.tabs.v1）、同 JSON schema：旧的裸读写数据可直接读回。
+ */
+const tabsPersistence = createTabPersistence<PersistedTabsState>({
+  storage: browserStorage('sessionStorage'),
+  key: WORKBENCH_TABS_STORAGE_KEY,
+  serialize: (snapshot) => JSON.stringify(snapshot),
+  parse: (raw, fallback) => {
+    try {
+      return sanitizePersistedTabsState(JSON.parse(raw)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+});
 
 function pickSecondaryTabId(
   tabs: ReadonlyArray<WorkbenchTab>,
@@ -443,7 +451,7 @@ export interface UseWorkbenchTabsResult {
 export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWorkbenchTabsResult {
   const { activeSession, sessions, onSelectSession, onNewTab, enableHotkeys = true, getScrollContainer } = options;
 
-  const [state, setState] = useState<PersistedTabsState>(() => readPersistedState());
+  const [state, setState] = useState<PersistedTabsState>(() => tabsPersistence.load(EMPTY_PERSISTED_TABS_STATE));
   const [altHeld, setAltHeld] = useState(false);
   const altHeldRef = useRef(false);
   const altHoldTimerRef = useRef<number | null>(null);
@@ -464,8 +472,13 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
   }, []);
 
   useEffect(() => {
-    writePersistedState(state);
-  }, [state]);
+    // 先 load（useState 初始化）再 start：start 只记基线，快照变化才写回；卸载时 flush + dispose。
+    const dispose = tabsPersistence.start(() => stateRef.current);
+    return () => {
+      tabsPersistence.flush(() => stateRef.current);
+      dispose();
+    };
+  }, []);
 
   const captureCurrentScroll = useCallback((tabs: WorkbenchTab[], currentActiveId: string | null) => {
     if (!currentActiveId) return tabs;

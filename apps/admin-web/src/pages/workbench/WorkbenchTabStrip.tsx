@@ -22,6 +22,7 @@ import {
   type WorkbenchTab,
   type WorkbenchTabStatus,
 } from './useWorkbenchTabs';
+import { tabDensityForStripWidth, type TabDensity } from '../../components/workbench/tab-density';
 
 const WIDE_SPLIT_QUERY = '(min-width: 1200px)';
 const OVERFLOW_EPSILON_PX = 2;
@@ -269,8 +270,12 @@ export default function WorkbenchTabStrip({
   const isWide = useWideScreen(WIDE_SPLIT_QUERY);
   const tablistRef = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState({ left: false, right: false });
+  // 宽度三档密度（R16 范式）：未测量 / 无 JS 时保持 full，量到容器宽后按每标签平均可用宽分档。
+  const [density, setDensity] = useState<TabDensity>('full');
+  const tabCountRef = useRef(0);
 
   const tabs = tabsProp ?? controller?.tabs ?? [];
+  tabCountRef.current = tabs.length;
   const activeTabId =
     activeTabIdProp !== undefined ? activeTabIdProp : (controller?.activeTabId ?? null);
   const splitCompare = splitCompareProp ?? controller?.splitCompare;
@@ -295,6 +300,17 @@ export default function WorkbenchTabStrip({
     setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
+  const syncDensity = useCallback(() => {
+    const el = tablistRef.current;
+    const count = tabCountRef.current;
+    if (!el || count <= 0) {
+      setDensity((prev) => (prev === 'full' ? prev : 'full'));
+      return;
+    }
+    const next = tabDensityForStripWidth(el.clientWidth, count);
+    setDensity((prev) => (prev === next ? prev : next));
+  }, []);
+
   const revealActive = useCallback(() => {
     const active = tablistRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     active?.scrollIntoView?.({
@@ -303,24 +319,30 @@ export default function WorkbenchTabStrip({
   }, []);
 
   useEffect(() => {
+    const handleResize = () => {
+      syncOverflow();
+      syncDensity();
+    };
     syncOverflow();
+    syncDensity();
     const el = tablistRef.current;
     if (!el || typeof window === 'undefined') return;
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(() => {
         syncOverflow();
+        syncDensity();
         revealActive();
       });
       observer.observe(el);
       for (const tab of el.children) observer.observe(tab);
     }
-    window.addEventListener('resize', syncOverflow);
+    window.addEventListener('resize', handleResize);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', syncOverflow);
+      window.removeEventListener('resize', handleResize);
     };
-  }, [syncOverflow, revealActive, tabs.length, activeTabId]);
+  }, [syncOverflow, syncDensity, revealActive, tabs.length, activeTabId]);
 
   useEffect(() => {
     revealActive();
@@ -397,6 +419,7 @@ export default function WorkbenchTabStrip({
       data-testid="workbench-tab-strip"
       data-split-compare={splitActive ? 'on' : 'off'}
       data-alt-held={altHeld ? 'true' : 'false'}
+      data-tab-density={density}
     >
       <div
         className="acf-wb-tab-scroller-wrap"

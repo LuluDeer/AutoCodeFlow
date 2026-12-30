@@ -32,6 +32,7 @@ import {
   resolvePaneLayout,
 } from './pane-layout-r30';
 import type { WorkbenchStreamStatus } from './stream';
+import { browserStorage, createTabPersistence } from '../../components/workbench/tab-persistence';
 
 const RAIL_PANEL_ID = 'wb-rail-column';
 const INSPECTOR_PANEL_ID = 'wb-inspector-column';
@@ -39,39 +40,45 @@ const INSPECTOR_PANEL_ID = 'wb-inspector-column';
 const RAIL_WIDTH_STORAGE_KEY = 'acf-web-wb-rail-width';
 const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-web-wb-inspector-width';
 
-function readStoredPaneWidth(key: string, fallback: number, min: number, max: number): number {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage?.getItem(key);
-    if (raw === null || raw === '') return fallback;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? clampPaneWidth(parsed, min, max) : fallback;
-  } catch {
-    return fallback;
-  }
+/** 侧栏宽度持久化：同 key、同 schema（纯数字字符串），旧的裸 localStorage 数据可直接读回。 */
+function createPaneWidthPersistence(key: string, min: number, max: number) {
+  return createTabPersistence<number>({
+    storage: browserStorage('localStorage'),
+    key,
+    serialize: (value) => String(value),
+    parse: (raw, fallback) => {
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? clampPaneWidth(parsed, min, max) : fallback;
+    },
+  });
 }
 
-function writeStoredPaneWidth(key: string, value: number): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage?.setItem(key, String(value));
-  } catch {
-    /* 存储不可用时忽略持久化异常 */
-  }
-}
+const railWidthPersistence = createPaneWidthPersistence(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+const inspectorWidthPersistence = createPaneWidthPersistence(
+  INSPECTOR_WIDTH_STORAGE_KEY,
+  INSPECTOR_WIDTH_MIN,
+  INSPECTOR_WIDTH_MAX,
+);
 
 function useWorkbenchPaneWidths() {
-  const [railWidth, setRailWidth] = useState<number>(() => (
-    readStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX)
-  ));
-  const [inspectorWidth, setInspectorWidth] = useState<number>(() => (
-    readStoredPaneWidth(
-      INSPECTOR_WIDTH_STORAGE_KEY,
-      INSPECTOR_WIDTH_DEFAULT,
-      INSPECTOR_WIDTH_MIN,
-      INSPECTOR_WIDTH_MAX,
-    )
-  ));
+  const [railWidth, setRailWidth] = useState<number>(() => railWidthPersistence.load(RAIL_WIDTH_DEFAULT));
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() =>
+    inspectorWidthPersistence.load(INSPECTOR_WIDTH_DEFAULT),
+  );
+  const railWidthRef = useRef(railWidth);
+  const inspectorWidthRef = useRef(inspectorWidth);
+  railWidthRef.current = railWidth;
+  inspectorWidthRef.current = inspectorWidth;
+
+  // 持久化契约（R16 范式）：先 load（useState 初始化）再 start —— start 只记基线、变化才写回。
+  useEffect(() => {
+    const disposeRail = railWidthPersistence.start(() => railWidthRef.current);
+    const disposeInspector = inspectorWidthPersistence.start(() => inspectorWidthRef.current);
+    return () => {
+      disposeRail();
+      disposeInspector();
+    };
+  }, []);
 
   /**
    * 拖动/键盘的起算基准是「当前生效宽」而不是存值宽：
@@ -82,33 +89,35 @@ function useWorkbenchPaneWidths() {
    *  - 用户主动缩到可行值时才写入新存值，作为新的偏好。
    */
   const onResizeRail = useCallback((deltaPx: number, effectiveWidth: number, effectiveMax: number): void => {
-    setRailWidth((prev) => {
-      const max = Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, effectiveMax));
-      const next = clampPaneWidth(effectiveWidth + deltaPx, RAIL_WIDTH_MIN, max);
-      if (next === effectiveWidth) return prev;
-      if (next !== prev) writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, next);
-      return next;
-    });
+    const max = Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, effectiveMax));
+    const next = clampPaneWidth(effectiveWidth + deltaPx, RAIL_WIDTH_MIN, max);
+    if (next === effectiveWidth) return;
+    if (next === railWidthRef.current) return;
+    railWidthRef.current = next;
+    setRailWidth(next);
+    railWidthPersistence.flush(() => next);
   }, []);
 
   const onResetRail = useCallback((): void => {
+    railWidthRef.current = RAIL_WIDTH_DEFAULT;
     setRailWidth(RAIL_WIDTH_DEFAULT);
-    writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT);
+    railWidthPersistence.flush(() => RAIL_WIDTH_DEFAULT);
   }, []);
 
   const onResizeInspector = useCallback((deltaPx: number, effectiveWidth: number, effectiveMax: number): void => {
-    setInspectorWidth((prev) => {
-      const max = Math.max(INSPECTOR_WIDTH_MIN, Math.min(INSPECTOR_WIDTH_MAX, effectiveMax));
-      const next = clampPaneWidth(effectiveWidth - deltaPx, INSPECTOR_WIDTH_MIN, max);
-      if (next === effectiveWidth) return prev;
-      if (next !== prev) writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, next);
-      return next;
-    });
+    const max = Math.max(INSPECTOR_WIDTH_MIN, Math.min(INSPECTOR_WIDTH_MAX, effectiveMax));
+    const next = clampPaneWidth(effectiveWidth - deltaPx, INSPECTOR_WIDTH_MIN, max);
+    if (next === effectiveWidth) return;
+    if (next === inspectorWidthRef.current) return;
+    inspectorWidthRef.current = next;
+    setInspectorWidth(next);
+    inspectorWidthPersistence.flush(() => next);
   }, []);
 
   const onResetInspector = useCallback((): void => {
+    inspectorWidthRef.current = INSPECTOR_WIDTH_DEFAULT;
     setInspectorWidth(INSPECTOR_WIDTH_DEFAULT);
-    writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, INSPECTOR_WIDTH_DEFAULT);
+    inspectorWidthPersistence.flush(() => INSPECTOR_WIDTH_DEFAULT);
   }, []);
 
   return {
