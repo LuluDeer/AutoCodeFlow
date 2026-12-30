@@ -69,6 +69,7 @@ import type { TaskExecution } from '../../api/tasks';
 import { triggerLabel } from '../../utils/trigger-label';
 import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/timeFormat';
 import { EXECUTION_BADGE_STATUS } from '../../utils/status-color';
+import { buildExecutionStatusLabels } from '../../lib/task-status-model';
 import ArtifactsList from '../../components/ArtifactsList';
 import StateError from '../../components/StateError';
 import ExecMobileCard, { type ExecCardStatus } from '../executions/mobileCards';
@@ -148,7 +149,8 @@ export default function ExecutionsTab({
   isAdmin = true,
 }: ExecutionsTabProps) {
   const { t } = useTranslation();
-  const statusLabels = STATUS_LABEL(t);
+  // R111-Y1：文案键经统一执行状态模型收敛；Badge/Tag 色仍由 status-color 按渲染目标独立维护。
+  const statusLabels = buildExecutionStatusLabels(STATUS_LABEL(t));
   const isMobile = useIsMobile();
   // AD-01：<1440 收掉触发/执行器/耗时三个低优先列，操作列首屏可见（1024 无内部横滚）。
   const compact = useListTableCompact();

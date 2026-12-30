@@ -9,6 +9,8 @@ import {
   taskDetailNeedsStatusPoll,
   unifiedStatusPresentation,
   buildTaskListStatusPresentation,
+  EXECUTION_STATUS_KEYS,
+  buildExecutionStatusLabels,
 } from './task-status-model';
 
 describe('toUnifiedTaskStatus', () => {
@@ -72,5 +74,30 @@ describe('TaskListPage STATUS_CONFIG presentation', () => {
     expect(source).toContain("from '../lib/task-status-model'");
     expect(source).toContain('buildTaskListStatusPresentation(');
     expect(source).not.toContain("active: { badge: 'success'");
+  });
+});
+
+describe('execution status canonical keys', () => {
+  it('every execution status key belongs to the unified key set', () => {
+    expect(EXECUTION_STATUS_KEYS).toEqual([
+      'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+    ]);
+    for (const key of EXECUTION_STATUS_KEYS) {
+      expect(toUnifiedTaskStatus(key)).toBe(key);
+    }
+  });
+
+  it('preserves verbatim labels and drops unknown/prototype keys fail-closed', () => {
+    const labels = buildExecutionStatusLabels({
+      pending: 'p', running: 'r', waiting: 'w', success: 's',
+      failed: 'f', timeout: 't', killed: 'k', cancelled: 'c',
+      recovering: 'should-be-dropped', __proto__: 'proto',
+    } as Record<string, string>);
+    expect(labels).toEqual({
+      pending: 'p', running: 'r', waiting: 'w', success: 's',
+      failed: 'f', timeout: 't', killed: 'k', cancelled: 'c',
+    });
+    expect(Object.getPrototypeOf(labels)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(labels, 'recovering')).toBe(false);
   });
 });

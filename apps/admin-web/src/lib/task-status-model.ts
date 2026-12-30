@@ -80,3 +80,29 @@ export function buildTaskListStatusPresentation(
   }
   return result;
 }
+
+/**
+ * 后端 ExecutionStatus 的规范键集（R111-Y1）：全部属于 UNIFIED_TASK_STATUS_KEYS。
+ * 仅作为文案/枚举键的单一事实源；Badge/Tag 色仍由 utils/status-color.ts 按渲染目标
+ * 独立维护（同一枚举在 Badge 与 Tag 词表下取值不同，不硬合成超集）。
+ */
+export const EXECUTION_STATUS_KEYS = [
+  'pending', 'running', 'waiting', 'success', 'failed', 'timeout', 'killed', 'cancelled',
+] as const satisfies readonly UnifiedTaskStatus[];
+export type ExecutionStatusKey = (typeof EXECUTION_STATUS_KEYS)[number];
+
+/**
+ * 按统一状态键集收敛执行状态文案表：只保留经 toUnifiedTaskStatus 确认的规范键，
+ * 文案逐字沿用传入表（不改 badge/label/color 语义）；未知/原型键 fail-closed 丢弃。
+ */
+export function buildExecutionStatusLabels(
+  labels: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const key of EXECUTION_STATUS_KEYS) {
+    if (toUnifiedTaskStatus(key) === 'unknown') continue;
+    const value = Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : undefined;
+    result[key] = typeof value === 'string' ? value : key;
+  }
+  return result;
+}
