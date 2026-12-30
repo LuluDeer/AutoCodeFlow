@@ -27,6 +27,8 @@ import { employeesApi, type Employee, type EmployeeStatus } from '../api/employe
 import { showApiError, isFormValidationError } from '../utils/error';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useRaceGuard } from '../utils/raceGuard';
+import { listQueryKey } from '../lib/list-scroll-anchor';
+import { useEmployeeListScrollAnchor } from './employee-list/useEmployeeListScrollAnchor';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import PageHeader from '../components/PageHeader';
@@ -168,6 +170,7 @@ export default function EmployeeListPage() {
   const [saving, setSaving] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<EmployeeStatus | undefined>();
+  const [listPagination, setListPagination] = useState({ current: 1, pageSize: 10 });
 
   const fetchList = useCallback(async () => {
     const seq = raceGuard.next();
@@ -213,6 +216,15 @@ export default function EmployeeListPage() {
     const matchStatus = !statusFilter || e.status === statusFilter;
     return matchSearch && matchStatus;
   }), [rows, query, statusFilter]);
+
+  // R105-S1: remember scroll anchor per query fingerprint; filter/sort/page changes invalidate it.
+  const anchorQueryKey = useMemo(() => listQueryKey({ scopeKey: 'employee-list',
+    filterKey: JSON.stringify([query, statusFilter ?? '', backendProjectId ?? '']),
+    sortKey: 'default', page: listPagination.current, pageSize: listPagination.pageSize, version: 1,
+  }), [query, statusFilter, backendProjectId, listPagination.current, listPagination.pageSize]);
+  const { tableBodyRef, captureAnchor } = useEmployeeListScrollAnchor({
+    queryKey: anchorQueryKey, enabled: !loading && filtered.length > 0,
+  });
 
   const statusLabel = useCallback((status: EmployeeStatus): string =>
     t(`empList.status.${status}`), [t]);
@@ -379,7 +391,7 @@ export default function EmployeeListPage() {
         ) : listFailed ? (
           <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
         ) : (
-          <div className="cx-card-body cx-card-body--table">
+          <div className="cx-card-body cx-card-body--table" ref={tableBodyRef} onClickCapture={captureAnchor}>
             {isMobile ? (
               <EmployeeMobileList
                 rows={filtered}
@@ -398,7 +410,9 @@ export default function EmployeeListPage() {
                 rowKey="id"
                 loading={loading}
                 scroll={{ x: isNarrowTable ? 570 : isCompactTable ? 700 : 980 }}
-                pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
+                pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }),
+                  current: listPagination.current, pageSize: listPagination.pageSize,
+                  onChange: (current, pageSize) => setListPagination({ current, pageSize }) }}
                 locale={{ emptyText: showSkeleton ? <PageSkeleton variant="table" /> : emptyState }}
               />
             )}
