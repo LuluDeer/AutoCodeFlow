@@ -8,7 +8,6 @@ import { useState } from 'react';
 import {
   Button,
   Input,
-  Popconfirm,
   Space,
   Table,
   Tag,
@@ -23,6 +22,7 @@ import {
   type ScheduledDelivery,
 } from './api';
 import DeliveryModal from './DeliveryModal';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 
@@ -176,14 +176,20 @@ export default function DeliveryTab({ sessionId }: DeliveryTabProps) {
           >
             {t('agentAutonomy.delivery.actionEdit')}
           </Button>
-          <Popconfirm
-            title={t('agentAutonomy.delivery.deleteConfirm')}
-            onConfirm={() => removeMutation.mutate(row.id)}
+          <Button
+            size="small"
+            danger
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('agentAutonomy.delivery.deleteConfirm'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) removeMutation.mutate(row.id);
+              });
+            }}
           >
-            <Button size="small" danger>
-              {t('agentAutonomy.delivery.actionDelete')}
-            </Button>
-          </Popconfirm>
+            {t('agentAutonomy.delivery.actionDelete')}
+          </Button>
         </Space>
       ),
     },

@@ -84,6 +84,7 @@ import {
 } from '../../api/runtimeOps';
 import StateError from '../../components/StateError';
 import { isAdminUser, useAuthStore } from '../../store/auth';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { isFormValidationError, showApiError } from '../../utils/error';
 import { formatDateTime, formatDuration } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
@@ -728,29 +729,31 @@ export default function RuntimeOpsPanel() {
                 data-testid={`runtime-ops-banner-edit-${row.id}`}
               />
             </Tooltip>
-            <Popconfirm
-              title={bi('确认删除该公告？', 'Delete this broadcast banner?')}
-              description={bi(
-                '删除后所有在线用户顶部将立即移除该公告。',
-                'This notice will be removed immediately for all active users.',
-              )}
-              okText={bi('删除', 'Delete')}
-              cancelText={bi('取消', 'Cancel')}
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDeleteBanner(row)}
-            >
-              <Tooltip title={bi('删除公告', 'Delete')}>
-                <Button
-                  type="text"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  loading={deletingBannerId === row.id}
-                  aria-label={bi(`删除公告 ${row.title}`, `Delete banner ${row.title}`)}
-                  data-testid={`runtime-ops-banner-delete-${row.id}`}
-                />
-              </Tooltip>
-            </Popconfirm>
+            <Tooltip title={bi('删除公告', 'Delete')}>
+              <Button
+                type="text"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                loading={deletingBannerId === row.id}
+                aria-label={bi(`删除公告 ${row.title}`, `Delete banner ${row.title}`)}
+                data-testid={`runtime-ops-banner-delete-${row.id}`}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: bi('确认删除该公告？', 'Delete this broadcast banner?'),
+                    description: bi(
+                      '删除后所有在线用户顶部将立即移除该公告。',
+                      'This notice will be removed immediately for all active users.',
+                    ),
+                    okText: bi('删除', 'Delete'),
+                    cancelText: bi('取消', 'Cancel'),
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleDeleteBanner(row);
+                  });
+                }}
+              />
+            </Tooltip>
           </Space>
         ),
       },

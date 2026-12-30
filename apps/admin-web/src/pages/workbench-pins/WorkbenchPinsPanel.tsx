@@ -6,9 +6,10 @@
  * 用于工作台首页等窄场景。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Empty, Input, Popconfirm, Select, Space, Spin, Tag } from 'antd';
+import { Button, Empty, Input, Select, Space, Spin, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
 import { createPin, deletePin, listPins, reorderPins } from './api';
@@ -177,16 +178,22 @@ export default function WorkbenchPinsPanel({ compact = false }: WorkbenchPinsPan
                 >
                   {t('workbenchPins.moveDown')}
                 </Button>
-                <Popconfirm
-                  title={t('workbenchPins.removeConfirm')}
-                  okText={t('workbenchPins.confirmUnpin')}
-                  cancelText={t('workbenchPins.cancelLabel')}
-                  onConfirm={() => void handleRemove(pin.id)}
+                <Button
+                  size="small"
+                  danger
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: t('workbenchPins.removeConfirm'),
+                      okText: t('workbenchPins.confirmUnpin'),
+                      cancelText: t('workbenchPins.cancelLabel'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) void handleRemove(pin.id);
+                    });
+                  }}
                 >
-                  <Button size="small" danger>
-                    {t('workbenchPins.removeLabel')}
-                  </Button>
-                </Popconfirm>
+                  {t('workbenchPins.removeLabel')}
+                </Button>
               </Space>
             </Space>
           ))}

@@ -102,6 +102,7 @@ import {
   type LiveStatusTone,
 } from '../../../components/ux/LiveStatusPulse';
 import { isAdminUser, useAuthStore } from '../../../store/auth';
+import { dangerPopconfirm } from '../../../utils/dangerPopconfirm';
 import { showApiError } from '../../../utils/error';
 import { useRaceGuard } from '../../../utils/raceGuard';
 import { formatDateTime, formatLatencyMs } from '../../../utils/timeFormat';
@@ -854,31 +855,32 @@ export function LlmShadowAndCatalogPanel({
                 onClick={() => handleOpenEditModal(record)}
               />
             </Tooltip>
-            <Popconfirm
-              title={bi('确认删除此影子规则？', 'Delete this shadow rule?')}
-              description={bi(
-                '删除后将停止镜像并清理关联采样记录。',
-                'Mirroring will stop and linked samples will be removed.',
-              )}
-              okText={bi('删除', 'Delete')}
-              cancelText={bi('取消', 'Cancel')}
-              okButtonProps={{ danger: true }}
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
               disabled={!isAdmin}
-              onConfirm={() => void handleDeleteRule(record)}
-            >
-              <Button
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={!isAdmin}
-                loading={deletingRuleId === record.id}
-                data-testid={`shadow-rule-delete-${record.id}`}
-                aria-label={bi(
-                  `删除规则 ${record.name}`,
-                  `Delete rule ${record.name}`,
-                )}
-              />
-            </Popconfirm>
+              loading={deletingRuleId === record.id}
+              data-testid={`shadow-rule-delete-${record.id}`}
+              aria-label={bi(
+                `删除规则 ${record.name}`,
+                `Delete rule ${record.name}`,
+              )}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: bi('确认删除此影子规则？', 'Delete this shadow rule?'),
+                  description: bi(
+                    '删除后将停止镜像并清理关联采样记录。',
+                    'Mirroring will stop and linked samples will be removed.',
+                  ),
+                  okText: bi('删除', 'Delete'),
+                  cancelText: bi('取消', 'Cancel'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void handleDeleteRule(record);
+                });
+              }}
+            />
           </Space>
         ),
       },

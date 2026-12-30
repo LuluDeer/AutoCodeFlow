@@ -9,7 +9,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Radio,
   Select,
   Space,
@@ -56,6 +55,7 @@ import {
 import LoadingState from '../../components/LoadingState';
 import StateError from '../../components/StateError';
 import { copyText } from '../../utils/clipboard';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { isCanceledRequest, showApiError } from '../../utils/error';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime, formatDurationShort } from '../../utils/timeFormat';
@@ -1484,23 +1484,25 @@ export function ImWarRoomPanel({
               />
             </Tooltip>
             {canManage ? (
-              <Popconfirm
-                title={copy.deleteConfirmTitle}
-                description={copy.deleteConfirmDesc}
-                okText={copy.deleteBtn}
-                cancelText={copy.cancelBtn}
-                okButtonProps={{ danger: true }}
-                onConfirm={() => void handleDeleteBinding(record)}
-              >
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  loading={deletingId === record.id}
-                  aria-label={`${copy.deleteBtn} ${record.channelName}`}
-                  data-testid={`imwr-delete-btn-${record.id}`}
-                />
-              </Popconfirm>
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                loading={deletingId === record.id}
+                aria-label={`${copy.deleteBtn} ${record.channelName}`}
+                data-testid={`imwr-delete-btn-${record.id}`}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: copy.deleteConfirmTitle,
+                    description: copy.deleteConfirmDesc,
+                    okText: copy.deleteBtn,
+                    cancelText: copy.cancelBtn,
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleDeleteBinding(record);
+                  });
+                }}
+              />
             ) : (
               <Tooltip title={copy.adminOnlyTip}>
                 <Button

@@ -21,7 +21,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Progress,
   Segmented,
   Select,
@@ -97,6 +96,7 @@ import StateError from '../../components/StateError';
 import { LiveStatusPulse, type LiveStatusTone } from '../../components/ux';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { getErrMsg } from '../../utils/error';
 import { groupDigits } from '../../utils/number-format';
 import { useRaceGuard } from '../../utils/raceGuard';
@@ -1106,23 +1106,26 @@ export function QuotaGuardrailsAndCachePanel({
                 onClick={() => handleOpenEditModal(row)}
               />
             </Tooltip>
-            <Popconfirm
-              title={bi('确认删除该预算护栏？', 'Delete this quota budget?')}
-              okText={bi('删除', 'Delete')}
-              cancelText={bi('取消', 'Cancel')}
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
               disabled={!effectiveCanManage}
-              onConfirm={() => void handleDeleteBudget(row)}
-            >
-              <Button
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={!effectiveCanManage}
-                loading={mutatingBudgetId === row.id}
-                data-testid={`budget-delete-${row.id}`}
-                aria-label={bi(`删除 ${row.name}`, `Delete ${row.name}`)}
-              />
-            </Popconfirm>
+              loading={mutatingBudgetId === row.id}
+              data-testid={`budget-delete-${row.id}`}
+              aria-label={bi(`删除 ${row.name}`, `Delete ${row.name}`)}
+              onClick={(event) => {
+                if (!effectiveCanManage) return;
+                void dangerPopconfirm({
+                  title: bi('确认删除该预算护栏？', 'Delete this quota budget?'),
+                  okText: bi('删除', 'Delete'),
+                  cancelText: bi('取消', 'Cancel'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void handleDeleteBudget(row);
+                });
+              }}
+            />
           </Space>
         ),
       },

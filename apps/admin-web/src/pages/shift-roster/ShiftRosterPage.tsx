@@ -31,7 +31,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Row,
   Segmented,
   Select,
@@ -94,6 +93,7 @@ import { MetricTile, PageCanvas, SectionBlock } from '../../components/ui/page-k
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { isCanceledRequest, showApiError } from '../../utils/error';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime, formatShortTime } from '../../utils/timeFormat';
@@ -1189,27 +1189,29 @@ export function ShiftRosterPage() {
                 >
                   {bi('编辑', 'Edit')}
                 </Button>
-                <Popconfirm
-                  title={bi('确认删除该值守班次？', 'Delete this shift roster?')}
-                  description={bi(
-                    '删除后将立即从 7×24 覆盖率雷达中移除该班次。',
-                    'This shift will be removed from the 7x24 coverage radar immediately.',
-                  )}
-                  okText={bi('删除', 'Delete')}
-                  cancelText={bi('取消', 'Cancel')}
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => void handleDeleteShift(record)}
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  loading={deletingShiftId === record.id}
+                  data-testid={`delete-shift-btn-${record.id}`}
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: bi('确认删除该值守班次？', 'Delete this shift roster?'),
+                      description: bi(
+                        '删除后将立即从 7×24 覆盖率雷达中移除该班次。',
+                        'This shift will be removed from the 7x24 coverage radar immediately.',
+                      ),
+                      okText: bi('删除', 'Delete'),
+                      cancelText: bi('取消', 'Cancel'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) void handleDeleteShift(record);
+                    });
+                  }}
                 >
-                  <Button
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    loading={deletingShiftId === record.id}
-                    data-testid={`delete-shift-btn-${record.id}`}
-                  >
-                    {bi('删除', 'Delete')}
-                  </Button>
-                </Popconfirm>
+                  {bi('删除', 'Delete')}
+                </Button>
               </>
             )}
           </Space>

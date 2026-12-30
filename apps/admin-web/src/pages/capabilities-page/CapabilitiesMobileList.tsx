@@ -2,7 +2,6 @@ import {
   Button,
   Card,
   Empty,
-  Popconfirm,
   Space,
   Tag,
   Typography,
@@ -10,6 +9,7 @@ import {
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Capability } from '../../api/capabilities';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import PageSkeleton from '../../components/PageSkeleton';
 import { formatAttestation, governanceText } from './governance-r31';
 import CapabilitiesToggleAction from './CapabilitiesToggleAction';
@@ -189,23 +189,26 @@ export default function CapabilitiesMobileList({
                     onToggle={onToggle}
                     testId={`cap-mobile-toggle-${cap.key}`}
                   />
-                  <Popconfirm
-                    title={t('capabilities.delete.confirm')}
-                    okText={t('capabilities.delete.confirmOk')}
-                    cancelText={t('capabilities.cancel')}
-                    onConfirm={() => onRemove(cap)}
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined aria-hidden />}
+                    aria-label={t('capabilities.delete.aria', { key: cap.key })}
+                    data-testid={`cap-mobile-delete-${cap.key}`}
+                    onClick={(event) => {
+                      void dangerPopconfirm({
+                        title: t('capabilities.delete.confirm'),
+                        okText: t('capabilities.delete.confirmOk'),
+                        cancelText: t('capabilities.cancel'),
+                        event,
+                      }).then((confirmed) => {
+                        if (confirmed) onRemove(cap);
+                      });
+                    }}
                   >
-                    <Button
-                      type="link"
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined aria-hidden />}
-                      aria-label={t('capabilities.delete.aria', { key: cap.key })}
-                      data-testid={`cap-mobile-delete-${cap.key}`}
-                    >
-                      {t('capabilities.delete')}
-                    </Button>
-                  </Popconfirm>
+                    {t('capabilities.delete')}
+                  </Button>
                 </Space>
               </div>
             ) : null}

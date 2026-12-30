@@ -8,10 +8,11 @@
  * R31：全量档新增治理四列（owner / backer / versionPin / attestation）；
  * compact/narrow 仍走原白名单，列集合与 scroll.x 逐字不变。
  */
-import { Button, Popconfirm, Space, Tag } from 'antd';
+import { Button, Space, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import type { Capability, CapabilityAttestation } from '../../api/capabilities';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatAttestation, governanceText } from './governance-r31';
 import CapabilitiesToggleAction from './CapabilitiesToggleAction';
 import {
@@ -181,22 +182,25 @@ export function buildCapabilityColumns({
                   onToggle={onToggle}
                   testId={`cap-toggle-${row.key}`}
                 />
-                <Popconfirm
-                  title={t('capabilities.delete.confirm')}
-                  okText={t('capabilities.delete.confirmOk')}
-                  cancelText={t('capabilities.cancel')}
-                  onConfirm={() => onRemove(row)}
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined aria-hidden />}
+                  aria-label={t('capabilities.delete.aria', { key: row.key })}
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: t('capabilities.delete.confirm'),
+                      okText: t('capabilities.delete.confirmOk'),
+                      cancelText: t('capabilities.cancel'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) onRemove(row);
+                    });
+                  }}
                 >
-                  <Button
-                    type="link"
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined aria-hidden />}
-                    aria-label={t('capabilities.delete.aria', { key: row.key })}
-                  >
-                    {t('capabilities.delete')}
-                  </Button>
-                </Popconfirm>
+                  {t('capabilities.delete')}
+                </Button>
               </Space>
             ),
           },

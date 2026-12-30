@@ -7,7 +7,6 @@ import {
   Empty,
   Input,
   InputNumber,
-  Popconfirm,
   Segmented,
   Select,
   Space,
@@ -45,6 +44,7 @@ import {
 } from '../../api/mcpHub';
 import StateError from '../../components/StateError';
 import { copyText } from '../../utils/clipboard';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { showApiError } from '../../utils/error';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -2108,26 +2108,27 @@ export function McpHubProfilesPanel({
               canManage={canManage}
               tooltip={copy.readOnlyTooltip}
             >
-              <Popconfirm
-                title={copy.deleteConfirmTitle(row.slug)}
-                description={copy.deleteConfirmDesc}
-                okText={copy.deleteOk}
-                cancelText={copy.cancel}
-                okButtonProps={{ danger: true }}
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
                 disabled={!canManage}
-                onConfirm={() => void handleDelete(row)}
+                loading={deletingId === row.id}
+                data-testid={`mcp-hub-delete-btn-${row.slug}`}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: copy.deleteConfirmTitle(row.slug),
+                    description: copy.deleteConfirmDesc,
+                    okText: copy.deleteOk,
+                    cancelText: copy.cancel,
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleDelete(row);
+                  });
+                }}
               >
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={!canManage}
-                  loading={deletingId === row.id}
-                  data-testid={`mcp-hub-delete-btn-${row.slug}`}
-                >
-                  {copy.deleteAction}
-                </Button>
-              </Popconfirm>
+                {copy.deleteAction}
+              </Button>
             </AdminGatedControl>
           </Space>
         ),
@@ -2528,26 +2529,27 @@ export function McpHubProfilesPanel({
                       canManage={canManage}
                       tooltip={copy.readOnlyTooltip}
                     >
-                      <Popconfirm
-                        title={copy.deleteConfirmTitle(profile.slug)}
-                        description={copy.deleteConfirmDesc}
-                        okText={copy.deleteOk}
-                        cancelText={copy.cancel}
-                        okButtonProps={{ danger: true }}
+                      <Button
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
                         disabled={!canManage}
-                        onConfirm={() => void handleDelete(profile)}
+                        loading={deletingId === profile.id}
+                        data-testid={`mcp-hub-delete-btn-${profile.slug}`}
+                        onClick={(event) => {
+                          void dangerPopconfirm({
+                            title: copy.deleteConfirmTitle(profile.slug),
+                            description: copy.deleteConfirmDesc,
+                            okText: copy.deleteOk,
+                            cancelText: copy.cancel,
+                            event,
+                          }).then((confirmed) => {
+                            if (confirmed) void handleDelete(profile);
+                          });
+                        }}
                       >
-                        <Button
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined />}
-                          disabled={!canManage}
-                          loading={deletingId === profile.id}
-                          data-testid={`mcp-hub-delete-btn-${profile.slug}`}
-                        >
-                          {copy.deleteAction}
-                        </Button>
-                      </Popconfirm>
+                        {copy.deleteAction}
+                      </Button>
                     </AdminGatedControl>
                   </Space>
                 </div>

@@ -20,7 +20,6 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Switch,
@@ -55,6 +54,7 @@ import {
   hasOAuthEndpointConfig,
   type McpOAuthConfigSummary,
 } from '../../api/mcpOAuth';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -722,14 +722,12 @@ function buildServerColumns(args: ServerColumnsArgs) {
           <Tooltip title={t('mcpServers.actionEdit')}>
             <Button size="small" type="text" icon={<EditOutlined />} onClick={() => args.onOpenEdit(row)} />
           </Tooltip>
-          <Popconfirm
-            title={t('mcpServers.deleteConfirm')}
-            onConfirm={() => args.onDelete(row)}
-            okText={t('common.confirm')}
-            cancelText={t('common.cancel')}
-          >
-            <Button size="small" type="text" danger icon={<DeleteOutlined />} loading={deletingId === row.id} />
-          </Popconfirm>
+          <Button size="small" type="text" danger icon={<DeleteOutlined />} loading={deletingId === row.id}
+            onClick={(event) => {
+              void dangerPopconfirm({ title: t('mcpServers.deleteConfirm'), okText: t('common.confirm'), cancelText: t('common.cancel'), event })
+                .then((confirmed) => confirmed && args.onDelete(row));
+            }}
+          />
         </Space>
       ),
     },
