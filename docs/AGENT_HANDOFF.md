@@ -1,3 +1,23 @@
+## 本次交接（2026-12-30 · Wave 96 · R110 统一任务状态键 / 进度展示模型 / 卡住看门狗 / R109 全量回归）
+
+- **编排**：R109 收口后 lead 立 Round 110（X1–X4 并行）；三批提交 `ad94258b8`（X1）、`2560461ea`（X2）、`23ced014c`（X3）；X4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `23ced014c`。
+
+- **X1 统一任务状态映射与轮询判据（3 文件，`ad94258b8`，级别 2）**：新 `lib/task-status-model.ts`（12 个已知后端/显示态→统一状态键；未知/非字符串/原型键一律 `'unknown'` fail-closed；终态判定与 `taskDetailNeedsStatusPoll` 终态 false、非终态与未知 true；统一 badge/color 呈现），接 `TaskListPage.tsx` 的 `STATUS_CONFIG` 走共享 `buildTaskListStatusPresentation`，既有 4 态 badge/label/color 语义完全不变。红（回退 TaskListPage）1 failed/42 passed → 还原 1 file/43 passed；相邻回归 `task-list-columns + task-list-defects` 3 files/60 passed；web tsc 0、lint:i18n 0、size-caps 非豁免 0、leak-check 0。
+
+- **X2 进度展示纯函数模型（2 新文件，`2560461ea`，零既有改动）**：`lib/task-progress-model.ts` + 14 例。`clampTaskProgress`（0–100 整数截断、非法回退默认）；`softDisplayProgressForSubtask`（展示永不写回、以 stored 为地板、仅 executing/in_progress/running/active 按 startedAt→updatedAt→createdAt 锚点渐近逼近 softCap=99、排队/暂停不爬升、终态成功 100/失败与取消保留 stored、非法 stored fail-closed→invalid-input）；`formatProgress`（未完成按精度严格封顶 <100，如 99.9%/99%，仅 terminal-success 显示 100%）；`progressBreakdown`；`isTerminalProgressStatus`。mutation A 去未完成 <100 封顶 2 failed/12、mutation B display 写回 stored 2 failed/12 → `cmp` 还原 14 passed；web tsc 0、eslint 0、lint:i18n 0（9576↔12042）、size-caps 0、leak-check 0。
+
+- **X3 卡住看门狗可控时钟模型（2 新文件，`23ced014c`，可控时钟无真实定时器）**：`lib/stall-watchdog.ts` + 14 例。`createStallWatchdog` / `sanitizeStallThresholds` / `armStallWatchdog` / `noteStallProgress` / `disarmStallWatchdog` / `stopStallWatchdog` / `evaluateStallWatchdog` / `nextStallCheckDelayMs`；默认 `idleMs=15min`、`timeoutMs=4h`、`maxTimerDelayMs=2^31-1`、`minCheckDelayMs=250`、`maxPendingApprovalIds=5`；状态冻结不可变。覆盖 idle/timeout 分级、touch 重置、disarm/stop 后不再触发且 stop 终态不可复活、旧 `executionId` 迟到事件忽略（含 approval-wait）、`approval-wait` 不刷新进展时间且豁免真卡住、`approval-resume` 清豁免、非法/逆序阈值 fail-closed、超远到期分段等待。**自修真实 bug**：`pendingApprovalCount` 初版在 `ids.push` 后才判 `isNewApproval` 致长列表计数封顶 5 → 改 push 前判定，9 条计数正确为 9。mutation A 去 `executionId` 校验 2 failed/12、mutation B 去审批豁免 2 failed/12 → 还原 14 passed；web tsc 0、`vitest src/lib` 10 files/202 passed、eslint 0、lint:i18n 0、size-caps 0、leak-check 0。
+
+- **X4 R109 全量回归验收（级别 4，0 源码改动）**：web/api build 0、`check-real-e2e-preflight.mjs` OK（3133 inputs ≤ dist/main.js、403/403 迁移编译）；selftest 25/25；默认 216/0/0 info=372（Delta +0/+0/+0）、narrow 108/0/0 info=100（Delta info -272）、extended 482/0/0 info=900（Delta info +528）、SCROLL_SWEEP 216/0/0 info=372（Delta +0/+0/+0），每口径 diff EXIT 0、`新增/上升 (0)`、基线未重签；真栈 Playwright **7 passed (38.7s)**，api=145 pageErrors=0 consoleErrors=1（既有窄豁免 `GET /api/tasks/t-1001→400`）consoleWarnings=0；隔离库 `autoflow_ux_e2e_r110_x4` 已 DROP、3107/5179 无残留。时序说明：build 与五口径反映启动时的干净 HEAD `8b314e068`；真栈 e2e 走 vite dev、期间含并行 R110 在途文件仍 7/7 全绿。
+
+- **lead 全量 R6**：web tsc 0；vitest `task-status-model + task-progress-model + stall-watchdog` **3 files/71 passed**；lint:i18n 0（9576 静态键 ↔ zh/en 12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；`check-docs` 10/10；ref-leak-check 0；工作树干净。
+
+- **不变量（沿用）**：**F-41：HTTP 500 不重试**（仅幂等 GET 429/502/503/504 有界重试）；`api/client.ts` 顶层 reject 形态（R100-N4）不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈 e2e 前置 `npm run build` + `check-real-e2e-preflight.mjs`（3133 输入 / 403 迁移），从 `apps/admin-web` cwd 跑 Playwright，隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
+
+- **未结项（如实）**：X1 未跑真浏览器/ui-audit/真栈 e2e，仅接 TaskListPage 一处（`ExecutionsTab` STATUS_LABEL 未迁），`unknown` 采中性 default 呈现无独立文案；X2 未接生产 UI/状态写路径，未跑真浏览器/ui-audit/真栈 e2e；X3 未接生产定时器/轮询调用点，未跑真浏览器/ui-audit/真栈 e2e（模型本身不设 `setTimeout`、无泄漏）；X4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+
+- **下轮 Round 111（Y1–Y4，见 `docs/plan/rounds/AUTONOMY-STATE.md`）**：统一状态键扩到 ExecutionsTab/AgentSessionsPage · 进度模型接 1 处真实 UI（先核查真实数据源，无则 hand_back）· 卡住看门狗接真实轮询/诊断路径（受控注入定时器、stop/disarm 清理）· R110 五口径与真栈 7 passed 回归。
+
 ## 本次交接（2026-12-30 · Wave 95 · R109 不可撤销确认防误触扩面 / 表单无障碍扩面 / TaskForm 三态未保存 / 任务进度对照）
 
 - **编排**：R108 收口后 lead 立 Round 109（W1–W4 并行）；两批提交 `19330d9f3`（W1）、`8b314e068`（W2+W3 共用 TaskFormPage）；W4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `8b314e068`。
