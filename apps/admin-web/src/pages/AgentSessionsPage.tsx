@@ -56,6 +56,15 @@ import { showApiError } from '../utils/error';
 // `<Modal>` 仍用 antd 组件，两者并存是本仓既有写法，见 SopsPage.tsx:11/26）
 import { confirmDanger } from '../utils/confirmDanger';
 import { buildUserDenialFeedback, shouldAutoRetryAfterUserDenial } from '../utils/userDenialFeedback';
+// R114-B2：审批取消的半取消态桥接（cancelRequested 单调闸门 + 三档引导）
+import {
+  applyApprovalHalfCancelEvent,
+  approvalStatusToHalfCancelEvent,
+  halfCancelApprovalTier,
+  halfCancelApprovalTierText,
+  startHalfCancelApprovalGuard,
+} from './agent-sessions/halfCancelApprovalFeedback';
+import type { HalfCancelState } from '../lib/half-cancel-state';
 // WEB-4：审批行的入参结构化视图（只读键值列表，长值可折叠）
 import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
@@ -304,6 +313,9 @@ export default function AgentSessionsPage() {
   // （否则 memo 形同虚设）；用 ref 转发，列内点击始终走最新实现。
   const selectSessionRef = useRef(selectSession);
   selectSessionRef.current = selectSession;
+  // R114-B2：用户取消批准确认后的半取消态闸门（approvalKey → 冻结状态）。
+  // 单调 cancelRequested 一旦置位，轮询到的迟到 granted/consumed 只记证据与三档引导，绝不复活。
+  const halfCancelGuardsRef = useRef<Map<string, HalfCancelState>>(new Map());
 
   // B-14：silent 轮询不闪 loading（对齐 SopsPage 同款处理）
   //
@@ -393,6 +405,43 @@ export default function AgentSessionsPage() {
     }, 15_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  // R114-B2：取消批准后由真实审批单状态翻转驱动的迟到事件对账。
+  // granted/consumed = 迟到已创建（submitted）；denied/expired/aborted/revoked = 确认无副作用（not-submitted）；
+  // cancelRequested 单调闸门保证 continueAllowed 恒 false，且不触发任何自动重试。
+  useEffect(() => {
+    const guards = halfCancelGuardsRef.current;
+    if (guards.size === 0 || !approvals) return;
+    const tierLabels = {
+      submitted: t('agents.approval.halfCancelSubmitted'),
+      uncertain: t('agents.approval.halfCancelUncertain'),
+      notSubmitted: t('agents.approval.halfCancelNotSubmitted'),
+    };
+    for (const a of approvals) {
+      const state = guards.get(a.approvalKey);
+      if (!state) continue;
+      const event = approvalStatusToHalfCancelEvent(state, a.approvalKey, a.status);
+      if (!event) continue;
+      const decision = applyApprovalHalfCancelEvent(state, event);
+      if (!decision.changed) continue;
+      guards.set(a.approvalKey, decision.state);
+      if (shouldAutoRetryAfterUserDenial()) continue;
+      const feedback = buildUserDenialFeedback({
+        action: a.toolName,
+        labels: {
+          deniedByUser: t('agents.approval.deniedByUser'),
+          noSideEffect: t('agents.approval.deniedNoSideEffect'),
+          doNotAutoRetry: t('agents.approval.deniedDoNotAutoRetry'),
+          reasonPrefix: t('agents.approval.deniedReasonPrefix'),
+        },
+      });
+      message.info(
+        `${feedback.text} ${halfCancelApprovalTierText(halfCancelApprovalTier(decision.state), tierLabels)}`,
+        4,
+      );
+      if (decision.state.createSettled) guards.delete(a.approvalKey);
+    }
+  }, [approvals, t]);
 
   /**
    * R6：积压视图的低频 ids 探测（15s 拍零请求之后的产品化补位）。
@@ -565,6 +614,10 @@ export default function AgentSessionsPage() {
       // R113-A3：用户取消批准 = 明确拒绝，输出固定归因语 +「未执行/未删除」与「不要自动重试」；
       // 不调 grant/deny/resume，也不安排任何自动重试。
       if (shouldAutoRetryAfterUserDenial()) return;
+      // R114-B2：置位单调 cancelRequested 闸门；后续同一 operationId 的迟到
+      // 创建/完成事件只更新证据与三档引导，不复活旧操作、不自动重试。
+      const guard = startHalfCancelApprovalGuard(a.approvalKey);
+      if (guard) halfCancelGuardsRef.current.set(guard.operationId, guard.decision.state);
       const feedback = buildUserDenialFeedback({
         action: a.toolName,
         labels: {
@@ -574,7 +627,14 @@ export default function AgentSessionsPage() {
           reasonPrefix: t('agents.approval.deniedReasonPrefix'),
         },
       });
-      message.info(feedback.text, 4);
+      const tierText = guard
+        ? halfCancelApprovalTierText(halfCancelApprovalTier(guard.decision.state), {
+            submitted: t('agents.approval.halfCancelSubmitted'),
+            uncertain: t('agents.approval.halfCancelUncertain'),
+            notSubmitted: t('agents.approval.halfCancelNotSubmitted'),
+          })
+        : '';
+      message.info(tierText ? `${feedback.text} ${tierText}` : feedback.text, 4);
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 
