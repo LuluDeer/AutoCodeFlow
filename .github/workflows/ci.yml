@@ -30,7 +30,7 @@ on:
 # `pull_request` run，一个已 success、另一个仍 queued）——两个 run 的 ref 不同，
 # 于是落进**不同的 concurrency group**，互不取消 ⇒ 同一个 commit 完整 CI 跑两遍。
 #
-# 本仓 CI 有 60+ 个 job（admin-api-test 四分片 + e2e-full + desktop 多平台出包），
+# 本仓 CI 有近 60 个 job（admin-api-test 四分片 + e2e 全链三分片 + desktop 多平台出包），
 # 单遍墙钟 15~20 分钟：多跑一遍不是在队列里「多插队」，而是**整整多占一轮**
 # ——9 个 dependabot PR 就是 9 轮，实测排队 6 小时以上。
 #
@@ -641,7 +641,7 @@ jobs:
       AI_PROVIDER: disabled
       # TTFV e2e（business_confirmed / funnel_listener / ttfv_journey）需要
       # 稳定匿名 id：SEC_SECRETS_KEY 是 32B hex 固定 fixture（非生产密钥），
-      # 与 e2e-full job 同值。缺省时 deriveAnonymousId 返回 null，测试按设计
+      # 与 e2e-full-chain（原 e2e-full）job 同值。缺省时 deriveAnonymousId 返回 null，测试按设计
       # 显式失败而不是静默跳过。
       SEC_SECRETS_KEY: 4a6b8c0d2e1f3a5b7c9d0e2f4a6b8c0d2e1f3a5b7c9d0e2f4a6b8c0d2e1f3a5b
     steps:
@@ -3503,10 +3503,131 @@ jobs:
   # 同一入口）；PG/Redis 由 services 提供后走 SKIP_DOCKER=1 分支复用。
   # 防抖要点（详见脚本头注）：每次全新库消除种子残留、登录/全局节流放大
   # 防级联 429（W-22 同根）、回调密钥两端显式同值、执行器注册 online 显式等待。
-  e2e-full:
+  # ── 2026-12-31 CI 提速：原 `e2e-full` 单 job（10.3~12.6m；且 chromium 安装偶发 8m04s）拆 3 个并行 job ──
+  # 实测（run 52817527332，90 job 全绿那轮 e2e-full 排队 7m54s + 运行 19m52s）原单 job 串行：
+  # Live integration specs（89~127s，不需要浏览器）→ Install chromium（正常 32~45s / 偶发 484s）
+  # → Agent journeys（93~115s）→ 48-case 全链（319~402s）。拆分后：
+  # · e2e-live-integration：三份 live spec + 独立 PG/Redis，只需 admin-api 一棵依赖（~2.5m）；
+  # · e2e-agent-journeys：admin-web 独立构建 + preview 的离线 journey，不依赖 PG/Redis 与 python（~4m）；
+  # · e2e-full-chain：52 例全链（三棵 npm 依赖 + python + PG/Redis）+ 失败产物上传（~8~10m）；
+  # 三个 job 的 if / needs / services 端口与原 e2e-full 完全同口径；chromium 缓存 key 绑
+  # admin-web 的 @playwright/test 版本（与 admin-web-browser-e2e 同口径）。
+
+  e2e-live-integration:
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 15
+    if: (needs.changes.outputs.e2e == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    services:
+      postgres:
+        image: ${{ github.run_attempt == '1' && 'docker.io' || 'public.ecr.aws/docker' }}/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        env:
+          POSTGRES_USER: autoflow
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: autoflow_test
+        ports: ['15432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: ${{ github.run_attempt == '1' && 'docker.io' || 'public.ecr.aws/docker' }}/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        ports: ['16379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-api/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-api
+      # LIVE-SPECS-WIRED：三份「给隔离端口才跑」的级别 3 集成 spec 此前
+      # 在 CI 与任何可达 script 里都没有门控 env ⇒ Jest 永远 skipped 却报绿。
+      # 复用本 job 已有的隔离映射端口（PG 15432 / Redis 16379，均非宿主默认口），
+      # 真迁移两张测试库后跑三份 spec；断言的是真实落库/队列副作用，不是 mock。
+      - name: Live integration specs on isolated PG/Redis
+        working-directory: apps/admin-api
+        env:
+          SOP_CANCEL_TEST_PG_PORT: '15432'
+          SOP_CANCEL_TEST_PG_DB: autoflow_r289
+          SOP_ADMIN_TEST_PG_PORT: '15432'
+          SOP_ADMIN_TEST_PG_DB: autoflow_sop_admin_test
+          AGENT_RESUME_TEST_REDIS_PORT: '16379'
+          DB_HOST: localhost
+          DB_PORT: '15432'
+          DB_USERNAME: autoflow
+          DB_PASSWORD: test
+        run: |
+          node -e 'const {Client}=require("pg");(async()=>{const c=new Client({host:"localhost",port:15432,user:"autoflow",password:"test",database:"autoflow_test"});await c.connect();for(const db of ["autoflow_r289","autoflow_sop_admin_test"]){try{await c.query(`CREATE DATABASE ${db}`)}catch(e){if(e.code!=="42P04")throw e}}await c.end()})().catch(e=>{console.error(e);process.exit(1)})'
+          for db in autoflow_r289 autoflow_sop_admin_test; do
+            DB_DATABASE="$db" npm run migration:run
+          done
+          npx --node-options="--experimental-vm-modules" jest --runInBand --runTestsByPath \
+            src/modules/agent/runtime/__tests__/agent-resume-bullmq.spec.ts \
+            src/modules/sop/__tests__/sop-assignment-cancel.integration.spec.ts \
+            src/modules/sop/__tests__/sop-admin-pull.integration.spec.ts
+
+  e2e-agent-journeys:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: (needs.changes.outputs.e2e == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-web/package-lock.json
+      - run: npm ci
+        working-directory: apps/admin-web
+      # actions/cache 的 key 必须绑 **Playwright 版本**：升级 @playwright/test 时
+      # 浏览器二进制随版本变，沿用旧缓存会得到「版本对不上」的隐性漂移（同 admin-web-browser-e2e）。
+      - name: Resolve Playwright version for cache key
+        id: playwright-version
+        working-directory: apps/admin-web
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+      # runner 镜像自带的 google-chrome apt 源（dl.google.com）偶发 Hash Sum
+      # mismatch，会让 --with-deps 的 apt-get update 整体失败（2026-09-10
+      # 连续三轮实爆）。安装前禁用该源——playwright 系统依赖不含 chrome 本体。
+      # 源文件在新镜像上是 deb822 格式的 google-chrome.sources（非 .list），
+      # 通配删除两种命名。
+      - name: Install chromium (+ system deps)
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
+                     /etc/apt/sources.list.d/google-chrome.sources
+          npx playwright install --with-deps chromium
+        working-directory: apps/admin-web
+      - name: Agent session browser journeys (production bundle, offline API)
+        run: npm run test:e2e:agent
+        working-directory: apps/admin-web
+      - name: Upload agent journey artifacts (failure)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-agent-artifacts
+          path: apps/admin-web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-full-chain:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     if: (needs.changes.outputs.e2e == 'true') && ((github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'))
     services:
       postgres:
@@ -3557,31 +3678,19 @@ jobs:
         working-directory: apps/executor-node
       - run: npm ci
         working-directory: apps/admin-web
-      # LIVE-SPECS-WIRED：三份「给隔离端口才跑」的级别 3 集成 spec 此前
-      # 在 CI 与任何可达 script 里都没有门控 env ⇒ Jest 永远 skipped 却报绿。
-      # 复用本 job 已有的隔离映射端口（PG 15432 / Redis 16379，均非宿主默认口），
-      # 真迁移两张测试库后跑三份 spec；断言的是真实落库/队列副作用，不是 mock。
-      - name: Live integration specs on isolated PG/Redis
-        working-directory: apps/admin-api
-        env:
-          SOP_CANCEL_TEST_PG_PORT: '15432'
-          SOP_CANCEL_TEST_PG_DB: autoflow_r289
-          SOP_ADMIN_TEST_PG_PORT: '15432'
-          SOP_ADMIN_TEST_PG_DB: autoflow_sop_admin_test
-          AGENT_RESUME_TEST_REDIS_PORT: '16379'
-          DB_HOST: localhost
-          DB_PORT: '15432'
-          DB_USERNAME: autoflow
-          DB_PASSWORD: test
-        run: |
-          node -e 'const {Client}=require("pg");(async()=>{const c=new Client({host:"localhost",port:15432,user:"autoflow",password:"test",database:"autoflow_test"});await c.connect();for(const db of ["autoflow_r289","autoflow_sop_admin_test"]){try{await c.query(`CREATE DATABASE ${db}`)}catch(e){if(e.code!=="42P04")throw e}}await c.end()})().catch(e=>{console.error(e);process.exit(1)})'
-          for db in autoflow_r289 autoflow_sop_admin_test; do
-            DB_DATABASE="$db" npm run migration:run
-          done
-          npx --node-options="--experimental-vm-modules" jest --runInBand --runTestsByPath \
-            src/modules/agent/runtime/__tests__/agent-resume-bullmq.spec.ts \
-            src/modules/sop/__tests__/sop-assignment-cancel.integration.spec.ts \
-            src/modules/sop/__tests__/sop-admin-pull.integration.spec.ts
+      # actions/cache 的 key 必须绑 **Playwright 版本**：升级 @playwright/test 时
+      # 浏览器二进制随版本变，沿用旧缓存会得到「版本对不上」的隐性漂移（同 admin-web-browser-e2e）。
+      - name: Resolve Playwright version for cache key
+        id: playwright-version
+        working-directory: apps/admin-web
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
       # runner 镜像自带的 google-chrome apt 源（dl.google.com）偶发 Hash Sum
       # mismatch，会让 --with-deps 的 apt-get update 整体失败（2026-09-10
       # 连续三轮实爆）。安装前禁用该源——playwright 系统依赖不含 chrome 本体。
@@ -3592,9 +3701,6 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
                      /etc/apt/sources.list.d/google-chrome.sources
           npx playwright install --with-deps chromium
-        working-directory: apps/admin-web
-      - name: Agent session browser journeys (production bundle, offline API)
-        run: npm run test:e2e:agent
         working-directory: apps/admin-web
       - name: Run 48-case full-chain e2e
         run: bash scripts/e2e-full.sh
