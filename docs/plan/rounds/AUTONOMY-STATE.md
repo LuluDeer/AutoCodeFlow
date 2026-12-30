@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R105 / Wave 91 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R106 / Wave 92 收口 · 交接版 · ≤50 行）
 
-**基线**：cd8807552（develop）· 代码工作树干净 · 未 push · R79–R105 累计 121 个提交（自 df5772ebd 起）。
+**基线**：27ec75092（develop）· 代码工作树干净 · 未 push · R79–R106 累计 123 个提交（自 df5772ebd 起）。
 
-## Round 79–105（已提交，摘要）
+## Round 79–106（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -30,17 +30,18 @@
 - R103 Wave 89：页签按项目隔离（`/projects/<id>`）· **lead 修 first-restore 告警条回归（5 例既有测试；`vitest run workbench` 108/971）** · 不可变 WorkspaceScope 模型（27 例）· Popconfirm 16 处（145→129）· 真栈 7 passed（37.7s）。
 - R104 Wave 90：WorkspaceScope 接会话切换/恢复（fail-closed）· Popconfirm 第三批 13 处（129→116，调用点 24→37）· 五口径 216/108/482/216 全 0/0 + 真栈 7 passed（40.2s）· 大列表/键盘无障碍对照（17 范式）。
 - R105 Wave 91：列表滚动锚点记忆接 EmployeeListPage（查询变化 fail-closed、卸载 cleanup 不降级）· `list-selection.ts` Shift/across/混选收窄纯模型（23 例）· `WorkbenchTabStrip` aria-orientation+typeahead+焦点来源（workbench 110/986）· 剩余 8 处 Modal.confirm 迁入 confirmDanger（生产 23→16）。
-- R105 lead R6：web tsc 0；vitest 5 files/43 passed；lint:i18n 0；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**（复验 S3 期间被并行 TS 错阻断的构建）；check-docs 10/10；leak-check 仅既有标识符子串误报。
-- PLAN-CLAIMS 压缩迁移 1790000000090 / 0041 两行（原文逐字归档）并加 Wave 91 后 183519B；AGENT_HANDOFF 新增 Wave 91 段后 121691B / 313 行。
+- R106 Wave 92：`list-selection.ts` 接 TaskListPage（Shift/additive/across 全选筛选集/混选收窄）· 表格行键盘导航（roving tabindex/箭头/Home/End/Space/aria-selected）· 删除后焦点就近回落模型接 EmployeeListPage · 五口径全 0/0 + 真栈 7 passed（39.5s）。
+- R106 lead R6：web tsc 0；vitest 4 files/36 passed（另 task-list 14 files/119、T3 7 files/61）；lint:i18n 0（9574↔12040）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
+- PLAN-CLAIMS 压缩迁移 Wave 90 / 91 两行（原文逐字归档）并加 Wave 92 后 182461B；AGENT_HANDOFF 新增 Wave 92 段后 128950B / 334 行。
 ## 未结项（如实）
-- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- S1 排序表头未接（`sortKey` 固定 `'default'`）、滚动监听未节流，未跑真浏览器/ui-audit/真栈 e2e；S2 纯模型未接组件/表格（→T1）；S3 未跑真机点击/真 Electron/五口径全量；S4 级别 2，余 16 处 `Modal.confirm` + 116 处 `Popconfirm`；R1 `channel` 表面常量/`turn` 前端派生/`sessionIds` 只绑定当次目标会话；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真 Electron/CI 复现未做。
-## 下轮第一步（Round 106 · 待派发）
+- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
+- T1 页面级 `partialCount` 恒 0（`applies=()=>true`，hook 层已测）、`listAll` 仅新测 mock 触发；T2 仅 TaskListPage 一页、指针来源 onMouseDown（触屏/程序化 focus 默认 keyboard）、`aria-selected` 在 `tr[role=row]`；T3 只接 EmployeeListPage（`EmployeeMobileList` 未接）；T4 真机点击/真 Electron/其余 20+ real-stack/CI 复现未做；余 16 处 Modal.confirm + 116 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+## 下轮第一步（Round 107 · 已立项 U1–U4）
 | 片 | 目标 |
 |---|---|
-| T1 | `list-selection.ts` 接 1 个真实列表页（优先 TaskListPage）：Shift 范围、additive、`across` 全选筛选集、混选收窄与部分计数、动作翻转（不削弱批量确认/撤销） |
-| T2 | 表格行键盘可访问性：选 1 个列表页加 `role=listbox/option` 或 roving tabindex + 箭头/Home/End + Space 选中 + `aria-selected`（与既有按钮/选择不冲突） |
-| T3 | 删除后焦点就近回落统一模型 + 接 1 处真实列表删除路径（容器 fail-closed 兜底） |
-| T4 | R105 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归，有真缺陷则修或 hand_back |
+| U1 | `list-scroll-anchor` 接第二个列表页（TaskListPage 或 AgentSessionsPage）：滚动位置/锚点记忆、查询变化失效、返回恢复 |
+| U2 | 行键盘导航扩到第二个列表页（EmployeeListPage 或 AgentSessionsPage）：roving tabindex + 箭头/Home/End + Space/Enter 选中 + `aria-selected` |
+| U3 | 高危 `Popconfirm` 第四批收敛：再迁 ≥12 处高危删除/撤销/停用至 `dangerPopconfirm`（余 116） |
+| U4 | 参考库对照（只读，新主题）：表单校验与错误呈现 / 脏态与保存草稿 / 危险输入确认 → `opensource/notes/r107-form-validation-patterns.md` |
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
