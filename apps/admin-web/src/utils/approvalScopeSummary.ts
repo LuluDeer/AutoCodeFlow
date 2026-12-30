@@ -50,6 +50,7 @@ export function sanitizeApprovalScopeText(value: unknown, maxChars: number): str
   if (typeof value !== 'string') return null;
   if (!Number.isFinite(maxChars) || maxChars <= 0) return null;
   const cleaned = value
+    // eslint-disable-next-line no-control-regex -- 净化控制字符是归一目的
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

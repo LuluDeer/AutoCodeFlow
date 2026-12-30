@@ -155,6 +155,7 @@ describe('userDenialFeedback 纯函数模型', () => {
     });
     expect(f.reason).not.toBeNull();
     expect(f.reason!.length).toBeLessThanOrEqual(200);
+    // eslint-disable-next-line no-control-regex -- 断言归一后不得残留控制字符
     expect(f.reason).not.toMatch(/[\u0000-\u001f]/);
     expect(f.text).toContain('原因：');
     const empty = buildUserDenialFeedback({ action: '', reason: '  \n ', labels });

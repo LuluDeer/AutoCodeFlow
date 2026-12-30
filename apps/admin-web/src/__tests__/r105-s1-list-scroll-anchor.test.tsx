@@ -18,7 +18,9 @@ vi.mock('../api/employees', () => ({
 const STORAGE_KEY = 'acf.list-scroll-anchor.v1:employee-list';
 const ROW_HEIGHT = 64;
 let topShift = 0;
-const scrollTo = vi.fn((_x: number, y: number) => { scrollY = y; });
+const scrollTo = vi.fn((_x: number, y: number) => {
+  Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: y });
+});
 
 function makeEmployee(index: number): Employee {
   const now = '2026-12-08T08:00:00.000Z';

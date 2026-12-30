@@ -105,7 +105,7 @@ export default function TaskDetailUnsavedGuard({
       return;
     }
     void flightRef.current.runExclusive(async () => {
-      let ok = false;
+      let ok: boolean;
       try {
         ok = (await onSaveAndLeave?.()) === true;
       } catch {

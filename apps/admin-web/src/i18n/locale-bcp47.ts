@@ -34,7 +34,8 @@ export function documentLangFor(value: unknown): string {
 }
 
 /** Both supported UI languages are LTR; unknown tags fail closed to 'ltr'. */
-export function documentDirectionFor(_value: unknown): DocumentDirection {
+export function documentDirectionFor(value: unknown): DocumentDirection {
+  void value;
   return 'ltr';
 }
 
