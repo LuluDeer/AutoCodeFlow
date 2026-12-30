@@ -3,6 +3,7 @@
  *
  * ── 快捷键面 ────────────────────────────────────────────────────────────────
  *   ?（Shift+/）       切换快捷键速查 Modal（onToggleHelp，Esc 关闭由 Modal 承担）
+ *   ⌘/ / Ctrl+/        切换同一个单实例速查 Modal（R89-C2；输入态不触发，其它弹层打开时让路）
  *   g w / g i / g s    跳转 工作台 / 待办收件箱 / SOP（仅管理员）
  *   g t / g d / g o    跳转 任务列表 / 仪表盘 / 编排图（仅管理员）
  *   g f / g m          跳转 产物库 / 数字员工（仅管理员）
@@ -139,6 +140,24 @@ export function useGlobalHotkeys({
     const onKeyDown = (e: KeyboardEvent) => {
       // 连发（按住不放）不触发——与 CommandPalette 的 e.repeat 守卫同口径
       if (e.repeat) return;
+      // R89-C2：Mod + /（macOS ⌘/，Win/Linux Ctrl+/）切换同一单实例速查弹窗。
+      // 输入态不触发；任一全局弹层（⌘K 面板 / 速查 Modal）打开时让路（避免叠两个）。
+      const isModSlash =
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key === '/';
+      if (isModSlash) {
+        if (isEditableTarget(e.target)) return;
+        if (isOverlayOpen()) {
+          if (pendingRef.current) resetPending();
+          return;
+        }
+        e.preventDefault();
+        resetPending();
+        onToggleHelp();
+        return;
+      }
       // Ctrl/⌘/Alt 组合键让路（⌘K 由 CommandPalette/MainLayout 自行处理；若已在 g 待定态一并复位）
       if (e.ctrlKey || e.metaKey || e.altKey) {
         if (pendingRef.current) resetPending();

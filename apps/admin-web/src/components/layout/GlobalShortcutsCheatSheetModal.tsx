@@ -36,6 +36,7 @@ import {
 import { useInRouterContext, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { isMacPlatform } from '../../layouts/shortcut-hint';
+import { filterShortcuts } from './shortcutSearch';
 import '../workbench/workbench-power-wave56.css';
 
 export type CheatSheetSectionId =
@@ -131,7 +132,18 @@ export const GLOBAL_CHEAT_SHEET_SHORTCUTS: readonly CheatSheetShortcutItem[] = [
     macKeys: ['?'],
     winKeys: ['?'],
     label: { zh: '打开快捷键速查表', en: 'Open keyboard shortcuts' },
-    keywords: ['help', 'shortcuts', 'cheatsheet', '帮助', '快捷键'],
+    keywords: [
+      'help',
+      'shortcuts',
+      'cheatsheet',
+      '帮助',
+      '快捷键',
+      'mod+/',
+      'mod + /',
+      'ctrl+/',
+      '⌘/',
+      '⌘ /',
+    ],
   },
   {
     id: 'goto-workbench',
@@ -699,6 +711,26 @@ function GlobalShortcutsCheatSheetInner({
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.defaultPrevented) return;
       if (event.isComposing || event.keyCode === 229) return;
+
+      // R89-C2：Mod + /（macOS ⌘/，Win/Linux Ctrl+/）开同一单实例弹窗；输入态不触发。
+      const isModSlash =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === '/';
+      if (isModSlash) {
+        if (
+          isEditableKeyboardTarget(event.target) ||
+          isEditableKeyboardTarget(document.activeElement)
+        ) {
+          return;
+        }
+        if (isOpen) return;
+        event.preventDefault();
+        setOpen(true);
+        return;
+      }
+
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isOpen) return;
 
@@ -796,6 +828,13 @@ function GlobalShortcutsCheatSheetInner({
       ...CHEAT_SHEET_SECTIONS.filter((s) => s.id !== activeSectionId),
     ];
 
+    const matchedIds =
+      query.length > 0
+        ? new Set(
+            filterShortcuts(searchQuery, visibleShortcuts).map((item) => item.id),
+          )
+        : null;
+
     return orderedMeta
       .map((meta) => {
         const sectionTitle = isZh ? meta.title.zh : meta.title.en;
@@ -807,18 +846,7 @@ function GlobalShortcutsCheatSheetInner({
         const items = visibleShortcuts.filter((item) => {
           if (item.sectionId !== meta.id) return false;
           if (!query || sectionMatches) return true;
-          const keys = isMac ? item.macKeys : item.winKeys;
-          const haystack = [
-            item.label.en,
-            item.label.zh,
-            item.description?.en ?? '',
-            item.description?.zh ?? '',
-            ...keys,
-            ...(item.keywords ?? []),
-          ]
-            .join(' ')
-            .toLowerCase();
-          return haystack.includes(query);
+          return matchedIds?.has(item.id) ?? false;
         });
 
         return {
@@ -829,7 +857,7 @@ function GlobalShortcutsCheatSheetInner({
         };
       })
       .filter((section) => section.items.length > 0);
-  }, [activeSectionId, isMac, isZh, searchQuery, visibleShortcuts]);
+  }, [activeSectionId, isZh, searchQuery, visibleShortcuts]);
 
   const totalVisibleCount = visibleShortcuts.length;
   const shownCount = useMemo(
