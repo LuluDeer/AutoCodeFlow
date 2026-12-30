@@ -1,3 +1,24 @@
+## 本次交接（2026-12-30 · Wave 98 · R112 终态快照 / 批量恢复进度 / 取消重试语义对照 / R111 全量回归）
+
+- **编排**：R111 收口后 lead 立 Round 112（Z1–Z4 并行）；两批提交 `5d05a5934`（Z1）、`cf9468cd2`（Z2）；Z3 只读笔记、Z4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `cf9468cd2`。
+
+- **Z1 终态快照 4 秒保留与接线（5 文件，`5d05a5934`，级别 2）**：新 `lib/terminal-snapshot.ts`（4000ms 保留、可控时钟、成功/失败终态快照、首次捕获不被轮询覆盖、新操作/未知状态/切换 executionId/clear 立即清除）+ 9 例单测；`components/AgentStepProgress.tsx` 接可选 `status`/`executionId`/`clock` 驱动终态快照段落（省略 `status` 时既有行为逐字不变、4s 后消失、卸载清 timer）；**`pages/agent-sessions/SessionDetailDrawer.tsx:428` 从既有事实传 `status={detail.status}`、`executionId={validId ?? undefined}`（不可得回退既有行为、不臆造），生产真正生效、无「已实现未接线」**；新 `__tests__/r112-z1-terminal-snapshot.test.tsx`（6 例真 antd DOM + fake timers，含抽屉接线用例证明终态 `data-terminal-status="succeeded"` 快照可见、3999ms 仍在、**4000ms 消失**、新操作恢复普通进度）。零新增语言键、不改后端写路径。mutation A retention 改 0 → 3 failed/6 passed；mutation B 回退 `AgentStepProgress` → 4 failed/2 passed；mutation D 回退 `SessionDetailDrawer` → 1 failed/6 passed；最终 2 files/16 passed；相邻回归 5 files/34 passed；本片 tsc/eslint/lint:i18n（9576↔12042）/size-caps/leak-check 全绿。
+
+- **Z2 批量恢复进度纯函数模型（2 新文件，`cf9468cd2`，按任务书不接生产 UI）**：`lib/bulk-resume-progress.ts` + 14 例英文标题单测。不可变模型：`operationId` 作用域隔离全写路径、启动前 `getBulkResumePreStartSummary` 先告知「已接纳 vs 已跳过」及计数、逐项 `queued→starting→terminal`、同阶段幂等补写、排除项/迟到事件不可覆盖已接纳进度、终态汇总与 close 后只读。mutation A 去 `operationId` 作用域 2 failed/11、mutation B 去幂等补写 2 failed/12 → 还原 14 passed；web tsc 0；`vitest src/lib` **12 files / 227 passed**；eslint 0；`lint:i18n` 0；size-caps 非豁免 0；leak-check 0。
+
+- **Z3 参考库对照（只读，主仓零改动，级别 1）**：`opensource/notes/r112-cancel-retry-semantics.md`（55 行 / 17 范式 / 10 切片候选，真名自检 0）。先核实我方已有基元不重造：`killExecution`（`task.controller.ts:1677`）+ `block-strategy-gate.ts:143-167` 先落 `CANCELLED` 再通知执行器；`api/client-retry.ts` + `lib/transient-retry-delay.ts`（仅幂等 GET 429/502/503/504 有界重试、AbortSignal 中止清定时器）；`stall-watchdog.ts` + `useStallWatchdogTimer.ts`（审批豁免、旧 executionId 拒收、卸载清 timer）。A 级：R12 `feedbackSubmissionJob.ts` `cancelRequested` 跨 RPC 半取消态防复活 + `ticketCreated` 分档「不要重复提交」；R6 `retry-budget.ts` 分离 `attemptsDispatched`/`attemptsCounted` + 有进展重置预算、R12 预算档位只放宽闸门不动退避曲线；R11 `PeriodicCancellationChecker` + `TaskCancelEvent` 协同级联取消（含监督者 monitor）；R15 `cancelSavedResumeStartup` 按 `resumeSource` 逐项归属撤销、`BotItemStaleCancelConfirm` 展示取消原因与「Nothing is deleted」；R9 `withUserDenialFeedback` 固定归因语 +「不要自动重试」；R6 `racePromiseWithAbortSignal` 统一竞速（224 文件共用）。我方核心差距：无结构化 `cancelled_by`/`reason` 贯穿执行器→账本→UI；无会话级「有进展续跑不耗尽预算」；长任务缺周期取消检查点与协同级联取消；半取消态副作用边界与用户拒绝归因语未统一 → R113-A1/A2/A3。
+
+- **Z4 R111 全量回归验收（级别 4，0 源码改动）**：web/api build 0、`check-real-e2e-preflight.mjs` OK（3133 inputs ≤ dist/main.js、403/403 迁移编译）；selftest 25/25；五口径默认 216/0/0 info=372、narrow 108/0/0 info=100、extended 482/0/0 info=900、SCROLL_SWEEP 216/0/0 info=372，每口径 diff EXIT 0、`新增/上升 (0)`、基线未重签；真栈 Playwright **7 passed (39.9s)**，api=152 pageErrors=0 consoleErrors=1（既有窄豁免 `GET /api/tasks/t-1001→400`）consoleWarnings=0；隔离库 `autoflow_ux_e2e_r112_z4` 已 DROP、3107/5179 无残留、`check:e2e-wiring` 16 份全接线。时序：build 与五口径反映干净 HEAD `b6bff5159`；真栈 e2e 走 vite dev，期间并行 R112 在途文件仍 7/7 全绿。
+
+- **lead 全量 R6**：web tsc 0；vitest `terminal-snapshot` + `r112-z1-terminal-snapshot` + `bulk-resume-progress` **3 files / 30 passed**；`lint:i18n` 0；`check-size-caps` 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；`check-docs` 10/10；`ref-leak-check` 0；工作树干净。
+
+- **不变量（必须保持）**：F-41 HTTP 500 不重试（GET 仅 429/502/503/504 有界重试）；`api/client.ts:509` 顶层 reject 形态 `{code,errorCode,params}`；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`first-restore` 不弹恢复告警但保持 `unvalidated`；触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径；`across` 选择在翻页/筛选变化时清空；ui-audit 基线默认口径 216/0/0。
+
+- **真栈 e2e 前置与环境坑**：先 `cd apps/admin-api && npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 构建输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑（仓库根会混用两份 `@playwright/test`）；隔离库用 `UX_E2E_DB_NAME=autoflow_ux_e2e_r<NN>*` + `node pg` 建/删库（本机无 psql/createdb），`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`。
+
+- **未结项（如实）**：Z1 级别 2 未跑真浏览器/ui-audit/真栈 e2e；Z2 按任务书未接生产 UI/批量操作组件，未跑真浏览器/ui-audit/真栈 e2e，模型不设定时器不启动 agent；Z3 级别 1 静态对照未跑参考库测试/真 Electron；Z4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 16 处 `Modal.confirm` + 102 处 `Popconfirm`；`size-caps` 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+
+- **下轮第一步（Round 113 · A1–A4 待 lead 立项）**：按 Z3 A 级候选落结构化 `cancelled_by`/`reason` 证据链、会话级有进展重试预算、周期取消检查点与用户拒绝归因语；并做 R112 五口径与真栈回归。
 ## 本次交接（2026-12-30 · Wave 97 · R111 统一状态键扩面 / 目标进度接真实 UI / 看门狗接真实定时器）
 
 - **编排**：R110 收口后 lead 立 Round 111（Y1–Y4 并行）；三批提交 `450c2077d`（Y1）、`353e4d180`（Y2）、`b6bff5159`（Y3）；Y4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `b6bff5159`。
