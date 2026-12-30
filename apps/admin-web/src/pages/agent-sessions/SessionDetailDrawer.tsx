@@ -425,7 +425,7 @@ export function SessionDetailDrawer({
               )}
             <AgentSessionOutcome session={detail} />
             {stalledOnly && detailState === 'ready' && (
-              <AgentStepProgress steps={steps} />
+              <AgentStepProgress steps={steps} status={detail.status} executionId={validId ?? undefined} />
             )}
             <Tabs
               activeKey={tab}
