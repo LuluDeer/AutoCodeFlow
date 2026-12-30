@@ -1142,6 +1142,37 @@ async function main() {
     );
     console.log(`[PASS] Dark + scrollSweep negative control: err=0, warn=0, info=0`);
 
+    // ── R118-F3：伪本地化 40% 文案膨胀正/负样本（不放宽任何探针规则）──────────
+    const { pseudoLocalizeText, buildPseudoLocalizeInitScript } = await import('./pseudo-localize.mjs');
+    const baseText = 'Apply changes';
+    const expandedText = pseudoLocalizeText(baseText, { expansion: 0.4 });
+    assert.ok(/[āēīōū]/.test(expandedText), 'pseudo-localization must mark accented characters');
+    assert.ok(expandedText.length >= baseText.length * 1.4, 'pseudo-localization must expand by >=40%');
+    assert.equal(pseudoLocalizeText(expandedText, { expansion: 0.4 }), expandedText, 'must be idempotent');
+    assert.equal(pseudoLocalizeText('{name}', { expansion: 0.4 }), '{name}', 'placeholders must stay intact');
+    assert.equal(pseudoLocalizeText('100%', { expansion: 0.4 }), '100%', 'pure numeric text must stay intact');
+    const pseudoPage = await context.newPage();
+    await pseudoPage.setContent(
+      '<html><body><button id="pseudo-btn" style="min-height:28px;padding:4px 8px">Apply changes</button></body></html>',
+    );
+    await pseudoPage.addScriptTag({ content: buildPseudoLocalizeInitScript({ expansion: 0.4 }) });
+    const pseudoStats = await pseudoPage.evaluate(() => window.__applyPseudoLocalization());
+    assert.ok(pseudoStats.nodes >= 1, 'browser script must expand at least one text node');
+    assert.ok(pseudoStats.ratio >= 1.4, `browser expansion ratio must be >=1.4, got ${pseudoStats.ratio}`);
+    assert.equal(await pseudoPage.locator('#pseudo-btn').textContent(), expandedText);
+    assert.equal(
+      await pseudoPage.evaluate(() => document.documentElement.getAttribute('data-pseudo-localized')),
+      'true',
+    );
+    const pseudoClean = await pseudoPage.evaluate(runGeometryProbe, { mode: 'light' });
+    assert.equal(pseudoClean.summary.err, 0, 'clean pseudo-localized page must yield 0 err');
+    assert.equal(pseudoClean.summary.warn, 0, 'clean pseudo-localized page must yield 0 warn');
+    await pseudoPage.close();
+    console.log(
+      `[PASS] Pseudo-localization 40% expansion: positive/negative + clean geometry ` +
+        `(nodes=${pseudoStats.nodes}, ratio=${pseudoStats.ratio})`
+    );
+
     await context.close();
   } finally {
     await browser.close();

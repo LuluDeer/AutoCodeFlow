@@ -30,6 +30,7 @@ import {
   renderDiagnosticOverlay,
   runGeometryProbe,
 } from './probe.mjs';
+import { buildPseudoLocalizeInitScript } from './pseudo-localize.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const DESKTOP_ROOT = join(ROOT, 'apps/executor-desktop');
@@ -53,6 +54,7 @@ const DEFAULTS = {
   // 以下四项默认值即「基线模式」：186 例、zz 中文、normal 数据、不跑交互。
   locale: 'zh',
   dataMode: 'normal',
+  pseudo: false,
   interactions: false,
   interactionFilter: null,
   extended: false,
@@ -73,9 +75,10 @@ function printHelp() {
     '  --narrow                       Shortcut for --web-sizes 320x568',
     '  --desktop-sizes <WxH,...>      Desktop viewports (default: 1440x900,1024x700,800x560)',
     '  --modes <light,dark>           Color schemes (default: light,dark)',
-    '  --locale <zh|en>               UI language injected into localStorage (default: zh)',
-    '  --data <normal|stress>         Fixture data mode; stress adds extreme values (default: normal)',
-    '  --interactions                 Also audit declared interaction sub-states (default: off)',
+  '  --locale <zh|en>               UI language injected into localStorage (default: zh)',
+  '  --data <normal|stress>         Fixture data mode; stress adds extreme values (default: normal)',
+  '  --pseudo                       Enable 40% pseudo-localization text expansion (web target)',
+  '  --interactions                 Also audit declared interaction sub-states (default: off)',
     '  --extended                     Include the 24 extra web routes + desktop wizard/config sections',
     '  --scroll-sweep                 Enable probe scroll sweep when the probe supports it (default: off)',
     '  --shots <issues|all|none>      Screenshot policy (default: issues)',
@@ -155,6 +158,9 @@ function parseCli(argv) {
         break;
       case '--data':
         opts.dataMode = readVal();
+        break;
+      case '--pseudo':
+        opts.pseudo = inlineVal === null ? true : inlineVal !== 'false';
         break;
       case '--interactions':
         if (inlineVal === null || inlineVal === '' || inlineVal === 'true') {
@@ -381,7 +387,7 @@ function buildDesktopMockBridge() {
 
 async function mountOfflineContext(
   ctx,
-  { target, distDir, pageDef, mode, locale, dataMode, desktopBridge, desktopInitSrc },
+  { target, distDir, pageDef, mode, locale, dataMode, pseudo, desktopBridge, desktopInitSrc },
 ) {
   const apiHandler =
     target === 'web'
@@ -431,6 +437,10 @@ async function mountOfflineContext(
     });
   } else {
     const withAuth = pageDef.auth !== false;
+    if (pseudo) {
+      // R118-F3：40% 文案膨胀 + 重音标记，直接压真实 DOM 几何，不放宽任何探针规则。
+      await ctx.addInitScript({ content: buildPseudoLocalizeInitScript({ expansion: 0.4 }) });
+    }
     await ctx.addInitScript(
       ({ user, themeMode, shouldAuth, lang, extraStorage }) => {
         // 语言是最高性价比的文案压力源：en 的长单词/长短语最先把窄列挤出折行或横滚。
@@ -762,6 +772,7 @@ async function runSingleCase(browser, item, config, shared) {
   const consoleErrors = [];
   const httpErrors = [];
   let interactionResult = null;
+  let pseudoStats = null;
 
   const ctx = await browser.newContext({
     viewport: { width: size.width, height: size.height },
@@ -814,6 +825,7 @@ async function runSingleCase(browser, item, config, shared) {
         mode,
         locale: config.locale,
         dataMode: config.dataMode,
+        pseudo: config.pseudo || Boolean(pageDef.pseudo),
         desktopBridge: shared.desktopBridge,
         desktopInitSrc: shared.desktopInitSrc,
       });
@@ -826,10 +838,14 @@ async function runSingleCase(browser, item, config, shared) {
         .evaluate((lang) => document.documentElement.setAttribute('lang', lang), config.locale === 'en' ? 'en' : 'zh-CN')
         .catch(() => {});
       await prepareCaseView(page, item);
-      if (interaction) {
-        interactionResult = await runInteraction(page, interaction);
-      }
-      if (apiHandler?.fallbackGaps?.size) {
+    if (interaction) {
+      interactionResult = await runInteraction(page, interaction);
+    }
+    pseudoStats =
+      target === 'web' && (config.pseudo || Boolean(pageDef.pseudo))
+        ? await page.evaluate(() => window.__applyPseudoLocalization?.() ?? null).catch(() => null)
+        : null;
+    if (apiHandler?.fallbackGaps?.size) {
         fallbackGaps = [...apiHandler.fallbackGaps].sort();
       }
     } else {
@@ -993,6 +1009,7 @@ async function runSingleCase(browser, item, config, shared) {
     fallbackGaps,
     screenshot: screenshotRel,
     fullPage: useFullPage,
+    ...(pseudoStats ? { pseudo: pseudoStats } : {}),
     ...(interaction
       ? { state: interaction.id, interaction: interactionResult ?? { id: interaction.id, ok: false } }
       : {}),
@@ -1813,7 +1830,8 @@ async function main() {
   const browser = await chromium.launch();
 
   process.stdout.write(
-    `[ui-audit] starting ${cases.length} cases (concurrency=${config.concurrency}, shots=${config.shots}, modes=${config.modes.join(',')}, locale=${config.locale}, data=${config.dataMode}, interactions=${config.interactions ? 'on' : 'off'}, extended=${useExtended ? 'on' : 'off'})\n`,
+  `[ui-audit] starting ${cases.length} cases (concurrency=${config.concurrency}, shots=${config.shots}, modes=${config.modes.join(',')}, locale=${config.locale}, data=${config.dataMode}, pseudo=${config.pseudo ? 'on' : 'off'}, interactions=${config.interactions ? 'on' : 'off'}, extended=${useExtended ? 'on' : 'off'})\n`,
+  // 单页伪本地化夹具的生效证据写在 case.pseudo（expanded nodes / expansion ratio）
   );
 
   let results;
@@ -1841,6 +1859,7 @@ async function main() {
       concurrency: config.concurrency,
       locale: config.locale,
       dataMode: config.dataMode,
+      pseudo: config.pseudo,
       interactions: config.interactions,
       extended: useExtended,
       scrollSweep: config.scrollSweep && shared.scrollSweepSupported,

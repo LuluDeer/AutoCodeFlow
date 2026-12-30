@@ -280,6 +280,21 @@ export const WEB_PAGES = [
       },
     ],
   },
+  // R118-F3 / R117-E4：伪本地化 40% 长文案膨胀场景（不改探针规则/阈值）。
+  // 激活证据：html[data-pseudo-localized=true] + case.pseudo（expanded nodes / 膨胀率）。
+  {
+    key: 'workbench-pseudo-40pct',
+    path: '/workbench',
+    group: 'workbench',
+    pseudo: true,
+    interactions: [
+      {
+        id: 'pseudo-localized-active',
+        label: 'Pseudo-localized 40% expansion active',
+        run: ['expect-visible:html[data-pseudo-localized="true"]'],
+      },
+    ],
+  },
 ];
 
 /**
