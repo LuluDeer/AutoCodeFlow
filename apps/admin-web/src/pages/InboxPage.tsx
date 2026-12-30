@@ -48,6 +48,7 @@ import './lists-hierarchy.css';
 import './inbox/inbox-density.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
+import { markNoTransportRetry } from '../api/queryClient';
 import { agentKindLabel } from '../utils/agent-label';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useAuthStore, isAdminUser } from '../store/auth';
@@ -579,6 +580,9 @@ export default function InboxPage() {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    // 收件箱小节自带「error 态 + 重试」契约：禁用传输层 120s 瞬态重试，
+    // 否则 503 会让整页停在骨架屏两分钟，而不是立即露出可重试小节。
+    markNoTransportRetry(controller.signal);
     const seq = guard.next();
     setLoading(true);
     setLoadError(null);
