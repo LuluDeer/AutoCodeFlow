@@ -74,6 +74,8 @@ import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
 import { workbenchNoModelErrorDescription } from './workbench-page-parts';
 import { useActiveSustainedGoal, useSubSessionPeek } from './workbench/useWorkbenchPeekAndGoal';
+import { resolveWorkbenchSessionSwitchScope } from './workbench/session-switch-scope';
+import type { WorkspaceScope } from '../lib/workspace-scope';
 
 // PERF-02 Slice 2A：重型按需抽屉与次级驾驶舱视图改为动态懒加载，避免拉入工作台首屏主 chunk。
 const CockpitPage = lazy(() => import('./workbench/cockpit/CockpitPage'));
@@ -483,6 +485,21 @@ function WorkbenchChatPage() {
   const sessionCtl = useWorkbenchSession(useCallback(() => activeAnchor, [activeAnchor]));
   sessionResetRef.current = sessionCtl.reset;
 
+  // R104-R1：工作台会话切换/恢复走每轮 WorkspaceScope 归属校验（R103-Q2 模型接线）。
+  // 归属/上下文不匹配或 scope 解析失败一律 fail-closed：不执行切换，保持当前会话。
+  const sessionSwitchScopeRef = useRef<WorkspaceScope | null>(null);
+  const restoreSession = sessionCtl.restore;
+  const restoreSessionWithScope = useCallback((id: string) => {
+    const plan = resolveWorkbenchSessionSwitchScope({
+      previous: sessionSwitchScopeRef.current,
+      workspacePath: tabsWorkspacePath,
+      sessionId: id,
+    });
+    if (!plan.ok) return;
+    sessionSwitchScopeRef.current = plan.scope;
+    restoreSession(id);
+  }, [restoreSession, tabsWorkspacePath]);
+
   const resetComposer = useCallback(() => {
     setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
   }, []);
@@ -495,7 +512,7 @@ function WorkbenchChatPage() {
   const handleCloseCrossSearch = useCallback(() => setCrossSearchOpen(false), []);
   const handleJumpStepConsumed = useCallback(() => setPendingJumpStep(null), []);
   const desk = useWorkbenchEmployee({
-    restoreSession: sessionCtl.restore,
+    restoreSession: restoreSessionWithScope,
     reloadSessions: sessionCtl.reloadSessions,
     resetComposer,
     closeRail,
@@ -597,10 +614,10 @@ function WorkbenchChatPage() {
 
   const handleRestore = useCallback((id: string) => deskRef.current.changeConversation(() => {
     setPendingJumpStep((prev) => (prev && prev.sessionId === id ? prev : null));
-    sessionCtlRef.current.restore(id);
+    restoreSessionWithScope(id);
     deskRef.current.clearEmployeeLink();
     closeRail();
-  }), [closeRail]);
+  }), [closeRail, restoreSessionWithScope]);
 
   useWorkbenchDeepLinks({
     sessionIdRef,
