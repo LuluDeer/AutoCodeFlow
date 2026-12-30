@@ -10,6 +10,7 @@
  */
 import { Fragment } from 'react';
 import type { EntityKind } from '../palette-sections';
+import { PALETTE_RECENT_ITEMS } from '../palette-limits';
 
 export interface HighlightSegment {
   text: string;
@@ -33,7 +34,7 @@ export interface PaletteRecentEntry {
 }
 
 export const RECENT_STORAGE_PREFIX = 'acf:command-palette:recent:v1:';
-export const MAX_RECENT_ITEMS = 6;
+export const MAX_RECENT_ITEMS = PALETTE_RECENT_ITEMS;
 
 const VALID_RECENT_KINDS = new Set<EntityKind>([
   'page',

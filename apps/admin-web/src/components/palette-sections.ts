@@ -22,9 +22,14 @@ import {
   type PaletteWorkspaceLabels,
   type SessionQueryPaletteHit,
 } from './palette-workspace-sources';
+import {
+  PALETTE_EMPLOYEE_CAPABILITY_SUMMARY_LIMIT,
+  PALETTE_ENTRY_LIMIT,
+  PALETTE_MAX_PER_GROUP,
+} from './palette-limits';
 
 /** 每组最多展示条数（组内截断，不做虚拟滚动） */
-export const MAX_PER_GROUP = 5;
+export const MAX_PER_GROUP = PALETTE_MAX_PER_GROUP;
 
 /** 面向企业员工的高频工作台分组（单路失败静默降级，不阻塞运维搜索）。 */
 type WorkspaceEntityKind = 'employee' | 'session' | 'runPreset' | 'pendingApproval';
@@ -201,7 +206,7 @@ function computeSections(input: {
       ),
     ).map((e) => {
       const capSummary = (e.capabilities ?? [])
-        .slice(0, 3)
+        .slice(0, PALETTE_EMPLOYEE_CAPABILITY_SUMMARY_LIMIT)
         .map((c) => c.label || c.key)
         .filter(Boolean)
         .join(' / ');
@@ -334,7 +339,7 @@ function computeSections(input: {
 }
 
 /** 单一条目模型：全面板最多 120 条，按稳定 id 去重，常用命令永不被裁掉。 */
-const ENTRY_LIMIT = 120;
+const ENTRY_LIMIT = PALETTE_ENTRY_LIMIT;
 const COMMON_ENTRY_IDS: ReadonlySet<string> = new Set([
   'action:new-task', 'action:new-application',
   'page:/workbench', 'page:/tasks', 'page:/inbox', 'page:/dashboard',

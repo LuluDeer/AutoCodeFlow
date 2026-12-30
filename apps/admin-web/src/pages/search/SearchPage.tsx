@@ -9,7 +9,7 @@
  * 二次过滤——前端过滤会给人「看不见就是没有」的错觉，而后端才是权限边界。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Empty, Listy, Select, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Listy, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -18,6 +18,12 @@ import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
 import { formatDateTime } from '../../utils/timeFormat';
 import GlobalSearchInput from './GlobalSearchInput';
+import {
+  applySearchQuickFilter,
+  quickFilterFromTypes,
+  typesForQuickFilter,
+  type SearchQuickFilter,
+} from './searchQuickFilter';
 import {
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MIN_QUERY_LENGTH,
@@ -96,6 +102,7 @@ export default function SearchPage() {
   const query = (searchParams.get('q') ?? '').trim();
   const typesParam = searchParams.get('types') ?? '';
   const types = useMemo(() => parseTypes(typesParam), [typesParam]);
+  const quickFilter = useMemo(() => quickFilterFromTypes(types), [types]);
 
   const [draft, setDraft] = useState(query);
   const [data, setData] = useState<SearchResponse | null>(null);
@@ -168,6 +175,11 @@ export default function SearchPage() {
     return () => controller.abort();
   }, [query, types, retryToken]);
 
+  const visibleGroups = useMemo(
+    () => applySearchQuickFilter(data?.groups ?? [], quickFilter ?? 'all'),
+    [data, quickFilter],
+  );
+
   const showMinHint = query.length < SEARCH_MIN_QUERY_LENGTH;
   const showGroups = !loading && !error && data !== null;
 
@@ -205,6 +217,18 @@ export default function SearchPage() {
           />
         </Space>
 
+        <div data-testid="search-quick-filter">
+            <Segmented
+              aria-label={t('globalSearch.quickFilterLabel')}
+              value={quickFilter ?? undefined}
+              options={[
+                { value: 'all', label: t('globalSearch.quickFilter.all') },
+                ...SEARCH_TYPES.map((type) => ({ value: type, label: typeLabel(type, t) })),
+              ]}
+              onChange={(value) => handleTypesChange(typesForQuickFilter(value as SearchQuickFilter))}
+            />
+        </div>
+
         {showMinHint && (
           <Alert
             type="info"
@@ -227,7 +251,7 @@ export default function SearchPage() {
         {loading && <Spin data-testid="search-loading" />}
 
         {showGroups &&
-          (data.groups.length === 0 ? (
+          (visibleGroups.length === 0 ? (
             <Empty
               data-testid="search-empty"
               description={
@@ -250,7 +274,7 @@ export default function SearchPage() {
                   })}
                 />
               )}
-              {data.groups.map((group) => (
+              {visibleGroups.map((group) => (
                 <Card
                   key={group.type}
                   size="small"

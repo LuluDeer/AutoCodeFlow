@@ -9,6 +9,8 @@ export default {
   'globalSearch.placeholder': 'Search tasks, SOPs, employees, knowledge base… (at least 2 characters)',
   'globalSearch.searchLabel': 'Search',
   'globalSearch.typesLabel': 'Filter by type',
+  'globalSearch.quickFilterLabel': 'Quick filter',
+  'globalSearch.quickFilter.all': 'All',
   'globalSearch.type.tasks': 'Tasks',
   'globalSearch.type.sops': 'SOPs',
   'globalSearch.type.employees': 'Digital employees',

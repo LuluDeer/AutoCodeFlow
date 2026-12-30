@@ -8,6 +8,8 @@ export default {
   'globalSearch.placeholder': '搜索任务、SOP、员工、知识库等（至少 2 个字符）',
   'globalSearch.searchLabel': '搜索',
   'globalSearch.typesLabel': '类型筛选',
+  'globalSearch.quickFilterLabel': '快捷筛选',
+  'globalSearch.quickFilter.all': '全部',
   'globalSearch.type.tasks': '任务',
   'globalSearch.type.sops': 'SOP',
   'globalSearch.type.employees': '数字员工',
