@@ -20,6 +20,7 @@ import { Form,
   Modal } from 'antd';
 import { message } from '../utils/toast';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
+import { useFormValidationA11y } from '../utils/formValidationA11y';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { confirmDanger } from '../utils/confirmDanger';
 import { ThunderboltOutlined, ArrowLeftOutlined, SaveOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -163,6 +164,8 @@ export default function TaskFormPage() {
   const [triggerType, setTriggerType] = useState('manual');
   // UI-12：校验失败的读屏播报（antd message 是浮层，读屏不会回读）
   const [validationAnnouncement, setValidationAnnouncement] = useState('');
+  const formA11yRef = useRef<HTMLDivElement>(null);
+  useFormValidationA11y(formA11yRef, 'task-form', validationAnnouncement, prefersReducedMotion());
   const [executorMode, setExecutorMode] = useState<'auto' | 'group' | 'pinned' | 'broadcast'>('auto');
   const [saving, setSaving] = useState(false);
   const [loadingTask, setLoadingTask] = useState(isEdit);
@@ -976,7 +979,7 @@ export default function TaskFormPage() {
             Glue 编辑器在此宽度下同样可用。
             注：该上限曾被 4e0206aa 移除、f84accc6 加回（见页面顶部 return 处
             的完整沿革注释）；当前**保留**，改动前请同步那处说明。 */}
-        <div className="cdp-form-main" onFocusCapture={revealTaskField}>
+        <div ref={formA11yRef} className="cdp-form-main" onFocusCapture={revealTaskField}>
           <Form
             form={form}
             layout="vertical"
