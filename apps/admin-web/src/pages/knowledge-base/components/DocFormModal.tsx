@@ -4,7 +4,9 @@
  * 编辑态携带乐观锁 version；提交时由页面层调用 api.create / api.update，
  * 409 版本冲突由页面层统一 toast 并触发刷新。
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useFormValidationA11y } from '../../../utils/formValidationA11y';
+import { prefersReducedMotion } from '../../../utils/scroll-reduced';
 import { Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { KbDoc, KbDocVisibility, ProjectOption } from '../types';
@@ -51,6 +53,20 @@ export default function DocFormModal({
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const isEdit = mode === 'edit';
+  const formA11yRef = useRef<HTMLDivElement>(null);
+  const [formA11yMounted, setFormA11yMounted] = useState(false);
+  const setFormA11yNode = useCallback((el: HTMLDivElement | null) => {
+    formA11yRef.current = el;
+    setFormA11yMounted((prev) => (prev === !!el ? prev : !!el));
+  }, []);
+  const [validationFailCount, setValidationFailCount] = useState(0);
+  useFormValidationA11y(
+    formA11yRef,
+    'kb-doc-form',
+    validationFailCount ? `validation-failed-${validationFailCount}` : '',
+    prefersReducedMotion(),
+    formA11yMounted,
+  );
 
   const visibilityOptions = useMemo(
     () => [
@@ -96,7 +112,13 @@ export default function DocFormModal({
   }, [open, isEdit, doc, form]);
 
   const handleOk = async () => {
-    const values = await form.validateFields();
+    let values: DocFormValues & { aclText?: string };
+    try {
+      values = await form.validateFields() as DocFormValues & { aclText?: string };
+    } catch {
+      setValidationFailCount((n) => n + 1);
+      return;
+    }
     onSubmit({
       title: values.title.trim(),
       folder: (values.folder ?? '').trim(),
@@ -126,6 +148,7 @@ export default function DocFormModal({
       destroyOnHidden
       width={640}
     >
+      <div ref={setFormA11yNode}>
       <Form form={form} layout="vertical" preserve={false}>
         <Form.Item
           label={t('knowledgeBase.form.title')}
@@ -215,6 +238,7 @@ export default function DocFormModal({
           />
         </Form.Item>
       </Form>
+      </div>
     </Modal>
   );
 }

@@ -8,7 +8,9 @@
  * 这是数据状态而非价目缺失；表格上方始终呈现这条说明，避免管理员配完价目
  * 误以为看板该立刻出金额。
  */
-import { useState, useRef, type HTMLAttributes } from 'react';
+import { useState, useRef, useCallback, type HTMLAttributes } from 'react';
+import { useFormValidationA11y } from '../../utils/formValidationA11y';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
 import {
   Alert,
   Button,
@@ -57,6 +59,20 @@ export default function PriceSettings() {
   const [open, setOpen] = useState(false);
   // FORM-IDEM：连点 OK 在 confirmLoading 置位前可能重复 upsert；同步 ref 锁、onSettled 释放。
   const submitLockRef = useRef(false);
+  const formA11yRef = useRef<HTMLDivElement>(null);
+  const [formA11yMounted, setFormA11yMounted] = useState(false);
+  const setFormA11yNode = useCallback((el: HTMLDivElement | null) => {
+    formA11yRef.current = el;
+    setFormA11yMounted((prev) => (prev === !!el ? prev : !!el));
+  }, []);
+  const [validationFailCount, setValidationFailCount] = useState(0);
+  useFormValidationA11y(
+    formA11yRef,
+    'price-settings',
+    validationFailCount ? `validation-failed-${validationFailCount}` : '',
+    prefersReducedMotion(),
+    formA11yMounted,
+  );
 
   // 读失败必须停在错误态：默认 data=[] 只用于「确实查到 0 条」，不能把失败伪装成空价目表。
   const { data: prices = [], isLoading, error, refetch } = useQuery({
@@ -207,12 +223,14 @@ export default function PriceSettings() {
         onCancel={close}
         onOk={() => form.submit()}
       >
+        <div ref={setFormA11yNode}>
         <Form
           form={form}
           layout="vertical"
           data-testid="price-form"
           initialValues={{ direction: 'in', currency: 'CNY' }}
           onFinish={handleFinish}
+          onFinishFailed={() => setValidationFailCount((n) => n + 1)}
         >
           <Form.Item
             name="provider"
@@ -271,6 +289,7 @@ export default function PriceSettings() {
             <Input placeholder={t('priceSettings.field.currencyPlaceholder')} maxLength={3} />
           </Form.Item>
         </Form>
+        </div>
       </Modal>
     </div>
   );

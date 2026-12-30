@@ -2,7 +2,9 @@
 /**
  * Create / Edit Declarative Permission Rule Modal with quick preset chips.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { useFormValidationA11y } from '../../utils/formValidationA11y';
+import { prefersReducedMotion } from '../../utils/scroll-reduced';
 import {
   Button,
   Col,
@@ -248,6 +250,20 @@ export default function PermissionRuleFormModal({
 }: PermissionRuleFormModalProps) {
   const [form] = Form.useForm<RuleFormValues>();
   const [submitting, setSubmitting] = useState(false);
+  const formA11yRef = useRef<HTMLDivElement>(null);
+  const [formA11yMounted, setFormA11yMounted] = useState(false);
+  const setFormA11yNode = useCallback((el: HTMLDivElement | null) => {
+    formA11yRef.current = el;
+    setFormA11yMounted((prev) => (prev === !!el ? prev : !!el));
+  }, []);
+  const [validationFailCount, setValidationFailCount] = useState(0);
+  useFormValidationA11y(
+    formA11yRef,
+    'permission-rule-form',
+    validationFailCount ? `validation-failed-${validationFailCount}` : '',
+    prefersReducedMotion(),
+    formA11yMounted,
+  );
 
   const scopeValue = Form.useWatch('scope', form) ?? 'global';
 
@@ -279,6 +295,7 @@ export default function PermissionRuleFormModal({
     try {
       values = await form.validateFields();
     } catch {
+      setValidationFailCount((n) => n + 1);
       return;
     }
 
@@ -398,6 +415,7 @@ export default function PermissionRuleFormModal({
         </div>
       </div>
 
+      <div ref={setFormA11yNode}>
       <Form<RuleFormValues> form={form} layout="vertical">
         <Row gutter={16}>
           <Col xs={24} sm={16}>
@@ -659,6 +677,7 @@ export default function PermissionRuleFormModal({
           </Col>
         </Row>
       </Form>
+      </div>
     </Modal>
   );
 }

@@ -12,12 +12,11 @@ import {
 import { Form,
   Button,
   Space,
-  Typography,
   Tooltip,
   Alert,
   Empty,
   Result,
-  Modal } from 'antd';
+} from 'antd';
 import { message } from '../utils/toast';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 import { useFormValidationA11y } from '../utils/formValidationA11y';
@@ -94,6 +93,7 @@ import { useTaskFormPayload } from './task-form/useTaskFormPayload';
 // R7 刀 4：提交编排（段 H 调 API + 成功副作用 + 成功后导航 / 段 I 错误映射含 409
 // 乐观锁分支 + finally）整块迁入该 hook——两段共享同一个 try/catch/finally，只能同批。
 import { useTaskFormSubmit } from './task-form/useTaskFormSubmit';
+import { useTaskFormUnsavedThreeState } from './task-form/useTaskFormUnsavedThreeState';
 import { revealTaskField } from './task-form/revealTaskField';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
@@ -192,6 +192,7 @@ export default function TaskFormPage() {
   // 导航判定（router 内同步调用）读到的永远是调用时刻的最新值。
   const dirtyRef = useRef(dirty);
   const glueDirtyRef = useRef(glueDirty);
+  const draftRevisionRef = useRef(0);
   dirtyRef.current = dirty;
   glueDirtyRef.current = glueDirty;
   const navigationBlocker = useBlocker(
@@ -210,7 +211,7 @@ export default function TaskFormPage() {
   }, []);
   // 自持 state setter 先写 ref 再置脏：setState 异步，快照必须读到本次值。
   const captureDraftSnapshotRef = useRef<() => void>(() => undefined);
-  const markDirty = useCallback(() => { dirtyRef.current = true; setDirty(true); captureDraftSnapshotRef.current(); }, []);
+  const markDirty = useCallback(() => { dirtyRef.current = true; draftRevisionRef.current += 1; setDirty(true); captureDraftSnapshotRef.current(); }, []);
   // P1-4：浏览器关闭/刷新未保存守卫（站内跳转由 navigationBlocker + 确认弹窗兜底）。
   useEffect(() => {
     if (!dirty && !glueDirty) return;
@@ -767,6 +768,11 @@ export default function TaskFormPage() {
     glueAnchorId: SECTION_IDS[4],
     buildSubmissionPayload,
   });
+  const { renderUnsavedDialog, onGlueDirtyChange } = useTaskFormUnsavedThreeState({
+    blocker: navigationBlocker, draftRevisionRef, draftScope, loadedUpdatedAt, setGlueDirty,
+    onSaveAndLeave: async () => (await handleSubmit(), !dirtyRef.current && !glueDirtyRef.current),
+    hasResidualDirty: () => dirtyRef.current || glueDirtyRef.current,
+  });
 
   /**
    * G-1：把后端版本契约注入 executor-mode 的可注入配置。
@@ -1049,7 +1055,7 @@ export default function TaskFormPage() {
             glueSource={glueSource}
             glueLanguage={glueLanguage}
             savedRuntime={savedRuntime}
-            onGlueDirtyChange={setGlueDirty}
+            onGlueDirtyChange={onGlueDirtyChange}
           />
 
           {/* 提交条：单页常驻（不再依附任一步骤），语义与原 step 2 提交按钮一致 */}
@@ -1117,18 +1123,7 @@ export default function TaskFormPage() {
         onCancel={closeTemplateModal}
         onConfirm={handleTemplateConfirm}
       />
-      {/* P1-4：未保存守卫——用户在表单有改动时点页头返回/面包屑/浏览器关闭，拦截并二次确认。 */}
-      <Modal
-        open={navigationBlocker.state === 'blocked'}
-        title={t('taskForm.unsaved.title')}
-        okText={t('taskForm.unsaved.ok')}
-        cancelText={t('taskForm.unsaved.cancel')}
-        okButtonProps={{ danger: true }}
-        onOk={() => navigationBlocker.proceed?.()}
-        onCancel={() => navigationBlocker.reset?.()}
-      >
-        <Typography.Paragraph>{t('taskForm.unsaved.message')}</Typography.Paragraph>
-      </Modal>
+      {renderUnsavedDialog()}
     </div>
   );
 }

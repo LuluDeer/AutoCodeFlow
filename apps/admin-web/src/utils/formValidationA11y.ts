@@ -7,7 +7,7 @@
  *
  * 不改任何字段校验判据/阈值，只同步 DOM 语义。
  */
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 export const FORM_ERROR_ID_PREFIX = 'acf-form-error';
 
@@ -112,19 +112,31 @@ export function useFormValidationA11y(
   formName: string,
   announcement?: string,
   reducedMotion?: boolean,
+  /** Modal 等懒挂载容器需在可见性变化时重新挂载 observer，不影响既有调用方。 */
+  lifecycleKey?: string | number | boolean,
 ): void {
+  const focusedAnnouncementRef = useRef<string>('');
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     syncFormValidationA11y(container, formName);
     if (typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(() => syncFormValidationA11y(container, formName));
+    const observer = new MutationObserver(() => {
+      const invalidCount = syncFormValidationA11y(container, formName);
+      // 异步校验的错误 DOM 可能晚于 announcement 变化：错误出现后补一次聚焦，每次失败至多一次。
+      if (invalidCount > 0 && announcement && focusedAnnouncementRef.current !== announcement) {
+        focusedAnnouncementRef.current = announcement;
+        focusFirstInvalidField(container, { reducedMotion });
+      }
+    });
     observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     return () => observer.disconnect();
-  }, [containerRef, formName]);
+  }, [containerRef, formName, lifecycleKey, announcement, reducedMotion]);
 
   useEffect(() => {
     if (!announcement) return;
-    focusFirstInvalidField(containerRef.current, { reducedMotion });
+    if (focusFirstInvalidField(containerRef.current, { reducedMotion })) {
+      focusedAnnouncementRef.current = announcement;
+    }
   }, [announcement, containerRef, reducedMotion]);
 }
