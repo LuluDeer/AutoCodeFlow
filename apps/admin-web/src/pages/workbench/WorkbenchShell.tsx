@@ -33,12 +33,19 @@ import {
 } from './pane-layout-r30';
 import type { WorkbenchStreamStatus } from './stream';
 import { browserStorage, createTabPersistence } from '../../components/workbench/tab-persistence';
+import {
+  createPaneTreePersistence,
+  loadPaneTreeRestore,
+  confirmPaneTreeSessions,
+  type PaneTreeRestoreState,
+} from './pane-tree-restore';
 
 const RAIL_PANEL_ID = 'wb-rail-column';
 const INSPECTOR_PANEL_ID = 'wb-inspector-column';
 
 const RAIL_WIDTH_STORAGE_KEY = 'acf-web-wb-rail-width';
 const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-web-wb-inspector-width';
+const paneTreePersistence = createPaneTreePersistence();
 
 /** 侧栏宽度持久化：同 key、同 schema（纯数字字符串），旧的裸 localStorage 数据可直接读回。 */
 function createPaneWidthPersistence(key: string, min: number, max: number) {
@@ -160,6 +167,11 @@ export interface WorkbenchShellProps {
   working?: boolean;
   /** 兼容既有调用点：待审批数现在只在会话头 / 检查面板呈现。 */
   pendingApprovals?: number;
+  /**
+   * 当前存在的会话 id 集合：用于恢复后的窗格会话对账（confirmRestoredPaneSession）。
+   * 缺省时不确认任何恢复的 sessionRef，保持未验证态（fail-closed）。
+   */
+  livePaneSessionIds?: readonly string[];
   /** 顶栏口径：会话总数 / 进行中数。错误态可传本地化占位「—」（string）。 */
   sessionCount?: number | string;
   activeCount?: number | string;
@@ -237,9 +249,24 @@ function usePaneLayout(args: {
   inspectorWidth: number;
   inspectorTarget: boolean;
   singleColumn: boolean;
+  livePaneSessionIds?: readonly string[];
 }) {
   const containerWidth = useContainerWidth(args.containerRef);
   const dockedRef = useRef(false);
+  // 恢复守卫接运行路径：读取时全量校验（version=2），任一违反整体回退默认 + 未验证态；
+  // start 只记基线不回写，避免在恢复态把用户已存布局覆盖掉。
+  const [paneTreeRestore, setPaneTreeRestore] = useState<PaneTreeRestoreState>(() => loadPaneTreeRestore());
+  const paneTreeRestoreRef = useRef(paneTreeRestore);
+  paneTreeRestoreRef.current = paneTreeRestore;
+  useEffect(() => paneTreePersistence.start(() => paneTreeRestoreRef.current.snapshot), []);
+  const livePaneSessionIds = args.livePaneSessionIds;
+  useEffect(() => {
+    if (!livePaneSessionIds || livePaneSessionIds.length === 0) return;
+    setPaneTreeRestore((prev) => {
+      const next = confirmPaneTreeSessions(prev, livePaneSessionIds);
+      return next === prev ? prev : next;
+    });
+  }, [livePaneSessionIds]);
   const layout = resolvePaneLayout({
     containerWidth,
     railWidth: args.railWidth,
@@ -251,7 +278,7 @@ function usePaneLayout(args: {
   useEffect(() => {
     dockedRef.current = layout.docked;
   }, [layout.docked]);
-  return layout;
+  return { ...layout, paneTreeRestore };
 }
 
 /** 把让位后的生效宽写进 CSS 令牌（data-layout 栅格规则消费）。 */
@@ -305,6 +332,7 @@ export default function WorkbenchShell({
   streamStatus = null, sessionCount = 0, activeCount = 0,
   contextTitle = null, inspectorRequest = 0, onNewTask,
   onOpenRail, onCloseRail, onToggleInspector, onCloseInspector,
+  livePaneSessionIds,
 }: WorkbenchShellProps) { // ALLOW: 工作台壳层三栏布局、窄屏 Drawer 与焦点/键盘闭环集中在本组件，拆分属独立重构任务。
   const { t } = useTranslation();
   const railToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -323,8 +351,9 @@ export default function WorkbenchShell({
     inspectorWidth: panes.inspectorWidth,
     inspectorTarget: inspectorTargetActive,
     singleColumn: isMobile || narrow,
+    livePaneSessionIds,
   });
-  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth } = layout;
+  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth, paneTreeRestore } = layout;
   const singleColumn = shellLayout === 'one';
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
@@ -541,6 +570,9 @@ export default function WorkbenchShell({
           ref={workspaceRef}
           data-testid="workbench-shell"
           data-layout={shellLayout}
+          data-pane-tree-version={paneTreeRestore.snapshot.version}
+          data-pane-restore-state={paneTreeRestore.unvalidated ? 'unvalidated' : 'valid'}
+          data-pane-restore-reason={paneTreeRestore.reason}
           style={paneCssVars(railWidth, inspectorWidth)}
         >
           {singleColumn ? null : (

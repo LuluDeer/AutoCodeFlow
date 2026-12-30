@@ -1024,6 +1024,7 @@ function WorkbenchChatPage() {
           working={running}
           streamStatus={sessionId && !terminal && !(sessionCtl.detailError && !detail) ? streamStatus : null}
           sessionCount={sessionCount}
+          livePaneSessionIds={sessionCtl.sessions.map((item) => item.sessionId)}
           activeCount={activeCount}
           contextTitle={detail?.title?.trim() || null}
           inspectorRequest={inspectorRequest}
