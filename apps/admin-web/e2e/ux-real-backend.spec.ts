@@ -493,3 +493,75 @@ test.describe('UX browser-real R100 409 drift feedback', () => {
     await expect(modal).toBeHidden();
   });
 });
+
+/**
+ * R101-O4：真栈工作区未验证恢复态（级别 4）。
+ * 注入损坏 pane tree → 断言 role=alert 提示条、data-pane-restore-state=unvalidated、已存原文未被覆盖；
+ * 再注入合法 v2 快照含非 live sessionRef → 点「Confirm current layout」后仍保持 flagged，不静默放行。
+ */
+test.describe('UX browser-real R101 workbench restore state', () => {
+  test('损坏 pane tree 与未知 sessionRef 均 fail-closed 且已存原文不被覆盖', async ({ page }) => {
+    const pageErrors: string[] = [];
+    const apiFailures: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+    page.on('response', (res) => {
+      const path = pathnameOf(res.url());
+      if (path.startsWith('/api/') && res.status() >= 400) {
+        apiFailures.push(`${res.request().method()} ${path} -> ${res.status()}`);
+      }
+    });
+
+    await login(page);
+    // 仅在尚无存储时注入损坏 JSON；后续注入合法快照并 reload 时不会被覆盖。
+    await page.addInitScript(() => {
+      if (localStorage.getItem('acf-web-wb-pane-tree') === null) {
+        localStorage.setItem('acf-web-wb-pane-tree', '{broken-json');
+      }
+    });
+    await page.goto('/workbench');
+    await expect(page.getByRole('heading', { level: 1, name: 'AI Agent Workbench' })).toBeVisible();
+
+    const banner = page.getByTestId('workbench-pane-restore-banner');
+    await expect(banner, '损坏 pane tree 应渲染恢复态提示条').toBeVisible({ timeout: 15_000 });
+    await expect(banner).toHaveAttribute('role', 'alert');
+    await expect(banner).toHaveAttribute('data-reason', 'corrupt-json');
+    await expect(banner).toContainText('Saved layout could not be parsed');
+    const shell = page.getByTestId('workbench-shell');
+    await expect(shell).toHaveAttribute('data-pane-restore-state', 'unvalidated');
+    await expect(shell).toHaveAttribute('data-pane-restore-reason', 'corrupt-json');
+    // 等待一次持久化 tick（200ms）后确认已存损坏原文未被覆盖。
+    await page.waitForTimeout(400);
+    expect(
+      await page.evaluate(() => localStorage.getItem('acf-web-wb-pane-tree')),
+      '恢复失败不应覆盖已存原文',
+    ).toBe('{broken-json');
+
+    // 合法 v2 快照但引用非 live sessionRef：恢复态 flagged，点确认后仍不放行。
+    const unknownRefSnapshot = {
+      version: 2,
+      focusedPaneId: 'workspace-main',
+      tree: {
+        type: 'split',
+        orientation: 'horizontal',
+        ratio: 0.5,
+        first: { type: 'leaf', id: 'workspace-main', sessionRef: 'ux-e2e-r101-unknown-1' },
+        second: { type: 'leaf', id: 'workspace-side', sessionRef: 'ux-e2e-r101-unknown-2' },
+      },
+    };
+    await page.evaluate(
+      (text) => localStorage.setItem('acf-web-wb-pane-tree', text),
+      JSON.stringify(unknownRefSnapshot),
+    );
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'AI Agent Workbench' })).toBeVisible();
+    const banner2 = page.getByTestId('workbench-pane-restore-banner');
+    await expect(banner2, '未知 sessionRef 仍应展示恢复态提示条').toBeVisible({ timeout: 15_000 });
+    await expect(banner2).toHaveAttribute('data-reason', 'valid');
+    await expect(shell).toHaveAttribute('data-pane-restore-state', 'unvalidated');
+    await banner2.getByRole('button', { name: 'Confirm current layout' }).click();
+    await expect(shell, '确认后未知 sessionRef 仍保持 flagged').toHaveAttribute('data-pane-restore-state', 'unvalidated');
+    await expect(banner2).toContainText('remain unverified');
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
+  });
+});
