@@ -1,3 +1,24 @@
+## 本次交接（2026-12-30 · Wave 99 · R113 重试预算 / 半取消态 / 用户拒绝归因语 / R112 全量回归）
+
+- **编排**：R112 收口后 lead 立 Round 113（A1–A4 并行）；三批提交 `c77611912`（A1）、`68fda2ac6`（A2）、`3ddfa9e2c`（A3）；A4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `3ddfa9e2c`。
+
+- **A1 重试预算纯函数模型（2 新文件，`c77611912`，零既有改动、不接 `api/client.ts` 保 F-41，级别 2）**：`lib/retry-budget.ts` + 17 例英文标题单测。`attemptsDispatched`/`attemptsCounted` 分离；`recordRunModelProgress` 在新 progress token 时重置计数窗口（重复/空/非字符串/`__proto__` 等不安全 token 忽略）；`recordRunRetry('progress_continuation')` 退回 1 次预算；预算耗尽 fail-closed；档位 `bounded | single-attempt | unbounded`（哨兵 `UNBOUNDED_RETRY_MAX_ATTEMPTS=0`）**只影响闸门、不影响退避曲线**；`nextRetryDelayMs` 与档位无关（Retry-After 优先且受单次上限约束 + 指数退避 + 有界抖动）；所有状态冻结、非法输入 fail-closed。mutation A 去有进展重置 2 failed/15、mutation B 去分离计数 3 failed/14 → 还原 17 passed；web tsc 0；`vitest retry-budget + transient-retry-delay` **2 files / 29 passed**；eslint 0；lint:i18n 0；size-caps 非豁免 0；leak-check 0。
+
+- **A2 半取消态防复活纯函数模型（2 新文件，`68fda2ac6`，零后端/组件改动，级别 2）**：`lib/half-cancel-state.ts` + 17 例。`cancelRequested` 单调闸门，创建 RPC 迟到成功或 `complete` **绝不复活已取消操作、不续传附件**；按 `submitted`（打开既有工单不重复提交）/ `uncertain`（核对既有）/ `not-submitted`（可安全重试）三档引导；`operationId` 归属校验、跨 RPC 重复事件幂等、篡改态 fail-closed 收敛为不可续跑/不可重试取消终态。**自修两处 bug**：`start` 被前置 operationId 归属校验误拦；`sanitizeState` 拷贝状态破坏幂等恒等引用。mutation 去 `cancelRequested` 闸门 2 failed/15 → 还原 17 passed；web tsc 0；eslint 0；lint:i18n 0；size-caps 0；leak-check 0。
+
+- **A3 用户拒绝归因语与「不要自动重试」（5 文件，`3ddfa9e2c`，级别 2）**：选 `AgentSessionsPage.tsx:559` `confirmGrant` 取消分支（此前静默无反馈）。新 `utils/userDenialFeedback.ts`：`USER_DENIAL_ATTRIBUTION='[USER_DENIAL]'` 固定归因头 + 副作用边界「未执行任何工具调用，也未删除或修改任何内容」+「等待用户指令，不要自动重试」；`shouldAutoRetryAfterUserDenial()` 恒 `false`；用户原因控制字符归一并限长 200。取消时 `message.info(feedback.text, 4)`，**不调 grant/deny/resume、不安排自动重试**；`confirmDanger`/`dangerPopconfirm` 的 `Promise<boolean>` 语义与后端均未改。`agentSessions.{zh,en}.ts` 各 +4 静态键；新 `r113-a3-denial-feedback.test.tsx` 3 例（2 纯函数 + 1 真 antd DOM 断言全部文案与 `grantApproval`/`denyApproval`/`resume` **0 次调用含等待 120ms 后仍 0**）。红（回退页面）1 failed/2 passed → 还原 3 passed；**4 files / 37 passed**；web tsc 0；lint:i18n 0（9580↔12046）；size-caps 0；leak-check 0；官方 build EXIT 0。
+
+- **A4 R112 全量回归验收（级别 4，0 源码改动）**：web/api build 0、`check-real-e2e-preflight.mjs` OK（3133 inputs ≤ dist/main.js、403/403 迁移编译）；selftest 25/25；五口径默认 216/0/0 info=372（Delta +0/+0/+0）、narrow 108/0/0 info=100（Delta info −272）、extended 482/0/0 info=900（Delta info +528、casesClean +266）、`SCROLL_SWEEP=1` 216/0/0 info=372，每口径 diff 新增/上升 0、基线未重签；真栈 Playwright **7 passed (38.7s)**，`api=151 pageErrors=0 consoleErrors=1`（既有窄豁免 `GET /api/tasks/t-1001 → 400`）；隔离库 `autoflow_ux_e2e_r113_a4` 已 DROP、3107/5179 无监听、`check:e2e-wiring` 16 份全接线。插曲：extended 首跑因并行兄弟重建 `dist` 报瞬时 `ENOENT dist/index.html`，重建 web 后全绿，未改探针规则/阈值。
+
+- **lead 全量 R6**：web tsc 0；vitest `retry-budget` + `half-cancel-state` + `r113-a3-denial-feedback` **3 files / 37 passed**；`lint:i18n` 0；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；`check-docs` 10/10；`ref-leak-check` 0；工作树干净。
+
+- **不变量（必须保持）**：F-41 HTTP 500 不重试（GET 仅 429/502/503/504 有界重试）；`api/client.ts:509` 顶层 reject 形态 `{code,errorCode,params}`；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`first-restore` 不弹恢复告警但保持 `unvalidated`；触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径；`across` 选择在翻页/筛选变化时清空；ui-audit 基线默认口径 216/0/0。
+
+- **真栈 e2e 前置与环境坑**：先 `cd apps/admin-api && npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 构建输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑（仓库根会混用两份 `@playwright/test`）；隔离库用 `UX_E2E_DB_NAME=autoflow_ux_e2e_r<NN>*` + `node pg` 建/删库（本机无 psql/createdb），`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`。
+
+- **未结项（如实）**：A1 未接生产请求/轮询调用点（→R114-B1）；A2 未接后端/真实取消链路（→R114-B2），模型不设定时器；A3 级别 2 未跑真浏览器/ui-audit/真栈 e2e，仅接批准确认取消一处，`confirmDanger` 异常 fail-closed 返回 false 与用户取消同形也会显示归因语（不触发 API 调用）；A4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 16 处 `Modal.confirm` + 102 处 `Popconfirm`；`size-caps` 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+
+- **下轮第一步（Round 114 · B1–B4 待 lead 立项）**：按 `artifacts/autonomy/R114/brief.md` 把 `retry-budget.ts` 与 `half-cancel-state.ts` 推向运行路径，事实核查结构化 `cancelled_by`/`reason`，并做 R113 五口径与真栈回归。
 ## 本次交接（2026-12-30 · Wave 98 · R112 终态快照 / 批量恢复进度 / 取消重试语义对照 / R111 全量回归）
 
 - **编排**：R111 收口后 lead 立 Round 112（Z1–Z4 并行）；两批提交 `5d05a5934`（Z1）、`cf9468cd2`（Z2）；Z3 只读笔记、Z4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `cf9468cd2`。
