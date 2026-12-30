@@ -1,5 +1,14 @@
 # AutoCodeFlow 代理交接记录
 
+## 本次交接（2026-12-31 · CI 提速第二批：去重 admin-api 静态检查 + 合并微矩阵）
+
+- **admin-api 静态检查去重**：原 `admin-api-test` 4 分片 matrix 每片都重复跑 `typecheck` / `typecheck:specs` / `typecheck:e2e` / `lint`（run 52817527332 实测每片 ~190~210s，4 份重复 ≈13 slot-min）→ 提出为独立单 job `admin-api-check`（无 services，只跑一份）；matrix 只留迁移 + `jest --shard`。
+- **develop push 不再双跑单测**：`admin-api-test` 的 `if` 补 `github.ref != 'refs/heads/develop'`——develop push 的同一套单测由 `admin-api-coverage` 4 分片（带覆盖率）覆盖（此前 develop push 两套并行跑同一套 4567 例 ≈26 slot-min）；PR / push main / 其他分支仍走 `admin-api-test`（对齐 admin-web 的 PR↔develop 二选一）。
+- **微矩阵合并（槽位 22→5）**：`lockfile-integrity`（8→1）、`npm-audit`（5→1）、`python-packages-test`（4→1）、`pip-audit`（2→1）、`windows-node-tests`（3→1）改为单 job 串行循环/分段；job 总数 58→59，`docs/atlas/06-infra/deployment-and-ci.md` 同步（59 job + 各行说明）。
+- **changes fail-open 收窄：实测后不做**。近 250 个 develop commit 仅 19 个（8%）触发 global（workflow-only 3 个=1.2%，scripts-only 13 个=5%）；且 `scripts/` 被 23/58 job 直接引用，收窄只能跳过 python/py-packages/registry/docker 这些已合并的微 job，收益≈0 而风险是 workflow 改动不再被实跑。
+- **验收级别**：静态（YAML 解析 59 job、actionlint 0 告警、`check-workflow-yaml` / `check-infra-doc-counts` + 25 个读 ci.yml 守卫全过、`ci-static-gate` 解析 3 分片+gate 正常）；未跑云端 run——待 push develop 后看新 run 的槽位数与墙钟。
+- **后续候选**：P0-3 nightly `revert ALL migrations` 改单进程脚本（`admin-api-migrations` schedule 25m+ 超时根因，main 的 ci.yml timeout 仍 30 需合 main）；`selftests-arch31`（7.7m）/`selftests-nginx`（7.5m）再平衡；GitHub Pro $4/月 并发 20→40 需用户自行决定。
+
 ## 本次交接（2026-12-31 · 桌面客户端交互与工作台侧栏）
 
 - **工作台侧栏**：待办从工作区标题和会话树之间迁出，放到新任务下方作为全局入口；默认是一行、只显示优先计数，展开可滚动，显式已读与待确认仍独立。筛选合入单个弹层，默认不展示五个筛选胶囊，生效范围可见且可清除。工作区、会话、待办和新任务的主文字实测 13px；工作区区段标题 12px；主要图标盒 14px，待办及项目图文间距 6px。仅对本机默认密度实测，未声明所有显示缩放视觉一致。
