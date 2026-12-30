@@ -20,7 +20,7 @@ import { Card,
   theme } from 'antd';
 import { message } from '../../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import {
   KeyOutlined, CopyOutlined, EyeOutlined, EyeInvisibleOutlined,
   PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, SearchOutlined, SettingOutlined,
@@ -144,16 +144,14 @@ function TokenSection() {
   });
 
   const handleGenerate = () => {
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('sysSettings.token.genTitle'),
       content: t('sysSettings.token.genContent'),
-      okText: t('sysSettings.token.genOk'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
+      confirmText: t('sysSettings.token.genOk'),
+    }).then((ok) => {
+      if (!ok) return;
+      void (async () => {
         // R92：`generate` 是 mutateAsync ⇒ reject 时这个 promise 会浮空。
-        // antd ActionButton 对 onOk 的 rejection 会**再抛一次**（isSilent 默认 false），
-        // 而那条重抛无人消费 ⇒ vitest 记一条 unhandled rejection（被全局
-        // dangerouslyIgnoreUnhandledErrors 吞掉，纪律形同虚设）。
         // 失败反馈由 useMutation 的 onError（showApiError）负责，这里只需把
         // rejection **消费掉**，不改变任何成功/失败文案。
         try {
@@ -162,7 +160,7 @@ function TokenSection() {
         } catch {
           /* onError 已提示；此处仅消费 rejection，避免浮空 */
         }
-      },
+      })();
     });
   };
 

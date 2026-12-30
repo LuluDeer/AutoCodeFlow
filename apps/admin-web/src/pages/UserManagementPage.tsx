@@ -16,7 +16,7 @@ import {
 } from 'antd';
 import { message } from '../utils/toast';
 // MODAL-01：命令式确认弹窗走主题化出口（暗色主题/locale 语境，与 toast 同源动机）
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { PlusOutlined, SearchOutlined, LockOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, type User, type CreateUserDto, type UpdateUserDto } from '../api/users';
@@ -276,13 +276,14 @@ export default function UserManagementPage() {
         setActiveMutation.mutate({ id: user.id, isActive: true });
         return;
       }
-      confirmModal.confirm({
+      void confirmDanger({
         title: t('users.disableConfirm'),
         content: t('users.disableConfirmDesc', { name: user.username }),
-        okText: t('users.action.disable'),
-        okButtonProps: { danger: true },
+        confirmText: t('users.action.disable'),
         cancelText: t('users.cancel'),
-        onOk: async () => {
+      }).then((ok) => {
+        if (!ok) return;
+        void (async () => {
           try {
             await setActiveMutation.mutateAsync({
               id: user.id,
@@ -291,7 +292,7 @@ export default function UserManagementPage() {
           } catch {
             /* toast 已由 onError 呈现 */
           }
-        },
+        })();
       });
     },
     [setActiveMutation, t],
