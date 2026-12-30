@@ -45,6 +45,17 @@ const STEP_LABELS = [
   t('shell.step5'),
 ];
 
+type ConnectionTestResult = { ok: boolean; message: string };
+type ConnectionTestState = {
+  url: string;
+  result: ConnectionTestResult | null; // null while this URL is being tested
+};
+
+function connectionTestUrlKey(raw: string): string | null {
+  const verdict = checkAdminApiUrl(raw);
+  return verdict.ok ? new URL(verdict.value).href : null;
+}
+
 function urlProblemText(problem: AdminUrlProblem): string {
   if (problem === 'empty') return lt('localWb3.wizardFix.urlRequired');
   if (problem === 'userinfo') return lt('localWb3.wizardFix.urlUserInfo');
@@ -71,8 +82,10 @@ function friendlySaveError(raw: string): string {
 export default function Wizard() {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState<WizardForm>(DEFAULT_FORM);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [connectionTest, setConnectionTest] = useState<ConnectionTestState | null>(null);
+  const currentTest = connectionTest?.url === connectionTestUrlKey(form.adminApiUrl) ? connectionTest : null;
+  const activeTest = useRef<{ url: string } | null>(null);
+  const editedAdminUrl = useRef<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
   const [wizardCfg, setWizardCfg] = useState<Record<string, unknown> | null>(null);
@@ -103,20 +116,34 @@ export default function Wizard() {
 
   function set(key: keyof WizardForm, value: unknown) {
     setForm((f) => ({ ...f, [key]: value }));
-    if (key === 'adminApiUrl') setTestResult(null);
   }
 
-  async function testConnection() {
-    if (testing || !form.adminApiUrl || !testConnectionReady) return;
-    setTesting(true);
-    setTestResult(null);
-    try {
-      setTestResult(await window.electronAPI.testConnection(form.adminApiUrl));
-    } catch (err) {
-      setTestResult({ ok: false, message: ipcErrorMessage(err) });
-    } finally {
-      setTesting(false);
+  function setAdminApiUrl(value: string) {
+    const previousUrl = editedAdminUrl.current ?? form.adminApiUrl;
+    editedAdminUrl.current = value;
+    if (connectionTestUrlKey(previousUrl) !== connectionTestUrlKey(value)) {
+      activeTest.current = null;
+      setConnectionTest(null);
     }
+    set('adminApiUrl', value);
+  }
+
+  async function testConnection(value: string) {
+    const url = connectionTestUrlKey(value);
+    if (!url || !testConnectionReady || activeTest.current?.url === url) return;
+    // Object identity is the request generation, including when the user revisits the same URL.
+    const request = { url };
+    activeTest.current = request;
+    setConnectionTest({ url, result: null });
+    let result: ConnectionTestResult;
+    try {
+      result = await window.electronAPI.testConnection(value);
+    } catch (err) {
+      result = { ok: false, message: ipcErrorMessage(err) };
+    }
+    if (activeTest.current !== request) return;
+    activeTest.current = null;
+    setConnectionTest({ url, result });
   }
 
   useEffect(() => {
@@ -125,9 +152,10 @@ export default function Wizard() {
     load
       .then((cfg) => {
         setWizardCfg(cfg);
+        const editedUrl = editedAdminUrl.current;
         setForm((f) => ({
           ...f,
-          adminApiUrl: typeof cfg.adminApiUrl === 'string' ? cfg.adminApiUrl : f.adminApiUrl,
+          adminApiUrl: editedUrl ?? (typeof cfg.adminApiUrl === 'string' ? cfg.adminApiUrl : f.adminApiUrl),
           executorName: typeof cfg.executorName === 'string' ? cfg.executorName : f.executorName,
           executorPort: typeof cfg.executorPort === 'number' ? cfg.executorPort : f.executorPort,
           executorAddressPublic: typeof cfg.executorAddressPublic === 'string' ? cfg.executorAddressPublic : f.executorAddressPublic,
@@ -298,10 +326,10 @@ export default function Wizard() {
           {step === 2 && (
             <StepConnect
               url={form.adminApiUrl}
-              onUrlChange={(v) => set('adminApiUrl', v)}
-              testing={testing}
+              onUrlChange={setAdminApiUrl}
+              testing={currentTest !== null && currentTest.result === null}
               testReady={testConnectionReady}
-              testResult={testResult}
+              testResult={currentTest?.result ?? null}
               onTest={testConnection}
               onBack={() => setStep(1)}
               onNext={() => setStep(3)}
@@ -355,8 +383,8 @@ function StepConnect({
   onUrlChange: (v: string) => void;
   testing: boolean;
   testReady: boolean;
-  testResult: { ok: boolean; message: string } | null;
-  onTest: () => void;
+  testResult: ConnectionTestResult | null;
+  onTest: (value: string) => void;
   onBack: () => void;
   onNext: () => void;
 }) {
@@ -385,8 +413,8 @@ function StepConnect({
   }
 
   function handleTest() {
-    if (!validateUrl()) return;
-    onTest();
+    if (testing || !testReady || !validateUrl()) return;
+    onTest(url);
   }
 
   function handleNext() {
@@ -440,6 +468,7 @@ function StepConnect({
                 onClick={handleTest}
                 disabled={!url || testing || !testReady}
                 loading={testing}
+                aria-busy={testing}
                 title={!testReady ? t('cfg.gen.unsupported') : undefined}
               >
                 {testing ? t('wizard.connect.testing') : testResult && isInvalid ? t('wizard.connect.retryTest') : t('wizard.connect.test')}
@@ -453,6 +482,7 @@ function StepConnect({
             <p className="text-ui-sm text-fg-muted" id={urlHintId}>
               {t('wizard.connect.hint')}
             </p>
+            <span className="sr-only" role="status">{testing ? t('wizard.connect.testing') : null}</span>
           </Field>
 
           {testResult && needsSaveNotice && (

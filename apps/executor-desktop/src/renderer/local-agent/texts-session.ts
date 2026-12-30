@@ -39,7 +39,7 @@ const ZH: Record<string, TextEntry> = {
   'localWb3.guide.todo': '待完成',
   // ONE-LINE-START：离线首启文案（zh/en 成对，缺键回退键名由 tSession 兜底）
   'localWb3.wizard.skip': '跳过，仅本地使用',
-  'localWb3.wizard.offlineHint': '不连接中台也能直接写目标开工，稍后可随时连接。',
+  'localWb3.wizard.offlineHint': '无需连接中台即可进入本地工作台。创建首个任务前需配置模型，也可以稍后连接中台。',
   'localWb3.connect.advanced': '连接中台（高级）',
   'localWb3.guide.inlineTitle': '开工前 3 件事',
   'localWb3.guide.ready': '就绪：写一句话目标即可创建',
@@ -88,7 +88,7 @@ const EN: Record<string, TextEntry> = {
   'localWb3.guide.done': 'Done',
   'localWb3.guide.todo': 'To do',
   'localWb3.wizard.skip': 'Skip and use locally',
-  'localWb3.wizard.offlineHint': 'No platform needed — start with a goal, connect later anytime.',
+  'localWb3.wizard.offlineHint': 'No platform connection is needed to open the local workbench. Set up a model before starting your first task. You can connect to the platform later.',
   'localWb3.connect.advanced': 'Connect platform (advanced)',
   'localWb3.guide.inlineTitle': '3 things before you start',
   'localWb3.guide.ready': 'Ready: write a one-line goal and create',
