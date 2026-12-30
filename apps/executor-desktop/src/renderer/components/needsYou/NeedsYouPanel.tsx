@@ -86,6 +86,148 @@ function rowTitle(row: NeedsYouFoldedRow): string {
   return typeof title === 'string' && title.trim() !== '' ? title : needsYouT('needsYou.sessionFallback');
 }
 
+interface NeedsYouRowViewProps {
+  row: NeedsYouFoldedRow;
+  state: NeedsYouRowState;
+  isOpen: boolean;
+  unread: boolean;
+  hasDecider: boolean;
+  onToggle: () => void;
+  onDecide: (decision: NeedsYouDecision) => void;
+  onOpenSession?: (sessionId: string) => void;
+  onMarkRead: () => void;
+}
+
+function NeedsYouRowView({
+  row,
+  state,
+  isOpen,
+  unread,
+  hasDecider,
+  onToggle,
+  onDecide,
+  onOpenSession,
+  onMarkRead,
+}: NeedsYouRowViewProps): React.JSX.Element {
+  const status = needsYouDisplayStatus(row.status, state.phase);
+  const waiting = row.status === 'waiting' && status === 'waiting';
+  const busy = state.phase === 'submitting';
+  const canAct = waiting && canDecideNeedsYou(state.phase) && hasDecider;
+  return (
+      <li
+        className="wb-needs-you__row"
+        data-testid={`needs-you-row-${row.key}`}
+        data-status={status}
+        data-unread={unread ? 'true' : 'false'}
+      >
+        <div className="wb-needs-you__main">
+          <span className="wb-needs-you__title" title={rowTitle(row)}>{rowTitle(row)}</span>
+          <span className={`wb-needs-you__status wb-needs-you__status--${status}`} data-testid={`needs-you-status-${row.key}`}>
+            {statusLabel(status)}
+          </span>
+          {row.count > 1 ? (
+            <span className="wb-needs-you__count" title={needsYouT('needsYou.folded', row.count)}>
+              {row.count}
+            </span>
+          ) : null}
+          {unread ? <span className="wb-needs-you__unread-dot" aria-hidden="true" /> : null}
+          <span className="wb-needs-you__actions">
+            <button
+              type="button"
+              className="wb-needs-you__btn"
+              data-testid={`needs-you-detail-toggle-${row.key}`}
+              aria-expanded={isOpen}
+              aria-label={isOpen ? needsYouT('needsYou.action.collapse') : needsYouT('needsYou.action.expand')}
+              onClick={onToggle}
+            >
+              {isOpen ? '−' : '+'}
+            </button>
+          </span>
+        </div>
+        {row.latest.employeeName ? (
+          <div className="wb-needs-you__row-meta">
+            <span className="wb-needs-you__meta" title={row.latest.employeeName}>{row.latest.employeeName}</span>
+          </div>
+        ) : null}
+        {isOpen ? (
+          <div className="wb-needs-you__details" data-testid={`needs-you-details-${row.key}`}>
+            <dl className="wb-needs-you__dl">
+              <dt>{needsYouT('needsYou.field.tool')}</dt>
+              <dd title={row.primary.toolName || undefined}>{row.primary.toolName || '—'}</dd>
+              <dt>{needsYouT('needsYou.field.reason')}</dt>
+              <dd>{row.primary.reason || '—'}</dd>
+              <dt>{needsYouT('needsYou.field.preview')}</dt>
+              <dd>{row.primary.preview || '—'}</dd>
+              <dt>{needsYouT('needsYou.field.createdAt')}</dt>
+              <dd>{clockText(row.primary.createdAt)}</dd>
+            </dl>
+            {row.count > 1 ? (
+              <ul className="wb-needs-you__subitems">
+                {row.items.map((entry) => (
+                  <li key={entry.id} className="wb-needs-you__subitem">
+                    <span>{entry.toolName}</span>
+                    <span>{statusLabel(entry.status)}</span>
+                    <span className="wb-needs-you__meta">{clockText(entry.createdAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="wb-needs-you__action-row">
+              {waiting ? (
+                <>
+                  <button
+                    type="button"
+                    className="wb-needs-you__btn wb-needs-you__btn--primary"
+                    data-testid={`needs-you-allow-${row.key}`}
+                    disabled={!canAct || busy}
+                    aria-busy={busy}
+                    onClick={() => onDecide('allow_once')}
+                  >
+                    {busy ? needsYouT('needsYou.submitting') : needsYouT('needsYou.action.allowOnce')}
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-needs-you__btn wb-needs-you__btn--danger"
+                    data-testid={`needs-you-reject-${row.key}`}
+                    disabled={!canAct || busy}
+                    onClick={() => onDecide('reject_once')}
+                  >
+                    {needsYouT('needsYou.action.rejectOnce')}
+                  </button>
+                </>
+              ) : null}
+              {onOpenSession && row.latest.sessionId ? (
+                <button
+                  type="button"
+                  className="wb-needs-you__btn"
+                  data-testid={`needs-you-open-${row.key}`}
+                  onClick={() => onOpenSession?.(row.latest.sessionId)}
+                >
+                  {needsYouT('needsYou.action.openSession')}
+                </button>
+              ) : null}
+              {unread ? (
+                <button
+                  type="button"
+                  className="wb-needs-you__btn"
+                  data-testid={`needs-you-read-${row.key}`}
+                  onClick={onMarkRead}
+                >
+                  {needsYouT('needsYou.markRead')}
+                </button>
+              ) : null}
+            </div>
+            {state.phase === 'error' && state.error ? (
+              <p className="wb-needs-you__error" role="alert" data-testid={`needs-you-error-${row.key}`}>
+                {needsYouT('needsYou.error.decide', state.error)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </li>
+  );
+}
+
 export function NeedsYouPanel({
   items,
   seenIds,
@@ -204,126 +346,18 @@ export function NeedsYouPanel({
   }
 
   function renderRow(row: NeedsYouFoldedRow): React.JSX.Element {
-    const state = rowStates[row.key] ?? needsYouRowStateOf(row.status);
-    const status = needsYouDisplayStatus(row.status, state.phase);
-    const isOpen = expanded[row.key] === true;
-    const unread = row.items.some((item) => unreadSet.has(item.id));
-    const waiting = row.status === 'waiting' && status === 'waiting';
-    const busy = state.phase === 'submitting';
-    const canAct = waiting && canDecideNeedsYou(state.phase) && Boolean(onDecide);
     return (
-      <li
-        key={row.key}
-        className="wb-needs-you__row"
-        data-testid={`needs-you-row-${row.key}`}
-        data-status={status}
-        data-unread={unread ? 'true' : 'false'}
-      >
-        <div className="wb-needs-you__main">
-          <span className="wb-needs-you__title" title={rowTitle(row)}>{rowTitle(row)}</span>
-          <span className={`wb-needs-you__status wb-needs-you__status--${status}`} data-testid={`needs-you-status-${row.key}`}>
-            {statusLabel(status)}
-          </span>
-          {row.count > 1 ? (
-            <span className="wb-needs-you__count" title={needsYouT('needsYou.folded', row.count)}>
-              {row.count}
-            </span>
-          ) : null}
-          {unread ? <span className="wb-needs-you__unread-dot" aria-hidden="true" /> : null}
-          <span className="wb-needs-you__actions">
-            <button
-              type="button"
-              className="wb-needs-you__btn"
-              data-testid={`needs-you-detail-toggle-${row.key}`}
-              aria-expanded={isOpen}
-              aria-label={isOpen ? needsYouT('needsYou.action.collapse') : needsYouT('needsYou.action.expand')}
-              onClick={() => toggle(row.key)}
-            >
-              {isOpen ? '−' : '+'}
-            </button>
-          </span>
-        </div>
-        {row.latest.employeeName ? (
-          <div className="wb-needs-you__row-meta">
-            <span className="wb-needs-you__meta" title={row.latest.employeeName}>{row.latest.employeeName}</span>
-          </div>
-        ) : null}
-        {isOpen ? (
-          <div className="wb-needs-you__details" data-testid={`needs-you-details-${row.key}`}>
-            <dl className="wb-needs-you__dl">
-              <dt>{needsYouT('needsYou.field.tool')}</dt>
-              <dd title={row.primary.toolName || undefined}>{row.primary.toolName || '—'}</dd>
-              <dt>{needsYouT('needsYou.field.reason')}</dt>
-              <dd>{row.primary.reason || '—'}</dd>
-              <dt>{needsYouT('needsYou.field.preview')}</dt>
-              <dd>{row.primary.preview || '—'}</dd>
-              <dt>{needsYouT('needsYou.field.createdAt')}</dt>
-              <dd>{clockText(row.primary.createdAt)}</dd>
-            </dl>
-            {row.count > 1 ? (
-              <ul className="wb-needs-you__subitems">
-                {row.items.map((entry) => (
-                  <li key={entry.id} className="wb-needs-you__subitem">
-                    <span>{entry.toolName}</span>
-                    <span>{statusLabel(entry.status)}</span>
-                    <span className="wb-needs-you__meta">{clockText(entry.createdAt)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="wb-needs-you__action-row">
-              {waiting ? (
-                <>
-                  <button
-                    type="button"
-                    className="wb-needs-you__btn wb-needs-you__btn--primary"
-                    data-testid={`needs-you-allow-${row.key}`}
-                    disabled={!canAct || busy}
-                    aria-busy={busy}
-                    onClick={() => { void submitDecision(row, 'allow_once'); }}
-                  >
-                    {busy ? needsYouT('needsYou.submitting') : needsYouT('needsYou.action.allowOnce')}
-                  </button>
-                  <button
-                    type="button"
-                    className="wb-needs-you__btn wb-needs-you__btn--danger"
-                    data-testid={`needs-you-reject-${row.key}`}
-                    disabled={!canAct || busy}
-                    onClick={() => { void submitDecision(row, 'reject_once'); }}
-                  >
-                    {needsYouT('needsYou.action.rejectOnce')}
-                  </button>
-                </>
-              ) : null}
-              {onOpenSession && row.latest.sessionId ? (
-                <button
-                  type="button"
-                  className="wb-needs-you__btn"
-                  data-testid={`needs-you-open-${row.key}`}
-                  onClick={() => onOpenSession(row.latest.sessionId)}
-                >
-                  {needsYouT('needsYou.action.openSession')}
-                </button>
-              ) : null}
-              {unread ? (
-                <button
-                  type="button"
-                  className="wb-needs-you__btn"
-                  data-testid={`needs-you-read-${row.key}`}
-                  onClick={() => markIdsRead(row.items.map((entry) => needsYouSeenKeyOf(entry)))}
-                >
-                  {needsYouT('needsYou.markRead')}
-                </button>
-              ) : null}
-            </div>
-            {state.phase === 'error' && state.error ? (
-              <p className="wb-needs-you__error" role="alert" data-testid={`needs-you-error-${row.key}`}>
-                {needsYouT('needsYou.error.decide', state.error)}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </li>
+      <NeedsYouRowView
+        row={row}
+        state={rowStates[row.key] ?? needsYouRowStateOf(row.status)}
+        isOpen={expanded[row.key] === true}
+        unread={row.items.some((item) => unreadSet.has(item.id))}
+        hasDecider={Boolean(onDecide)}
+        onToggle={() => toggle(row.key)}
+        onDecide={(decision) => { void submitDecision(row, decision); }}
+        onOpenSession={onOpenSession}
+        onMarkRead={() => markIdsRead(row.items.map((entry) => needsYouSeenKeyOf(entry)))}
+      />
     );
   }
 
