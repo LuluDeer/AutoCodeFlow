@@ -1,3 +1,27 @@
+## 本次交接（2026-12-30 · Wave 105 · R119 BCP-47 locale / 占位符门禁接入 / 批量会话进度 / R118 回归）
+
+- **编排**：R118 收口后 lead 立 Round 119（G1/G2/G3/G4 并行）；三批提交 `fd5e33ef4`（G1+lead 路由补丁）、`52c2b13fd`（G2）、`a24406fd2`（G3；G4 0 主仓改动）；基线 `a24406fd2`。R120 目标见 `artifacts/autonomy/R120/brief.md`（H1–H4）。
+
+- **G1 BCP-47 locale 归一化与 lang/dir 同步（4 文件，`fd5e33ef4`）**：新 `apps/admin-web/src/i18n/locale-bcp47.ts`（`normalizeLocale` / `intlLocaleFor` / `documentLangFor` / `documentDirectionFor` / `applyDocumentLocale`，严格 BCP-47，未知/非法/原型键 fail-closed）+ 34 例英文标题单测；接入 `i18n/index.ts`（`detectLanguage`/`applyDocumentLang`）与 `utils/locale.ts`（`currentLocale`）；**保留 `fallbackLng:'zh'`、32 路由单元双语 await 与既有 `html lang` 契约（en→`'en'`、zh→`'zh-CN'`），同步 `dir='ltr'`**。红（回退两接线文件）3 failed/31 passed → 还原 7 files/94 passed；web tsc 0；`lint:i18n` 0；`gen-i18n-units --check` 102 单元绿；占位符门禁绿；官方 build EXIT 0；size-caps 本片 0；leak-check 0。未覆盖：真浏览器/ui-audit/真栈 e2e，仅 zh/en 两种 LTR。
+
+- **lead 同批修复 G1 暴露的 HEAD 既有 i18n 路由分包守卫缺口（6 文件，未削弱断言）**：① R90-D4 新增的 8 条 `appearancePreview.*` 键在 `settings` 单元但由 shell 的 `WorkspaceAppearancePopover` 使用 → 从 `settings.{zh,en}.ts` 移至 `rest.{zh,en}.ts`（`AUTH_SHELL_UNITS`），消除首帧 raw key；② `router.tsx` 两处 `TaskFormPage` gate 补 `'taskDetail'`、`AgentSessionsPage` gate 补 `'execDetail'`（R108-V2/R115-C2 新增键跨单元引用）。修后 `i18n-route-units` **24/24 passed**、`lint:i18n` 0、102 单元绿、`check-docs` 10/10。
+
+- **G2 占位符门禁接入守卫链（仅改 `apps/admin-web/package.json` 的 `lint:i18n` 一行，`52c2b13fd`）**：追加 `&& node ../../scripts/check-i18n-placeholders.mjs`，根与 web `npm run lint:i18n` 均自动执行；**未改既有阈值/基线/判据**。`npm run lint:i18n` EXIT 0（zh=12057 en=12057 shared=12057 mismatch=0 invalid=0）；`--selftest` 8/8；`check-docs` 10/10；size-caps 0；leak-check 0。mutation 反证（临时给 `shell.en.ts:nav.scim` 加占位符 → `lint:i18n` EXIT 1 报占位符不一致；还原 EXIT 0）。未覆盖：CI workflow 未单独改（通过 `lint:i18n` 继承），`onlyZh`/`onlyEn` 缺键差异只统计不判红。
+
+- **G3 批量恢复进度模型接 `useSessionBatch`（4 文件，`a24406fd2`）**：新 `pages/agent-sessions/sessionBatchProgress.ts`（纯适配 `lib/bulk-resume-progress.ts`，operationId 作用域 + 全写路径 fail-closed）；`useSessionBatch.tsx` 确认通过后先建状态并发布 accepted/skipped 摘要，执行中 `queued→starting→continued/refused/unconfirmed` 推进，finally 关闭，原子 ref+state 更新防并发覆盖；`SessionBatchBar.tsx` 渲染 `[data-testid=session-batch-progress]` 的 `data-*` 进度（零新增语言键）；新 `r119-g3-session-batch-progress.test.tsx` 2 例。红（回退 `useSessionBatch`）1 failed/1 passed → 还原 2 passed；4 files/30 passed；web tsc 0；`lint:i18n` 0；size-caps 非豁免 0（初版 303>300 已压缩）；官方 build 0；leak-check 0。
+
+- **G4 R118 全量回归验收（级别 4，0 源码改动）**：web/api build 0；preflight OK（3136 inputs ≤ dist/main.js、404/404 迁移）；selftest 25/25 + Pseudo 40% 样本；默认 **222/0/0** info=380、narrow **110/0/0**、extended **494/0/0**、`SCROLL_SWEEP=1` **222/0/0**、`--pseudo` 定向 6/0/0，每口径 diff 新增/上升 0、基线 222/0/0 未重签；真栈 **9 passed (47.3s)**，`api=156 pageErrors=0 consoleErrors=1`（既有窄豁免 `GET /api/tasks/t-1001 → 400`）；隔离库已 DROP、3107/5179 无监听、`check:e2e-wiring` 16 份全接线。环境插曲：并行 G1/G3 重建 dist 触发瞬时 `ENOENT dist/index.html`；concurrency=3 资源压力改 `--concurrency 2`；真栈首跑未跑隔离库迁移致 `42P01`，补 `migration:run:prod` 后 9/9。
+
+- **G4 新增发现（已路由 R120-H1，非本轮验收口径）**：额外把 `--pseudo` 40% 膨胀施加到全部 222 例压力测试，暴露真实 CSS 韧性缺口——**222 cases / 2 w/ err / 16 w/ warn**（totals err=6 warn=76）：`incident-war-room 390x844` 3 个 `line-collision` err（`.acf-war-room-card-summary` 文本盒高度 1.4px < 0.72×12px）+ card-head `flex-squeeze`/`text-bleed`、`executors` 各 15 个 `text-bleed` warn、settings 390 `unexpected-wrap`。默认口径全绿、未动探针规则/阈值；下一轮单列 CSS 加固片。
+
+- **HEAD 既有失败（已路由 R120-H2）**：`agent-sessions-batch-r34.test.tsx` 2 例 antd 静态 Modal holder / 弹层竞态失败，G3 报 HEAD 即存在、lead 复核确认非本轮引入；不在本轮临时打补丁。
+
+- **lead 全量 R6**：web tsc 0；vitest `i18n-route-units` + `r119-g1-locale-bcp47` + `r119-g3-session-batch-progress` **3 files/60 passed**；`npm run lint:i18n` EXIT 0（含占位符门禁）；size-caps 非豁免 0；`check-migrations` ✔ 404 / 下一 `1790000000466`；`check-docs` 10/10；官方 `npm --prefix apps/admin-web run build` EXIT 0；ref-leak-check 0 命中；工作树干净。
+
+- **不变量（继续守）**：F-41 HTTP 500 不重试；`api/client.ts` 顶层 reject 形态；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`[USER_DENIAL]` 与「不要自动重试」；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；25/25 ui-audit 探针规则与阈值不得放宽；`fallbackLng:'zh'` 与 32 路由双语单元契约；真栈前置 `npm run build` + `check-real-e2e-preflight.mjs`（3136 inputs/404 迁移），Playwright 从 `apps/admin-web` cwd 跑，隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删库、`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 INITIAL_ADMIN_PASSWORD，8+ 条串联在默认 `THROTTLE_LIMIT=60` 下末条偶发 429（本地 runner 注入 120，生产默认未改）。
+
+- **未结项（如实）**：G1 未跑真浏览器/ui-audit/真栈 e2e；G2 CI workflow 未单独改、`onlyZh`/`onlyEn` 缺键差异只统计不判红；G3 未跑真浏览器/ui-audit/真栈 e2e，HEAD 既有 `agent-sessions-batch-r34.test.tsx` 2 例失败已路由 H2；G4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做，全量伪本地化 CSS 缺口已路由 H1；余 7 处 `Modal.confirm` + 87 处 `Popconfirm`；`employee-grants-panel.test.tsx` 历史测试语义债务；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+
 ## 本次交接（2026-12-30 · Wave 104 · R118 统一数字格式 / 占位符门禁 / 伪本地化 40% 夹具 / R117 回归）
 
 - **编排**：R117 收口后 lead 立 Round 118（F1/F2/F3/F4 并行）；四批提交 `c4347c69c`（F1）、`df5423e11`（F2）、`0ad2a6753`（F3）、`027137d48`（F4）；基线 `027137d48`。R119 目标见 `artifacts/autonomy/R119/brief.md`（G1–G4）。
