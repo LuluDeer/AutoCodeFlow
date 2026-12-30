@@ -30,6 +30,7 @@ import { getErrMsg } from '../utils/error';
 // F-26（DEEP_REVIEW 0ef3bbe）：locale 单一来源 currentLocale() + 统一相对时间 formatRelativeTime()
 import { currentLocale } from '../utils/locale';
 import { formatRelativeTime, formatDurationShort, formatDateTime, formatDuration } from '../utils/timeFormat';
+import { formatNumber, formatPercent } from '../utils/numberFormat';
 // P2-5（executor lifecycle audit）：心跳陈旧判定与后端判死阈值同源
 import { HEARTBEAT_TIMEOUT_FALLBACK_MS, isHeartbeatStale } from '../utils/executorLiveness';
 // ARCH-33（ADR-016）：pull 控制面可用性判据（UI-18 判据的修订版）
@@ -654,16 +655,16 @@ export default function ExecutorDetailPage() {
         <div className="cx-res-summary-cell">
           <span className="cx-res-summary-label">{t('resPg.execDetail.summary.load')}</span>
           <span className={`cx-res-summary-value${loadPct > 80 ? ' cx-res-summary-value--danger' : loadPct > 60 ? ' cx-res-summary-value--warn' : ''}`}>
-            {`${loadPct.toFixed(0)}%`}
+            {formatPercent(loadPct, 0)}
           </span>
           <span className="cx-res-summary-foot">
-            {t('resPg.execDetail.summary.loadHint', { cpu: `${cpuPct.toFixed(0)}%`, mem: `${memPct.toFixed(0)}%` })}
+            {t('resPg.execDetail.summary.loadHint', { cpu: formatPercent(cpuPct, 0), mem: formatPercent(memPct, 0) })}
           </span>
         </div>
         <div className="cx-res-summary-cell">
           <span className="cx-res-summary-label">{t('resPg.execDetail.summary.running')}</span>
           <span className={`cx-res-summary-value${summaryRunning > 0 ? ' cx-res-summary-value--accent' : ''}`}>
-            {`${summaryRunning}${executor.maxConcurrentTasks != null ? ` / ${executor.maxConcurrentTasks}` : ''}`}
+            {`${formatNumber(summaryRunning)}${executor.maxConcurrentTasks != null ? ` / ${formatNumber(executor.maxConcurrentTasks)}` : ''}`}
           </span>
           <span className="cx-res-summary-foot">
             {executor.maxConcurrentTasks != null

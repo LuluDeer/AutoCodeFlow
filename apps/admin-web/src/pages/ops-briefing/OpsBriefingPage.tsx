@@ -62,6 +62,7 @@ import { FONT_STACKS } from '../../theme/tokens';
 import { copyText } from '../../utils/clipboard';
 import { getErrMsg } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
+import { formatNumber, formatPercent } from '../../utils/numberFormat';
 import { message } from '../../utils/toast';
 
 const { Text, Paragraph } = Typography;
@@ -167,7 +168,7 @@ function formatPassRate(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   const clamped = Math.max(0, Math.min(100, value));
   const rounded = Math.round(clamped * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+  return formatPercent(rounded, 1, 0);
 }
 
 function formatWaitMinutes(minutes: number | null | undefined, bi: BiFn): string {
@@ -1468,8 +1469,8 @@ export default function OpsBriefingPage() {
                     hint={
                       safeCount(executions?.total) > 0
                         ? bi(
-                            `失败 ${safeCount(executions?.failed)} 次 · 成功 ${safeCount(executions?.succeeded)} · 运行中 ${safeCount(executions?.running)} · 总计 ${safeCount(executions?.total)}`,
-                            `${safeCount(executions?.failed)} failed · ${safeCount(executions?.succeeded)} succeeded · ${safeCount(executions?.running)} running · ${safeCount(executions?.total)} total`,
+                            `失败 ${formatNumber(safeCount(executions?.failed))} 次 · 成功 ${formatNumber(safeCount(executions?.succeeded))} · 运行中 ${formatNumber(safeCount(executions?.running))} · 总计 ${formatNumber(safeCount(executions?.total))}`,
+                            `${formatNumber(safeCount(executions?.failed))} failed · ${formatNumber(safeCount(executions?.succeeded))} succeeded · ${formatNumber(safeCount(executions?.running))} running · ${formatNumber(safeCount(executions?.total))} total`,
                           )
                         : bi('当前统计窗口内暂无任务执行', 'No task executions in this window')
                     }
@@ -1517,8 +1518,8 @@ export default function OpsBriefingPage() {
                     }
                     icon={<RobotOutlined style={{ color: token.colorInfo }} />}
                     hint={bi(
-                      `运行中 ${safeCount(sessions?.runningCount)} · 待审批 ${safeCount(sessions?.waitingApprovalCount)} · 异常 ${safeCount(sessions?.failedCount)}`,
-                      `${safeCount(sessions?.runningCount)} active · ${safeCount(sessions?.waitingApprovalCount)} waiting · ${safeCount(sessions?.failedCount)} failed`,
+                      `运行中 ${formatNumber(safeCount(sessions?.runningCount))} · 待审批 ${formatNumber(safeCount(sessions?.waitingApprovalCount))} · 异常 ${formatNumber(safeCount(sessions?.failedCount))}`,
+                      `${formatNumber(safeCount(sessions?.runningCount))} active · ${formatNumber(safeCount(sessions?.waitingApprovalCount))} waiting · ${formatNumber(safeCount(sessions?.failedCount))} failed`,
                     )}
                   />
                 </Col>
