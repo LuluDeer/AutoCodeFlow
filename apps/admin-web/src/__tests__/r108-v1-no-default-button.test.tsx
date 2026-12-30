@@ -15,7 +15,7 @@ import { dangerPopconfirm, destroyActiveDangerPopconfirm } from '../utils/danger
 interface CapturedConfirmProps {
   title?: unknown;
   okButtonProps?: { danger?: boolean };
-  autoFocusButton?: null | 'ok' | 'cancel';
+  focusable?: { autoFocusButton?: null | 'ok' | 'cancel' };
   onOk?: () => unknown;
   onCancel?: () => void;
 }
@@ -60,14 +60,14 @@ describe('confirmDanger — opt-in noDefaultButton', () => {
   it('keeps default focus semantics unchanged when noDefaultButton is absent', () => {
     const calls = captureConfirm();
     void confirmDanger({ title: '删除' });
-    expect(calls[0].autoFocusButton).toBeUndefined();
+    expect(calls[0].focusable?.autoFocusButton).toBeUndefined();
     expect(dispatchEnter(document).defaultPrevented).toBe(false);
   });
 
   it('blocks Enter and removes the guard after settling', async () => {
     const calls = captureConfirm();
     const pending = confirmDanger({ title: '永久删除', noDefaultButton: true });
-    expect(calls[0].autoFocusButton).toBeNull();
+    expect(calls[0].focusable?.autoFocusButton).toBeNull();
 
     const enter = dispatchEnter(document);
     expect(enter.defaultPrevented).toBe(true);

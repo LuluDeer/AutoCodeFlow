@@ -126,8 +126,8 @@ export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
         ...(opts.danger === false ? {} : { danger: true }),
         ...opts.okButtonProps,
       },
-      // antd 6：autoFocusButton:null 使 OK/Cancel 均不自动获焦；上面的捕获态 Enter 守卫兜底。
-      autoFocusButton: opts.noDefaultButton ? null : undefined,
+      // antd 6：focusable.autoFocusButton=null 使 OK/Cancel 均不自动获焦；上面的捕获态 Enter 守卫兜底。
+      focusable: opts.noDefaultButton ? { autoFocusButton: null } : undefined,
       onOk: async () => {
         try {
           if (opts.onOk) await opts.onOk();
