@@ -130,14 +130,20 @@ export function canRenderEntry(
   return readableSources.has(entry.source);
 }
 
-/** 供组件消费：规范化 → 源可读过滤 → 回 DTO（不改入参数组）。 */
+/**
+ * 供组件消费：规范化 → 保留期裁剪（R91-E2 接入运行路径）→ 源可读过滤 → 回 DTO（不改入参数组）。
+ * now 缺省为当前时间；测试可注入固定 now。
+ */
 export function selectRenderableItems(
   items: readonly UserNotificationItemDto[],
   readableSources: ReadonlySet<string>,
   source: string = NOTIFICATION_SOURCE_USER,
+  now: number = Date.now(),
 ): UserNotificationItemDto[] {
-  return items
-    .map((it) => normalizeNotification(it, source))
+  return pruneNotifications(
+    items.map((it) => normalizeNotification(it, source)),
+    now,
+  )
     .filter((e) => canRenderEntry(e, readableSources))
     .map((e) => e.item);
 }

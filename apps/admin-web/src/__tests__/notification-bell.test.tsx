@@ -47,7 +47,7 @@ function item(overrides: Record<string, unknown> = {}) {
     kind: "employee.grant.request.approved",
     payload: { requestId: "r-1", employeeId: "emp-42", decidedBy: "admin" },
     readAt: null,
-    createdAt: "2026-12-10T02:00:00.000Z",
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
     ...overrides,
   };
 }
@@ -90,7 +90,7 @@ beforeEach(() => {
     pageSize: 10,
   } as never);
   vi.mocked(markNotificationRead).mockResolvedValue(
-    item({ readAt: "2026-12-11T02:00:00.000Z" }) as never,
+    item({ readAt: new Date(Date.now() - 60_000).toISOString() }) as never,
   );
   vi.mocked(markAllNotificationsRead).mockResolvedValue({
     updated: 1,
@@ -189,6 +189,28 @@ describe("NotificationBell — 列表与本地化", () => {
         .getAllByTestId("notification-item-subject")
         .map((n) => n.textContent),
     ).toEqual(["emp-42", "emp-99", "emp-77", "emp-78"]);
+  });
+
+  it("超 7 天的通知不渲染，7 天内的照常渲染（R91-E2 保留期接入）", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    vi.mocked(listUserNotifications).mockResolvedValue({
+      data: [
+        item({ id: "n-fresh", createdAt: new Date(Date.now() - 3600_000).toISOString() }),
+        item({ id: "n-stale", createdAt: new Date(Date.now() - 30 * DAY).toISOString() }),
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 10,
+    } as never);
+    renderBell();
+    await screen.findByTestId("notification-unread-badge");
+    fireEvent.click(screen.getByTestId("notify-bell"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("notification-item").length).toBe(1),
+    );
+    expect(
+      screen.getByTestId("notification-item").getAttribute("data-notification-id"),
+    ).toBe("n-fresh");
   });
 
   it("空列表显示空态；loading 态可观测", async () => {

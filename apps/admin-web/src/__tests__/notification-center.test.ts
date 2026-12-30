@@ -123,3 +123,42 @@ describe("canRenderEntry / selectRenderableItems — 源不可读不画", () => 
     expect(readable.map((i) => i.id)).toEqual(["a", "b"]);
   });
 });
+
+describe("selectRenderableItems — 保留期接入运行路径（R91-E2）", () => {
+  it("超 7 天的条目被裁掉（now 可注入）", () => {
+    const fresh = dto({ id: "fresh", createdAt: new Date(NOW - 2 * DAY).toISOString() });
+    const stale = dto({ id: "stale", createdAt: new Date(NOW - 30 * DAY).toISOString() });
+    const out = selectRenderableItems(
+      [fresh, stale],
+      new Set([NOTIFICATION_SOURCE_USER]),
+      NOTIFICATION_SOURCE_USER,
+      NOW,
+    );
+    expect(out.map((i) => i.id)).toEqual(["fresh"]);
+  });
+
+  it("不传 now 时按当前时间裁剪：30 天前的不渲染，1 小时前的渲染", () => {
+    const fresh = dto({ id: "fresh", createdAt: new Date(Date.now() - 3600_000).toISOString() });
+    const stale = dto({ id: "stale", createdAt: new Date(Date.now() - 30 * DAY).toISOString() });
+    const out = selectRenderableItems([fresh, stale], new Set([NOTIFICATION_SOURCE_USER]));
+    expect(out.map((i) => i.id)).toEqual(["fresh"]);
+  });
+
+  it("超窗已读只保留最新 100 条（经 selectRenderableItems 运行路径）", () => {
+    const staleRead = Array.from({ length: 130 }, (_, i) =>
+      dto({
+        id: `r-${i}`,
+        readAt: new Date(NOW - (10 + i) * DAY).toISOString(),
+        createdAt: new Date(NOW - (10 + i) * DAY).toISOString(),
+      }),
+    );
+    const out = selectRenderableItems(
+      staleRead,
+      new Set([NOTIFICATION_SOURCE_USER]),
+      NOTIFICATION_SOURCE_USER,
+      NOW,
+    );
+    expect(out.length).toBe(NOTIFICATION_RETENTION.readKeep);
+    expect(out[0]?.id).toBe("r-0");
+  });
+});
