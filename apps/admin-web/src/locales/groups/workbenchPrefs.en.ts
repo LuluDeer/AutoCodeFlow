@@ -40,6 +40,8 @@ export default {
   'workbenchPrefs.session.pinUnavailableArchived': 'Archived sessions cannot be pinned',
   'workbenchPrefs.session.pinUnavailableDeleted': 'Deleted sessions cannot be pinned',
 
+  'workbenchPrefs.paneTreeMode.enable': 'Switch to two-pane layout',
+  'workbenchPrefs.paneTreeMode.disable': 'Switch back to three-column layout',
   'workbenchPrefs.restore.bannerTitle': 'Workspace layout was safely restored',
   'workbenchPrefs.restore.confirmLayout': 'Confirm current layout',
   'workbenchPrefs.restore.dismiss': 'Dismiss',

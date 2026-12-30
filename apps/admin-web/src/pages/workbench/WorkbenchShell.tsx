@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Drawer } from 'antd';
-import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import { getDesktopBridge } from '../../api/desktop-bridge';
@@ -33,10 +33,16 @@ import {
 } from './pane-layout-r30';
 import type { WorkbenchStreamStatus } from './stream';
 import { browserStorage, createTabPersistence } from '../../components/workbench/tab-persistence';
+import PaneTreeView, { type PaneSplitResize } from '../../components/workbench/PaneTreeView';
+import { focusPane, PRIMARY_PANE_ID } from '../../components/workbench/pane-layout-tree';
 import {
+  applyPaneSplitResize,
   createPaneTreePersistence,
+  ensureTwoPaneTree,
   loadPaneTreeRestore,
   confirmPaneTreeSessions,
+  PANE_TREE_MODE_STORAGE_KEY,
+  WORKBENCH_RAIL_PANE_ID,
   type PaneTreeRestoreState,
 } from './pane-tree-restore';
 
@@ -46,6 +52,12 @@ const INSPECTOR_PANEL_ID = 'wb-inspector-column';
 const RAIL_WIDTH_STORAGE_KEY = 'acf-web-wb-rail-width';
 const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-web-wb-inspector-width';
 const paneTreePersistence = createPaneTreePersistence();
+const paneTreeModePersistence = createTabPersistence<boolean>({
+  storage: browserStorage('localStorage'),
+  key: PANE_TREE_MODE_STORAGE_KEY,
+  serialize: (enabled) => (enabled ? 'pane-tree' : 'classic'),
+  parse: (raw) => raw === 'pane-tree',
+});
 
 /** 侧栏宽度持久化：同 key、同 schema（纯数字字符串），旧的裸 localStorage 数据可直接读回。 */
 function createPaneWidthPersistence(key: string, min: number, max: number) {
@@ -285,7 +297,7 @@ function usePaneLayout(args: {
   useEffect(() => {
     dockedRef.current = layout.docked;
   }, [layout.docked]);
-  return { ...layout, paneTreeRestore, confirmPaneRestore };
+  return { ...layout, paneTreeRestore, setPaneTreeRestore, confirmPaneRestore };
 }
 
 /** 把让位后的生效宽写进 CSS 令牌（data-layout 栅格规则消费）。 */
@@ -348,6 +360,10 @@ export default function WorkbenchShell({
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [restoreBannerDismissed, setRestoreBannerDismissed] = useState(false);
   const [restoreConfirmAttempted, setRestoreConfirmAttempted] = useState(false);
+  const [paneTreeMode, setPaneTreeMode] = useState<boolean>(() => paneTreeModePersistence.load(false));
+  const paneTreeModeRef = useRef(paneTreeMode);
+  paneTreeModeRef.current = paneTreeMode;
+  useEffect(() => paneTreeModePersistence.start(() => paneTreeModeRef.current), []);
   const afterInspectorClose = useRef<(() => void) | null>(null);
   const configInvalid = useDesktopConfigInvalid();
   const narrow = useMediaFlag('(max-width: 819px)');
@@ -362,7 +378,15 @@ export default function WorkbenchShell({
     singleColumn: isMobile || narrow,
     livePaneSessionIds,
   });
-  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth, paneTreeRestore, confirmPaneRestore } = layout;
+  const {
+    mode: shellLayout,
+    docked: inlineInspector,
+    railWidth,
+    inspectorWidth,
+    paneTreeRestore,
+    setPaneTreeRestore,
+    confirmPaneRestore,
+  } = layout;
   // 静态字面量键逐条列出，避免动态翻译键绕过 i18n 静态校验。
   const restoreReasonDescription = paneTreeRestore.reason === 'corrupt-json'
     ? t('workbenchPrefs.restore.reason.corrupt-json')
@@ -379,6 +403,36 @@ export default function WorkbenchShell({
               : t('workbenchPrefs.restore.reason.valid');
   const showRestoreBanner = paneTreeRestore.unvalidated && !restoreBannerDismissed;
   const singleColumn = shellLayout === 'one';
+  const paneTreeActive = paneTreeMode && !singleColumn;
+  const paneTreeModeLabel = paneTreeMode
+    ? t('workbenchPrefs.paneTreeMode.disable')
+    : t('workbenchPrefs.paneTreeMode.enable');
+  const togglePaneTreeMode = (): void => {
+    const next = !paneTreeMode;
+    // 只在数据可用（首次或已通过全量校验）时初始化两栏树；损坏/未验证态保持回退默认与原存储不动。
+    if (next && (paneTreeRestore.reason === 'first-restore' || !paneTreeRestore.unvalidated)) {
+      const twoPane = ensureTwoPaneTree(paneTreeRestore.snapshot);
+      if (twoPane !== paneTreeRestore.snapshot) {
+        setPaneTreeRestore({ ...paneTreeRestore, snapshot: twoPane });
+        paneTreePersistence.flush(() => twoPane);
+      }
+    }
+    paneTreeModeRef.current = next;
+    setPaneTreeMode(next);
+    paneTreeModePersistence.flush(() => next);
+  };
+  const onPaneTreeFocus = (paneId: string): void => {
+    const nextSnapshot = focusPane(paneTreeRestore.snapshot, paneId);
+    if (nextSnapshot === paneTreeRestore.snapshot) return;
+    setPaneTreeRestore({ ...paneTreeRestore, snapshot: nextSnapshot });
+    paneTreePersistence.flush(() => nextSnapshot);
+  };
+  const onPaneTreeResize = (resize: PaneSplitResize): void => {
+    const nextSnapshot = applyPaneSplitResize(paneTreeRestore.snapshot, resize.path, resize.ratio);
+    if (nextSnapshot === paneTreeRestore.snapshot) return;
+    setPaneTreeRestore({ ...paneTreeRestore, snapshot: nextSnapshot });
+    paneTreePersistence.flush(() => nextSnapshot);
+  };
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
   // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
@@ -545,6 +599,19 @@ export default function WorkbenchShell({
               >
                 <span className="cxwb-toggle-label">{t('workbench.layout.inspector')}</span>
               </Button>
+              {!singleColumn ? (
+                <Button
+                  className="cxwb-toggle"
+                  icon={<AppstoreOutlined aria-hidden />}
+                  onClick={togglePaneTreeMode}
+                  aria-pressed={paneTreeMode}
+                  aria-label={paneTreeModeLabel}
+                  title={paneTreeModeLabel}
+                  data-testid="workbench-pane-tree-mode-toggle"
+                >
+                  <span className="cxwb-toggle-label">{paneTreeModeLabel}</span>
+                </Button>
+              ) : null}
               {showTopNewSession ? (
                 <Button
                   type={newConversation ? 'default' : 'primary'}
@@ -637,9 +704,40 @@ export default function WorkbenchShell({
           data-pane-tree-version={paneTreeRestore.snapshot.version}
           data-pane-restore-state={paneTreeRestore.unvalidated ? 'unvalidated' : 'valid'}
           data-pane-restore-reason={paneTreeRestore.reason}
-          style={paneCssVars(railWidth, inspectorWidth)}
+          data-workbench-layout-mode={paneTreeActive ? 'pane-tree' : 'classic'}
+          style={{
+            ...paneCssVars(railWidth, inspectorWidth),
+            ...(paneTreeActive ? { display: 'block', gridTemplateColumns: 'minmax(0, 1fr)' } : {}),
+          }}
         >
-          {singleColumn ? null : (
+          {paneTreeActive ? (
+            <div
+              className="cxwb-pane-tree-shell"
+              data-testid="workbench-pane-tree-view"
+              style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, width: '100%', height: '100%' }}
+            >
+              <PaneTreeView
+                snapshot={paneTreeRestore.snapshot}
+                onFocusPane={onPaneTreeFocus}
+                onResizeSplit={onPaneTreeResize}
+                panels={{
+                  [PRIMARY_PANE_ID]: (
+                    <section className="cxwb-panel cxwb-center" aria-label={t('workbench.v2.conversation')}>
+                      {center}
+                    </section>
+                  ),
+                  [WORKBENCH_RAIL_PANE_ID]: (
+                    <section className="v4-col cxwb-panel cxwb-rail" aria-label={t('workbench.layout.sessions')}>
+                      {rail}
+                    </section>
+                  ),
+                  [INSPECTOR_PANEL_ID]: (
+                    <InspectorDismiss.Provider value={dismissInspector}>{inspector}</InspectorDismiss.Provider>
+                  ),
+                }}
+              />
+            </div>
+          ) : singleColumn ? null : (
             <>
               <section
                 id={RAIL_PANEL_ID}

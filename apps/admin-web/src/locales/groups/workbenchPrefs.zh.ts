@@ -39,6 +39,8 @@ export default {
   'workbenchPrefs.session.pinUnavailableArchived': '已归档的会话不可置顶',
   'workbenchPrefs.session.pinUnavailableDeleted': '已删除的会话不可置顶',
 
+  'workbenchPrefs.paneTreeMode.enable': '切到双窗格模式',
+  'workbenchPrefs.paneTreeMode.disable': '切回三栏模式',
   'workbenchPrefs.restore.bannerTitle': '工作台布局已按安全策略回退',
   'workbenchPrefs.restore.confirmLayout': '确认当前布局',
   'workbenchPrefs.restore.dismiss': '忽略',

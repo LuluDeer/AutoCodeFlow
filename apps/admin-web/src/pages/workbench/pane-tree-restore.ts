@@ -19,8 +19,12 @@ import {
   PRIMARY_PANE_ID,
   SPLIT_RATIO_MAX,
   SPLIT_RATIO_MIN,
+  clampSplitRatio,
+  collectPaneIds,
   confirmRestoredPaneSession,
   hasRestoredUnvalidated,
+  insertBeside,
+  isPaneTreeValid,
   makePrimaryTree,
   markRestoredUnvalidated,
   sanitizePersistedPaneLayout,
@@ -30,6 +34,9 @@ import {
 } from '../../components/workbench/pane-layout-tree';
 
 export const PANE_TREE_STORAGE_KEY = 'acf-web-wb-pane-tree';
+export const PANE_TREE_MODE_STORAGE_KEY = 'acf-web-wb-pane-tree-mode';
+export const WORKBENCH_RAIL_PANE_ID = 'workspace-rail';
+export const TWO_PANE_DEFAULT_RATIO = 0.28;
 
 export type PaneTreeRestoreReason =
   | 'valid'
@@ -204,4 +211,49 @@ export function createPaneTreePersistence(
     serialize: (snapshot) => JSON.stringify(snapshotOf(snapshot.tree, snapshot.focusedPaneId) ?? defaultSnapshot()),
     parse: (raw) => restorePaneTree(raw).snapshot,
   });
+}
+
+/**
+ * Two-pane entry layout for pane-tree mode: rail + protected primary pane.
+ * Preserves an already-valid multi-pane snapshot; never repairs a corrupted one.
+ */
+export function ensureTwoPaneTree(snapshot: PaneLayoutSnapshot): PaneLayoutSnapshot {
+  if (collectPaneIds(snapshot.tree).length >= 2) return snapshot;
+  const tree = insertBeside(
+    makePrimaryTree(),
+    PRIMARY_PANE_ID,
+    WORKBENCH_RAIL_PANE_ID,
+    'horizontal',
+    TWO_PANE_DEFAULT_RATIO,
+  );
+  return snapshotOf(tree, PRIMARY_PANE_ID) ?? snapshot;
+}
+
+/** Immutable split-ratio update along root-relative branch indices; clamped to model invariants. */
+export function applyPaneSplitResize(
+  snapshot: PaneLayoutSnapshot,
+  path: readonly number[],
+  rawRatio: number,
+): PaneLayoutSnapshot {
+  const ratio = clampSplitRatio(rawRatio);
+  if (!isPaneTreeValid(snapshot.tree)) return snapshot;
+  if (path.length === 0) {
+    if (snapshot.tree.type !== 'split' || snapshot.tree.ratio === ratio) return snapshot;
+    return { ...snapshot, tree: { ...snapshot.tree, ratio } };
+  }
+  const visit = (node: PaneNode, depth: number): PaneNode => {
+    if (node.type === 'leaf' || depth >= path.length) return node;
+    const branch = path[depth];
+    if (branch !== 0 && branch !== 1) return node;
+    if (depth === path.length - 1) {
+      if (node.ratio === ratio) return node;
+      return { ...node, ratio };
+    }
+    const child = branch === 0 ? node.first : node.second;
+    const nextChild = visit(child, depth + 1);
+    if (nextChild === child) return node;
+    return branch === 0 ? { ...node, first: nextChild } : { ...node, second: nextChild };
+  };
+  const tree = visit(snapshot.tree, 0);
+  return tree === snapshot.tree ? snapshot : { ...snapshot, tree };
 }
