@@ -26,6 +26,7 @@ import EmployeeGrantCreateModal, {
 } from './EmployeeGrantCreateModal';
 import EmployeeGrantBatchModal from './EmployeeGrantBatchModal';
 import EmployeeGrantBatchRevokeModal from './EmployeeGrantBatchRevokeModal';
+import GrantReachList from '../../components/employee-detail/GrantReachList';
 import '../../i18n';
 
 const { Text } = Typography;
@@ -189,6 +190,7 @@ function MobileGrantCards({
             <div>
               <Text type="secondary">{`${t('empDetail.grants.col.capabilitySubset')}: `}</Text>
               {renderSubset(grant.capabilitySubset, t)}
+              <GrantReachList facts={grant} />
             </div>
             <div>
               <Text type="secondary">{`${t('empDetail.grants.col.quota')}: `}</Text>
@@ -286,7 +288,12 @@ export default function EmployeeGrantsPanel({
       dataIndex: 'capabilitySubset',
       key: 'capabilitySubset',
       width: isCompactTable ? 155 : 200,
-      render: (value: string[] | undefined) => renderSubset(value, t),
+      render: (value: string[] | undefined, record: EmployeeGrant) => (
+        <>
+          {renderSubset(value, t)}
+          <GrantReachList facts={record} />
+        </>
+      ),
     },
     {
       title: t('empDetail.grants.col.quota'),

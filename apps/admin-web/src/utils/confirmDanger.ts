@@ -8,9 +8,26 @@
  *   okButtonProps.danger（默认 true）+ 标题/描述/按钮文案表达；调用方可用 danger:false
  *   关闭破坏性样式（非破坏操作）；
  * - 文案由调用方经 i18n 的 t() 传入，本模块不引入任何硬编码界面串。
+ *
+ * R93-G3 · 「不再询问」偏好（R16 interface-confirm-preference 范式）：
+ * - 传了 `preferenceKey` 才启用：偏好里已记「不再询问」→ 直接 resolve(true)（不弹框）；
+ * - 偏好未知 / 不完整 → 照常询问（shouldAskConfirm 未知按问）；
+ * - 只有**完整设置快照**（canOfferDontAskAgain）且传了 `dontAskAgainLabel` 才渲染
+ *   「不再询问」勾选；勾选 + 确认 → 写偏好；写失败 → toast（`preferenceWriteFailedLabel`），
+ *   不静默。
  */
+import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { Modal } from './modal';
+import { message } from './toast';
+import {
+  canOfferDontAskAgain,
+  defaultConfirmPreferenceStorage,
+  readConfirmPreference,
+  rememberDontAskAgain,
+  shouldAskConfirm,
+  type ConfirmPreferenceStorage,
+} from './confirmPreference';
 
 export interface ConfirmDangerOptions {
   title: ReactNode;
@@ -19,6 +36,14 @@ export interface ConfirmDangerOptions {
   cancelText?: ReactNode;
   /** 是否按「破坏性操作」语义呈现确认按钮；默认 true。 */
   danger?: boolean;
+  /** R93-G3：传了该 key 即启用「不再询问」偏好（未知按问）。 */
+  preferenceKey?: string;
+  /** 「不再询问」勾选文案（由调用方 t() 传入；不传则不渲染勾选）。 */
+  dontAskAgainLabel?: string;
+  /** 写偏好失败时的 toast 文案。 */
+  preferenceWriteFailedLabel?: string;
+  /** 测试注入：偏好存储（缺省 window.localStorage）。 */
+  preferenceStorage?: ConfirmPreferenceStorage | null;
 }
 
 export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
@@ -29,13 +54,57 @@ export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
       settled = true;
       resolve(value);
     };
+    const prefKey =
+      typeof opts.preferenceKey === 'string' && opts.preferenceKey.trim()
+        ? opts.preferenceKey
+        : null;
+    const storage = prefKey
+      ? opts.preferenceStorage === undefined
+        ? defaultConfirmPreferenceStorage()
+        : opts.preferenceStorage
+      : null;
+    const snapshot = prefKey ? readConfirmPreference(storage) : null;
+    // 已知「不再询问」→ 直接放行，不弹框。
+    if (prefKey && !shouldAskConfirm(snapshot, prefKey)) {
+      settle(true);
+      return;
+    }
+    const offerDontAsk =
+      prefKey !== null &&
+      typeof opts.dontAskAgainLabel === 'string' &&
+      opts.dontAskAgainLabel.length > 0 &&
+      canOfferDontAskAgain(snapshot);
+    let dontAsk = false;
+    const checkbox = createElement(
+      'label',
+      { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 } },
+      createElement('input', {
+        type: 'checkbox',
+        'data-testid': 'confirm-dont-ask-again',
+        onChange: (e: { target: { checked: boolean } }) => {
+          dontAsk = e.target.checked;
+        },
+      }),
+      opts.dontAskAgainLabel,
+    );
+    const body = offerDontAsk
+      ? createElement('div', null, opts.content, checkbox)
+      : opts.content;
     Modal.confirm({
       title: opts.title,
-      content: opts.content,
+      content: body,
       okText: opts.confirmText,
       cancelText: opts.cancelText,
       okButtonProps: opts.danger === false ? undefined : { danger: true },
       onOk: () => {
+        if (offerDontAsk && dontAsk && prefKey) {
+          const result = rememberDontAskAgain(storage, prefKey);
+          if (!result.ok) {
+            message.error(
+              opts.preferenceWriteFailedLabel ?? 'Failed to save the preference',
+            );
+          }
+        }
         settle(true);
       },
       onCancel: () => {

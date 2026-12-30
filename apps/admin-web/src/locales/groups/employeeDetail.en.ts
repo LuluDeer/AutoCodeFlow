@@ -489,4 +489,8 @@ export default {
   'empDetail.reactivate.item.charter': 'Duty charters',
   'empDetail.reactivate.item.grant': 'Employee grants',
   'empDetail.reactivate.item.delegation': 'Existing delegations',
+  'empDetail.grants.reach.capability': 'Capability',
+  'empDetail.grants.reach.project': 'Project',
+  'empDetail.grants.reach.resource': 'Resource',
+  'empDetail.grants.reach.device': 'Device',
 };

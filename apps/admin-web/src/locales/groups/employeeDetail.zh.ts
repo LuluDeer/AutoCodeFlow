@@ -489,4 +489,8 @@ export default {
   'empDetail.reactivate.item.charter': '值守章程',
   'empDetail.reactivate.item.grant': '员工授权',
   'empDetail.reactivate.item.delegation': '旧委派',
+  'empDetail.grants.reach.capability': '能力',
+  'empDetail.grants.reach.project': '项目',
+  'empDetail.grants.reach.resource': '资源',
+  'empDetail.grants.reach.device': '设备',
 };
