@@ -35,6 +35,7 @@ import { showApiError } from '../../utils/error';
 import { Modal } from '../../utils/modal';
 
 import { kbDocsApi } from './api';
+import './knowledge-base.css';
 import DocDetailDrawer from './components/DocDetailDrawer';
 import DocFilterBar from './components/DocFilterBar';
 import ExportDocsButton from './components/ExportDocsButton';
@@ -289,7 +290,7 @@ export function KnowledgeBasePage() {
   };
 
   return (
-    <div>
+    <div className="knowledge-base-page">
       <PageHeader
         title={t('knowledgeBase.title')}
         description={t('knowledgeBase.description')}

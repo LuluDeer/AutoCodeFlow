@@ -1,0 +1,27 @@
+/* R86-V3：≤768px（en + stress 数据）下 antd 分页器是 nowrap flex，页码 + 8 位尾页 +
+   每页条数总宽 332px > 列宽 296px → 文本溢出容器（text-bleed）且整条被判 flex-squeeze。
+   对齐 task-list 既有做法：窄屏允许分页项换行、解除每项右 margin，并让 li 与内层
+   可点控件一起抬到 --acf-touch-target（否则 44px 触控层会压到换行后的下一行）。 */
+@media (max-width: 768px) {
+  .knowledge-base-page .ant-pagination {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .knowledge-base-page .ant-pagination > li { margin-inline-end: 0; }
+  .knowledge-base-page .ant-pagination-item,
+  .knowledge-base-page .ant-pagination-prev,
+  .knowledge-base-page .ant-pagination-next,
+  .knowledge-base-page .ant-pagination-jump-prev,
+  .knowledge-base-page .ant-pagination-jump-next {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+  .knowledge-base-page .ant-pagination-item a,
+  .knowledge-base-page .ant-pagination-prev button,
+  .knowledge-base-page .ant-pagination-next button {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+}

@@ -115,15 +115,15 @@ export function HistoryRail(props: {
               <span className="truncate text-ui-base font-medium leading-5 text-fg-primary" title={record.taskName}>{record.taskName}</span>
               <StatusBadge status={record.status} />
             </div>
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-ui-xs text-fg-muted tabular-nums">
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ui-xs text-fg-muted tabular-nums">
               <span className="shrink-0">{formatTime(record.startTime)}</span>
               <span aria-hidden="true">·</span>
               <span className="shrink-0">{formatDuration(record)}</span>
               {record.errorMessage || record.goal ? (
-                <>
+                <span className="flex min-w-[8ch] flex-1 items-center gap-1.5">
                   <span aria-hidden="true">·</span>
                   <span className="min-w-0 flex-1 truncate" title={record.errorMessage || record.goal}>{record.errorMessage || record.goal}</span>
-                </>
+                </span>
               ) : null}
             </div>
           </button>

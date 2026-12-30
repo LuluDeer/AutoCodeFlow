@@ -1004,3 +1004,15 @@
     transform: scale(1.15);
   }
 }
+
+/* R86-V3：antd Empty 默认插画（viewBox 184x152）被 .ant-empty-image 的固定 100px 高 +
+   svg{height:100%} 压扁成 184x100（320px 实测 Δ52% ⇒ media-distorted）。
+   容器高度随插画、svg 按自身比例渲染，不再变形。 */
+.acf-rt-page .ant-empty-image {
+  height: auto;
+}
+
+.acf-rt-page .ant-empty-image svg {
+  height: auto;
+  max-width: 100%;
+}

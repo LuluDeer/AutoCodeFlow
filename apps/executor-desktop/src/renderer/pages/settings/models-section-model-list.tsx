@@ -308,7 +308,7 @@ function ModelConfigEditor({
         </div>
 
         <label className="flex flex-col gap-1.5">
-          <span className="text-ui-xs font-medium text-fg-secondary">{t('settings.models.maxOutputLabel')}</span>
+          <span className="flex min-h-[var(--control-h-xs)] items-center text-ui-xs font-medium text-fg-secondary">{t('settings.models.maxOutputLabel')}</span>
           <Input
             type="number"
             min={1}
@@ -322,7 +322,7 @@ function ModelConfigEditor({
         </label>
 
         <label className="flex flex-col gap-1.5">
-          <span className="text-ui-xs font-medium text-fg-secondary">{t('cfg.localModel.fieldTemperature')}</span>
+          <span className="flex min-h-[var(--control-h-xs)] items-center text-ui-xs font-medium text-fg-secondary">{t('cfg.localModel.fieldTemperature')}</span>
           <Input
             type="number"
             min={0}
