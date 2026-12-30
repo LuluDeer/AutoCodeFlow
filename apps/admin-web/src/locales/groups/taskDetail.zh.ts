@@ -94,6 +94,8 @@ export default {
   'taskDetail.glueUnsaved.cancel': '留下',
   'taskDetail.glueUnsaved.message': '脚本有未保存的修改，离开此页面将丢失这些更改。确定离开吗？',
   'taskDetail.glueUnsaved.ok': '离开',
+  'taskDetail.glueUnsaved.saveAndLeave': '保存并离开',
+  'taskDetail.glueUnsaved.stale': '内容在确认期间发生变化，未执行离开；请再次确认。',
   'taskDetail.glueUnsaved.title': 'Glue 脚本有未保存的修改',
   'taskDetail.kill': '终止',
   'taskDetail.killConfirmDesc': '终止后执行将中断且不可恢复。',

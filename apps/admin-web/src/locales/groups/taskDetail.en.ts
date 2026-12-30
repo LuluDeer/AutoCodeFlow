@@ -94,6 +94,8 @@ export default {
   'taskDetail.glueUnsaved.cancel': 'Stay',
   'taskDetail.glueUnsaved.message': 'The script has unsaved changes. Leaving this page will discard them. Leave anyway?',
   'taskDetail.glueUnsaved.ok': 'Leave',
+  'taskDetail.glueUnsaved.saveAndLeave': 'Save & Leave',
+  'taskDetail.glueUnsaved.stale': 'Content changed while confirming; nothing was saved or left. Please confirm again.',
   'taskDetail.glueUnsaved.title': 'Unsaved Glue script changes',
   'taskDetail.kill': 'Terminate',
   'taskDetail.killConfirmDesc': 'The execution will be interrupted and cannot be recovered.',

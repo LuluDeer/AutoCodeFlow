@@ -134,7 +134,7 @@ describe('GLUE-DIRTY-NAV：TaskDetailPage 的 Glue 未保存守卫', () => {
     // 再导航并确认离开：proceed 后才到 B。
     await act(async () => { fireEvent.click(screen.getByTestId('nav-probe')); });
     const again = await screen.findByRole('dialog', { name: UNSAVED_DIALOG });
-    await act(async () => { fireEvent.click(within(again).getByRole('button', { name: /离\s*开/ })); });
+    await act(async () => { fireEvent.click(within(again).getByRole('button', { name: /^离\s*开$/ })); });
     await waitFor(() => expect(router.state.location.pathname).toBe(DEST));
     expect(await screen.findByTestId('destination')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: UNSAVED_DIALOG })).toBeNull();

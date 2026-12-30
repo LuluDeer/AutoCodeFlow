@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type RefObject } from 'react';
 import { Select, Button, Space, Typography } from 'antd';
 import { message } from '../utils/toast';
 import { Editor, loader } from '@monaco-editor/react';
@@ -38,9 +38,11 @@ interface GlueEditorProps {
   taskRuntime?: string;
   /** dirty 变化外抛：父级据此拦截未保存脚本丢失（useBlocker/beforeunload） */
   onDirtyChange?: (dirty: boolean) => void;
+  /** R108-V2：暴露保存句柄，供未保存守卫「保存并离开」第三态调用（不改 monaco 懒加载边界） */
+  saveHandleRef?: RefObject<(() => Promise<boolean>) | null>;
 }
 
-export default function GlueEditor({ taskId, initialSource, initialLanguage, taskRuntime, onDirtyChange }: GlueEditorProps) {
+export default function GlueEditor({ taskId, initialSource, initialLanguage, taskRuntime, onDirtyChange, saveHandleRef }: GlueEditorProps) {
   const { t } = useTranslation();
   // 第四轮审计：订阅推导后的实际主题（resolved），light→"vs"、dark→"vs-dark"
   // （monaco 内置主题名；仓库无自定义 monaco 主题注册，tokens.ts 无既有映射可循）。
@@ -122,19 +124,29 @@ echo '{"status": "ok", "message": "Task completed successfully"}'
 `,
   };
 
-  const handleSave = useCallback(async () => {
-    if (!taskId) return;
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!taskId) return false;
     setSaving(true);
     try {
       await tasksApi.updateGlue(taskId, source, language);
       message.success(t('glueEditor.saveSuccess'));
       markDirty(false);
+      return true;
     } catch (err: unknown) {
       showApiError(err, t('glueEditor.saveFail'));
+      return false;
     } finally {
       setSaving(false);
     }
   }, [taskId, source, language, markDirty, t]);
+
+  useEffect(() => {
+    if (!saveHandleRef) return;
+    saveHandleRef.current = handleSave;
+    return () => {
+      if (saveHandleRef.current === handleSave) saveHandleRef.current = null;
+    };
+  }, [saveHandleRef, handleSave]);
 
   const useTemplate = () => {
     const tpl = defaultTemplates[language] || defaultTemplates.python;

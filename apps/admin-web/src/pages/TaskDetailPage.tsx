@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense, type ReactNode } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Card,
   Descriptions,
   Tag,
@@ -20,6 +20,7 @@ import { Card,
   Checkbox, Dropdown, theme } from 'antd';
 import type { MenuProps } from 'antd';
 import { message } from '../utils/toast';
+import { useGlueUnsavedGuard } from './task-detail/useGlueUnsavedGuard';
 import {
   ApartmentOutlined,
   ApiOutlined,
@@ -101,7 +102,6 @@ import { useTaskVersionRollback } from './task-detail/useTaskVersionRollback';
 // 在别的端点上），故与相邻的「版本历史」按钮同级：**不加** `isAdmin` 门控、
 // **不包** `adminOnly` Tooltip。加了反而会让非管理员看得到任务却导不出它。
 import { useTaskDefinitionExport } from './task-detail/useTaskDefinitionExport';
-import TaskDetailUnsavedGuard from './task-detail/TaskDetailUnsavedGuard';
 // V5（2026-11）详情页私有版式：页头状态行 / Tab 容器 / 表单提交条 / 向导步骤轨。
 // 只消费 --cx-* / --acf-* 令牌；类名作用域 `cdp-`，不外溢到其它切片。
 import '../styles/detail-pages-v5.css';
@@ -327,7 +327,6 @@ export default function TaskDetailPage() {
   const [tplSaving, setTplSaving] = useState(false);
   // GLUE-DIRTY-NAV：dirty 统一交给守卫组件（站内 useBlocker + beforeunload）。
   const [glueDirty, setGlueDirty] = useState(false);
-  const withGuard = (node: ReactNode) => <TaskDetailUnsavedGuard dirty={glueDirty}>{node}</TaskDetailUnsavedGuard>;
 
   const taskStatusLabels = TASK_STATUS_LABEL(t);
 
@@ -414,6 +413,9 @@ export default function TaskDetailPage() {
   // 「全平台」后再引回。
 
   const { data: task, isLoading: taskLoading, error: taskError } = useTaskDetail(id);
+  const { withGuard, glueSaveHandleRef, onGlueDirtyChange } = useGlueUnsavedGuard({
+    dirty: glueDirty, setDirty: setGlueDirty, taskId: id, baseline: { source: task?.glueSource, language: task?.glueLanguage },
+  });
 
   const { data: execData, isLoading: execLoading, error: execError, refetch: refetchExecs } = useTaskExecutions(id, { page: execPage, pageSize: EXEC_PAGE_SIZE });
 
@@ -517,9 +519,7 @@ export default function TaskDetailPage() {
   if (taskLoading && !task) return withGuard(<div className="cdp-page cdp-loading-state"><PageSkeleton variant="table" rows={6} /></div>);
   // U7: 请求失败 ≠ 任务不存在——404/403/5xx 分流外提到 TaskLoadErrorView（控函数体量）。
   if (!task && taskError) {
-    return withGuard(
-      <TaskLoadErrorView error={taskError} onBack={() => nav('/tasks')} onRetry={refreshTask} />,
-    );
+    return withGuard(<TaskLoadErrorView error={taskError} onBack={() => nav('/tasks')} onRetry={refreshTask} />);
   }
   if (!task) {
     // 排查清单 #4：任务不存在（id 非法/已在别处删除且查询被禁用）时不能只给一句
@@ -587,8 +587,7 @@ export default function TaskDetailPage() {
     }
   };
 
-  return withGuard(
-    <div className="cdp-page">
+  return withGuard(<div className="cdp-page">
       {/* UI-03：页头标准化（原 Typography.Title 区块迁入 PageHeader，面包屑语义=任务→详情（≤2 跳））。
           V5（2026-11 详情页打磨）：页头动作区从 6 枚文字按钮收敛到 **1 个主操作 + 1 个「更多」**——
           「返回 / 查看全部产物 / 请 Agent 诊断 / 立即触发 / 更多 / 删除」实测在 375px 下把动作区撑到
@@ -954,7 +953,8 @@ export default function TaskDetailPage() {
                     initialSource={task.glueSource ?? undefined}
                     initialLanguage={task.glueLanguage ?? undefined}
                     taskRuntime={task.runtime}
-                    onDirtyChange={setGlueDirty}
+                    onDirtyChange={onGlueDirtyChange}
+                    saveHandleRef={glueSaveHandleRef}
                   />
                 </Suspense>
               </Card>
