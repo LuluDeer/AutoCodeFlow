@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R110 / Wave 96 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R111 / Wave 97 收口 · 交接版 · ≤50 行）
 
-**基线**：23ced014c（develop）· 代码工作树干净 · 未 push · R79–R110 累计 143 个提交（自 df5772ebd 起）。
+**基线**：b6bff5159（develop）· 代码工作树干净 · 未 push · R79–R111 累计 152 个提交（自 df5772ebd 起）。
 
-## Round 79–109（已提交，摘要）
+## Round 79–110（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线；R80 Wave 66 搜索降级结构化/连接三态/桌面终态页；R81 Wave 67 桌面读游标/保险库诊断/清 5 条基线红。
 - R82 Wave 68 保险库 use-list IPC/群列表退避/mentions 降级/SSE heartbeat · R83 Wave 69 三口径极端口径验收 · R84 Wave 70 320px 窄屏与探针正负样本 · R85 Wave 71 四口径 0 err + OpenAPI 刷新。
 - R86 Wave 72 真 PG 463/464 迁移与真 Nest HTTP 四端点 · R87 Wave 73 probe 口径/r87-a2 e2e · R88 Wave 74 **size-caps 非豁免清零 → 941 全 ALLOW** + 信息架构对照。
@@ -16,17 +16,18 @@
 - R107 Wave 93 滚动锚点第二页/行键盘第二页/Popconfirm 第四批（116→102）/表单校验对照 · R108 Wave 94 noDefaultButton 防误触/**V2 纠正 brief 前提不重造 useBlocker 并补三态「保存并离开」**/formValidationA11y/五口径与真栈回归。
 - R109 Wave 95 noDefaultButton 精扩 10 处/formValidationA11y 扩 3 页并自修两 helper bug/TaskFormPage 三态守卫/任务进度对照。
 - R110 Wave 96 统一任务状态键（12 态 fail-closed + 终态停轮询，接 TaskListPage）· 进度展示纯函数模型（展示不写回、未完成 <100、失败保留 stored）· 卡住看门狗可控时钟模型（审批豁免、旧执行拒收）· R109 全量回归。
-- R110 lead R6：web tsc 0；vitest 3 files/71 passed；lint:i18n 0（9576↔12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
-- PLAN-CLAIMS 压缩迁移 Wave 95/92 原文逐字归档并加 Wave 96 后 184229B；AGENT_HANDOFF 新增 Wave 96 段后 115201B / 300 行。
+- R111 Wave 97 统一状态映射接 ExecutionsTab（Agent 域不强合）· 目标进度接真实 UI（EmployeeGoalsPage 展示不写回，active <100）· 卡住看门狗接真实定时器与等待审批/真卡住诊断（自修 prevRef 首拍漏判）· R110 全量回归。
+- R111 lead R6：web tsc 0；vitest 6 files/89 passed；lint:i18n 0（9576↔12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
+- PLAN-CLAIMS 压缩迁移 Wave 96 与 `1790000000212` 原文逐字归档并加 Wave 97 后 183605B；AGENT_HANDOFF 新增 Wave 97 段后 121580B / 310 行。
 ## 未结项（如实）
 - **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- X1 仅接 TaskListPage（ExecutionsTab 未迁）；X2 未接 UI/状态写路径；X3 未接生产定时器/轮询调用点；X1–X3 未跑真浏览器/ui-audit/真栈 e2e；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 recovery-navigation.ts 未接生产；真机点击/真 Electron/其余 20+ real-stack/CI 复现未做。
-## 下轮第一步（Round 111 · 已立项 Y1–Y4）
+- Y1–Y3 未跑真浏览器/ui-audit/真栈/真 Electron；Y2 `GoalStatus` 无 `failed` 以 `cancelled` 验证；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真机点击/真 Electron/其余 20+ real-stack/CI 复现未做。
+## 下轮第一步（Round 112 · 已立项 Z1–Z4）
 | 片 | 目标 |
 |---|---|
-| Y1 | `task-status-model` 接第二/三处状态映射（ExecutionsTab、AgentSessionsPage），三处统一且语义不变 |
-| Y2 | `task-progress-model` 接 1 处真实 UI（先核查真实进度数据源，无则 hand_back，不臆造进度） |
-| Y3 | `stall-watchdog` 接 1 处真实轮询/诊断路径（受控注入定时器、stop/disarm 清理、审批豁免） |
-| Y4 | R110 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归 |
+| Z1 | 终态快照保留模型（R14 `TaskProgressOverlay` 4 秒）+ 接 1 处真实展示（终态完成/失败后短时保留进度与恢复动作），红→绿 |
+| Z2 | 批量恢复进度模型 `createRestartResumeProgress`（R15）：operationId 作用域、启动前告知「已接纳 vs 已跳过」、幂等补写，纯函数 + 单测 |
+| Z3 | 参考库对照（只读，新主题）：长任务中断/取消/重试语义与用户反馈 → `opensource/notes/r112-cancel-retry-semantics.md` + 下一轮切片候选 |
+| Z4 | R111 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归，有真缺陷则修或 hand_back |
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
