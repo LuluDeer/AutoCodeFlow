@@ -22,6 +22,7 @@ import ApplicationDetailPage from '../pages/ApplicationDetailPage';
 import { applicationsApi, deploymentsApi, type Application, type VersionHistoryEntry } from '../api/applications';
 import { tasksApi, type Task } from '../api/tasks';
 import { useAuthStore } from '../store/auth';
+import { Modal as confirmModal } from '../utils/modal';
 
 vi.mock('../api/applications', () => ({
   applicationsApi: {
@@ -147,7 +148,15 @@ async function confirmDialog(titleText: string) {
     const holders = Array.from(
       document.body.querySelectorAll('.ant-modal-confirm'),
     ) as HTMLElement[];
-    layer = holders.filter((h) => h.textContent?.includes(titleText)).pop();
+    // confirmDanger 的 onOk 同步 settle ⇒ 上一用例的弹层可能仍在 zoom-leave
+    // 动画里（jsdom 不跑 CSS 动画、节点不会自行移除）；只取活跃弹层，避免点到旧 ok。
+    layer = holders
+      .filter(
+        (h) =>
+          !h.classList.contains('ant-zoom-leave') &&
+          h.textContent?.includes(titleText),
+      )
+      .pop();
     expect(layer).toBeTruthy();
   });
   const layerBtns = Array.from(layer!.querySelectorAll('button')) as HTMLButtonElement[];
@@ -175,6 +184,7 @@ async function confirmDeployModal() {
 
 beforeEach(() => {
   cleanup();
+  confirmModal.destroyAll();
   vi.clearAllMocks();
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   mockedApps.get.mockResolvedValue(appFixture);

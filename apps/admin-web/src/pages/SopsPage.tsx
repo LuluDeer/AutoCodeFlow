@@ -11,6 +11,7 @@ import {
 import { message } from '../utils/toast';
 // 归档被 409 拒绝时的二段确认（取消指派 → 重试归档）
 import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 // 归档/恢复的 409（有未结束指派）要透出后端文案而非通用失败
 import { showApiError } from '../utils/error';
 import { ReloadOutlined, SearchOutlined, VideoCameraOutlined } from '@ant-design/icons';
@@ -740,16 +741,16 @@ export default function SopsPage() {
     }
   };
 
-  const confirmPromoteCandidate = (info: CandidatePackageInfo) => {
+  const confirmPromoteCandidate = async (info: CandidatePackageInfo) => {
     if (!info.packageId) return;
     const packageId = info.packageId;
-    confirmModal.confirm({
+    const confirmed = await confirmDanger({
       title: t('sops.candidatePackage.promoteConfirmTitle'),
       content: t('sops.candidatePackage.promoteConfirmBody'),
-      okText: t('sops.candidatePackage.promoteConfirmOk'),
+      confirmText: t('sops.candidatePackage.promoteConfirmOk'),
       cancelText: t('sops.candidatePackage.promoteConfirmCancel'),
-      onOk: () => promoteCandidate(packageId),
     });
+    if (confirmed) await promoteCandidate(packageId);
   };
 
   const assignmentColumns: ColumnsType<SopAssignment> = [

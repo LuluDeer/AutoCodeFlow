@@ -125,6 +125,8 @@ describe('执行器批量操作：部分失败收敛选中集到失败台', () =
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     await spy.mock.calls[0][0].onOk!();
+    // confirmDanger 单次 settle 后由 await 续体执行批量移除，等待副作用落地。
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 
     expect(executorsApi.remove).toHaveBeenCalledTimes(2);
     expect(onDone).toHaveBeenCalledTimes(1);

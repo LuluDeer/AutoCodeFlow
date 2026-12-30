@@ -13,6 +13,7 @@
  */
 import { Alert, Tag, Typography } from 'antd';
 import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import type { Executor } from '../../api/executors';
 import { executorsApi } from '../../api/executors';
@@ -282,7 +283,7 @@ export function confirmBatchRotateToken(params: BatchConfirmParams): void {
  *  2. 二次确认里**逐台列出**，并把「删除后需重新注册」写进正文。
  *  3. 逐台结果汇总（runBatch allSettled）——部分失败不掩盖成功台。
  */
-export function confirmBatchRemoveExecutors(params: BatchConfirmParams): void {
+export async function confirmBatchRemoveExecutors(params: BatchConfirmParams): Promise<void> {
   const { executors, t, onStart, onSettle, onDone } = params;
   const offline = executors.filter((ex) => ex.status !== 'online');
   if (offline.length === 0) {
@@ -290,9 +291,8 @@ export function confirmBatchRemoveExecutors(params: BatchConfirmParams): void {
     return;
   }
   const skippedOnline = executors.length - offline.length;
-  confirmModal.confirm({
+  const confirmed = await confirmDanger({
     title: t('batchAction.removeConfirmTitle', { count: offline.length }),
-    width: 560,
     content: (
       <div>
         <Alert
@@ -316,27 +316,25 @@ export function confirmBatchRemoveExecutors(params: BatchConfirmParams): void {
         </div>
       </div>
     ),
-    okText: t('batchAction.confirmRemove'),
-    okButtonProps: { danger: true },
+    confirmText: t('batchAction.confirmRemove'),
     cancelText: t('batchAction.cancel'),
-    onOk: async () => {
-      onStart?.();
-      try {
-        const summary = await runBatch(
-          offline,
-          async (ex) => {
-            await executorsApi.remove(ex.id);
-            return {};
-          },
-          t('batchAction.operateFail'),
-        );
-        reportBatchSummary(summary, t('batchAction.batchRemoveOk'), t);
-        onDone?.(failedExecutorIds(summary));
-      } catch (err) {
-        showApiError(err, t('batchAction.removeFail'));
-      } finally {
-        onSettle?.();
-      }
-    },
   });
+  if (!confirmed) return;
+  onStart?.();
+  try {
+    const summary = await runBatch(
+      offline,
+      async (ex) => {
+        await executorsApi.remove(ex.id);
+        return {};
+      },
+      t('batchAction.operateFail'),
+    );
+    reportBatchSummary(summary, t('batchAction.batchRemoveOk'), t);
+    onDone?.(failedExecutorIds(summary));
+  } catch (err) {
+    showApiError(err, t('batchAction.removeFail'));
+  } finally {
+    onSettle?.();
+  }
 }

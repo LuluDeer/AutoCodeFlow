@@ -18,7 +18,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 import { appAuthzApi, type MyAuthorizationItem } from './api';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { formatDateTime } from '../../utils/timeFormat';
 import LoadingState from '../../components/LoadingState';
 import PageHeader from '../../components/PageHeader';
@@ -98,15 +98,14 @@ export default function MyAuthorizationsPage() {
   );
 
   const askRevoke = useCallback(
-    (row: MyAuthorizationItem) => {
-      Modal.confirm({
+    async (row: MyAuthorizationItem) => {
+      const confirmed = await confirmDanger({
         title: t('appAuthz.mine.revokeConfirmTitle', { app: row.appName }),
         content: t('appAuthz.mine.revokeConfirmBody'),
-        okText: t('appAuthz.mine.revoke'),
+        confirmText: t('appAuthz.mine.revoke'),
         cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        onOk: () => revoke(row),
       });
+      if (confirmed) await revoke(row);
     },
     [revoke, t],
   );

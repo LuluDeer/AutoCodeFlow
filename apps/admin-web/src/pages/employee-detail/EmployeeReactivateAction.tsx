@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { employeesApi } from '../../api/employees';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import type { ReactivateNotRestoredKind } from './lifecycle-types';
 
 /** 复职后不自动恢复的对象类别（与后端回执顺序一致）。 */
@@ -37,8 +37,8 @@ export default function EmployeeReactivateAction({
 
   if (!archived) return null;
 
-  const handleClick = () => {
-    confirmModal.confirm({
+  const handleClick = async () => {
+    const confirmed = await confirmDanger({
       title: t('empDetail.reactivate.confirmTitle'),
       content: (
         <div>
@@ -50,27 +50,26 @@ export default function EmployeeReactivateAction({
           </ul>
         </div>
       ),
-      okText: t('empDetail.reactivate.ok'),
+      confirmText: t('empDetail.reactivate.ok'),
       cancelText: t('empDetail.reactivate.cancel'),
-      onOk: async () => {
-        setPending(true);
-        try {
-          const result = await employeesApi.reactivate(employeeId);
-          const summary = result.notRestored
-            .map((item) => {
-              const label = t(`empDetail.reactivate.item.${item.kind}`);
-              return item.count == null ? label : `${label}（${item.count}）`;
-            })
-            .join(t('common.listSep.comma'));
-          message.success(t('empDetail.reactivate.success', { items: summary }));
-          onDone();
-        } catch (err: unknown) {
-          showApiError(err, t('empDetail.reactivate.fail'));
-        } finally {
-          setPending(false);
-        }
-      },
     });
+    if (!confirmed) return;
+    setPending(true);
+    try {
+      const result = await employeesApi.reactivate(employeeId);
+      const summary = result.notRestored
+        .map((item) => {
+          const label = t(`empDetail.reactivate.item.${item.kind}`);
+          return item.count == null ? label : `${label}（${item.count}）`;
+        })
+        .join(t('common.listSep.comma'));
+      message.success(t('empDetail.reactivate.success', { items: summary }));
+      onDone();
+    } catch (err: unknown) {
+      showApiError(err, t('empDetail.reactivate.fail'));
+    } finally {
+      setPending(false);
+    }
   };
 
   return (

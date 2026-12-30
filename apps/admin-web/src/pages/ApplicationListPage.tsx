@@ -17,7 +17,7 @@ import { Table,
   Alert } from 'antd';
 import { message } from '../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import {
   PlusOutlined, UploadOutlined, ReloadOutlined, GithubOutlined,
   SearchOutlined, FilterOutlined, EyeOutlined, RocketOutlined,
@@ -444,7 +444,7 @@ export default function ApplicationListPage() {
     } else {
       lines.push(t('appList.deleteImpact.unavailable'));
     }
-    confirmModal.confirm({
+    const confirmed = await confirmDanger({
       title: t('appList.deleteConfirm'),
       content: (
         <div>
@@ -456,15 +456,15 @@ export default function ApplicationListPage() {
           </ul>
         </div>
       ),
-      okText: t('appList.deleteOk'),
-      okButtonProps: { danger: true, loading: deletingId === app.id },
+      confirmText: t('appList.deleteOk'),
       cancelText: t('appList.deploy.cancel'),
-      onOk: () => handleDelete(app.id),
-      onCancel: () => {
-        // 放弃删除：释放锁，允许对该行再次发起删除
-        deleteLockRef.current = false;
-      },
     });
+    if (!confirmed) {
+      // 放弃删除：释放锁，允许对该行再次发起删除
+      deleteLockRef.current = false;
+      return;
+    }
+    await handleDelete(app.id);
   };
 
   // FORM-IDEM：saving 要到 validateFields 之后才置位 ⇒ 校验在途连点会各建一个应用

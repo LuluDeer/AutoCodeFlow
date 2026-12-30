@@ -53,7 +53,7 @@ import {
 } from './nodePairingTypes';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { getErrMsg, showApiError } from '../../utils/error';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
 
@@ -548,8 +548,8 @@ export default function NodePairingGovernanceCard({
     }
   };
 
-  const handleConfirmReject = (req: NodePairingRequestView) => {
-    confirmModal.confirm({
+  const handleConfirmReject = async (req: NodePairingRequestView) => {
+    const confirmed = await confirmDanger({
       title: copy.rejectConfirmTitle,
       content: (
         <Space orientation="vertical" size={6}>
@@ -559,23 +559,21 @@ export default function NodePairingGovernanceCard({
           </Text>
         </Space>
       ),
-      okText: copy.rejectConfirmOk,
-      okButtonProps: { danger: true },
+      confirmText: copy.rejectConfirmOk,
       cancelText: copy.cancel,
-      onOk: async () => {
-        setActingRequestId(req.id);
-        try {
-          const reviewNote = reviewNoteMap[req.id]?.trim();
-          await api.rejectRequest(req.id, reviewNote ? { reviewNote } : undefined);
-          message.success(copy.rejectPairingDone);
-          await loadRequests(statusFilter);
-        } catch (err: unknown) {
-          showApiError(err, copy.rejectPairingFail);
-        } finally {
-          setActingRequestId(null);
-        }
-      },
     });
+    if (!confirmed) return;
+    setActingRequestId(req.id);
+    try {
+      const reviewNote = reviewNoteMap[req.id]?.trim();
+      await api.rejectRequest(req.id, reviewNote ? { reviewNote } : undefined);
+      message.success(copy.rejectPairingDone);
+      await loadRequests(statusFilter);
+    } catch (err: unknown) {
+      showApiError(err, copy.rejectPairingFail);
+    } finally {
+      setActingRequestId(null);
+    }
   };
 
   // ── Quick 1-click surface approval ───────────────────────────────────────

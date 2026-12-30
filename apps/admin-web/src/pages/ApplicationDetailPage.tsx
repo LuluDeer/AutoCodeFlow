@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 // R150(F1)：R1（部署模型评审 §4.2）的下发弹窗已外提至
 // pages/application-detail/DeployToDevicesModal.tsx ⇒ 本页不再需要 antd 的
 // 受控 <Modal>（AntdModal）与 Checkbox。
-import { Modal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import {
   Descriptions,
   Card,
@@ -738,25 +738,24 @@ function VersionHistoryTab({ app, resource, onAppReload }: {
   const [deploying, setDeploying] = useState(false);
 
   /** R1 §4.2：「设为当前版本」——安全半边，只按快照恢复应用字段，不动任何设备。 */
-  const handleSetCurrent = (key: string, record: VersionRecord) => {
-    Modal.confirm({
+  const handleSetCurrent = async (key: string, record: VersionRecord) => {
+    const confirmed = await confirmDanger({
       title: t('appDetail.history.setCurrentConfirm'),
       content: t('appDetail.history.setCurrentContent', { version: record.version ?? t('appDetail.unknown') }),
-      okText: t('appDetail.history.setCurrentOk'),
+      confirmText: t('appDetail.history.setCurrentOk'),
       cancelText: t('appDetail.cancel'),
-      onOk: async () => {
-        setSettingKey(key);
-        try {
-          const res = await applicationsApi.setCurrentVersion(app.id, record.id!);
-          message.success(t('appDetail.history.setCurrentDone', { version: res.version }));
-          await Promise.all([fetchVersions(), onAppReload()]);
-        } catch (err: unknown) {
-          showApiError(err, t('appDetail.history.setCurrentFail'));
-        } finally {
-          setSettingKey(null);
-        }
-      },
     });
+    if (!confirmed) return;
+    setSettingKey(key);
+    try {
+      const res = await applicationsApi.setCurrentVersion(app.id, record.id!);
+      message.success(t('appDetail.history.setCurrentDone', { version: res.version }));
+      await Promise.all([fetchVersions(), onAppReload()]);
+    } catch (err: unknown) {
+      showApiError(err, t('appDetail.history.setCurrentFail'));
+    } finally {
+      setSettingKey(null);
+    }
   };
 
   /** R1 §4.2：「下发到设备」——打开弹窗：拉部署行勾选面 + /releases 的

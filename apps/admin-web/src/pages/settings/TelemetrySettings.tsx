@@ -25,7 +25,7 @@ import { agentApi } from '../../api/agent';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import TelemetryMobileList from './TelemetryMobileList';
@@ -125,14 +125,14 @@ export default function TelemetrySettings() {
 
   // R329：显式重授权入口。无 installIds 的请求会由后端覆盖**全部** executor，
   // 与同页 Switch 的不可逆写入同级，必须过同一道二次确认；取消不发 consent。
-  const confirmReauthorize = () => {
-    confirmModal.confirm({
+  const confirmReauthorize = async () => {
+    const confirmed = await confirmDanger({
       title: t('sysSettings.telemetry.reauthorizeConfirm.title'),
       content: t('sysSettings.telemetry.reauthorizeConfirm.description', { count: knownExecutorCount }),
-      okText: t('sysSettings.telemetry.reauthorizeConfirm.ok'),
+      confirmText: t('sysSettings.telemetry.reauthorizeConfirm.ok'),
       cancelText: t('sysSettings.telemetry.reauthorizeConfirm.cancel'),
-      onOk: () => { submitConsent(true); },
     });
+    if (confirmed) submitConsent(true);
   };
 
   // R329：显式重授权入口——用命令式确认框说明覆盖全部执行器的后果。
