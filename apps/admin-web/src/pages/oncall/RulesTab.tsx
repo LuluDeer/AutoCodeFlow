@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { deleteRule, listRules, updateRule } from './api';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import { RuleModal } from './RuleModal';
 import type { AlertRouteChannel, AlertRouteRule } from './types';
@@ -54,11 +54,11 @@ export function RulesTab() {
   };
 
   const confirmDelete = (rule: AlertRouteRule) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('oncall.rule.delete'),
       content: t('oncall.rule.deleteConfirm', { name: rule.name }),
-      okButtonProps: { danger: true },
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await deleteRule(rule.id);
           message.success(t('oncall.rule.delete'));
@@ -66,7 +66,6 @@ export function RulesTab() {
         } catch (err) {
           showApiError(err);
         }
-      },
     });
   };
 

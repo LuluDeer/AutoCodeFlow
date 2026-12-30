@@ -32,7 +32,7 @@ import StateError from '../../components/StateError';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import { projectsApi } from '../../api/projects';
 import { showApiError } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 
 import { kbDocsApi } from './api';
 import './knowledge-base.css';
@@ -271,13 +271,13 @@ export function KnowledgeBasePage() {
   );
 
   const handleArchive = (doc: KbDoc) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('knowledgeBase.archive.confirmTitle'),
       content: t('knowledgeBase.archive.confirmDesc'),
-      okText: t('knowledgeBase.archive.okBtn'),
+      confirmText: t('knowledgeBase.archive.okBtn'),
       cancelText: t('knowledgeBase.form.cancel'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await kbDocsApi.archive(doc.id);
           setDetailDoc(null);
@@ -285,7 +285,6 @@ export function KnowledgeBasePage() {
         } catch (err) {
           showApiError(err, t('knowledgeBase.archive.failed'));
         }
-      },
     });
   };
 

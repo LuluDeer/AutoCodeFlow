@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSession } from '../../api/agent';
 import { agentStatusLabel } from '../../utils/agent-label';
 import { showApiError } from '../../utils/error';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import SessionAssignModal from './SessionAssignModal';
 import { readAssignedToUserId } from './sessionAssign';
@@ -95,13 +95,13 @@ export default function SessionControlPanel({ session, ready, onRefresh }: Sessi
 
   const confirmCancel = useCallback(() => {
     if (cancelRef.current || terminal || !ready) return;
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('agents.control.cancelConfirmTitle'),
       content: t('agents.control.cancelConfirmBody'),
-      okText: t('agents.control.cancelConfirmOk'),
+      confirmText: t('agents.control.cancelConfirmOk'),
       cancelText: t('agents.control.cancelConfirmCancel'),
-      okButtonProps: { danger: true },
-      onOk: () => doCancel(),
+    }).then((confirmed) => {
+      if (confirmed) void doCancel();
     });
   }, [doCancel, terminal, ready, t]);
 

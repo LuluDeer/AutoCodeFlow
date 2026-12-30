@@ -22,7 +22,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { employeesApi, type Employee, type EmployeeStatus } from '../api/employees';
 import { showApiError, isFormValidationError } from '../utils/error';
 import { formatRelativeTime } from '../utils/timeFormat';
@@ -238,13 +238,13 @@ export default function EmployeeListPage() {
   };
 
   const handleArchive = useCallback((employee: Employee) => {
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('empList.archive.confirm'),
       content: t('empList.archive.confirmDesc'),
-      okText: t('empList.archive.ok'),
-      okButtonProps: { danger: true },
+      confirmText: t('empList.archive.ok'),
       cancelText: t('empList.archive.cancel'),
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await employeesApi.archive(employee.id);
           message.success(t('empList.archiveDone'));
@@ -252,7 +252,6 @@ export default function EmployeeListPage() {
         } catch (err: unknown) {
           showApiError(err, t('empList.archiveFail'));
         }
-      },
     });
   }, [t, refreshAfterMutation]);
 

@@ -12,7 +12,7 @@ import {
 } from './api';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 import { ScheduleModal } from './ScheduleModal';
@@ -114,11 +114,11 @@ export function SchedulesTab() {
   };
 
   const confirmDelete = (row: OncallSchedule) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('oncall.schedule.delete'),
       content: t('oncall.schedule.deleteConfirm', { name: row.name }),
-      okButtonProps: { danger: true },
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await deleteSchedule(row.id);
           message.success(t('oncall.schedule.delete'));
@@ -126,7 +126,6 @@ export function SchedulesTab() {
         } catch (err) {
           showApiError(err);
         }
-      },
     });
   };
 

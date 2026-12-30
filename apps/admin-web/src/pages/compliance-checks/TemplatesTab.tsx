@@ -11,7 +11,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -76,13 +76,13 @@ export default function TemplatesTab() {
   };
 
   const confirmDelete = (row: ComplianceCheckTemplate) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('complianceChecks.templates.removeConfirmTitle'),
       content: t('complianceChecks.templates.removeConfirm', { name: row.name }),
-      okButtonProps: { danger: true },
-      okText: t('complianceChecks.action.remove'),
+      confirmText: t('complianceChecks.action.remove'),
       cancelText: t('complianceChecks.action.cancel'),
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await deleteComplianceCheckTemplate(row.id);
           message.success(t('complianceChecks.templates.removed'));
@@ -90,7 +90,6 @@ export default function TemplatesTab() {
         } catch (err) {
           showApiError(err);
         }
-      },
     });
   };
 

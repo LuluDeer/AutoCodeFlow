@@ -16,6 +16,7 @@ import { Table,
 import { message } from '../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import type { ColumnsType } from 'antd/es/table';
 import {
   CloudDownloadOutlined, SendOutlined, DeleteOutlined,
@@ -566,11 +567,13 @@ export default function ExecutorPackagesPage() {
         t('execPkg.batchNarrowed', { selected: selectedIds.length, visible: targets.length }),
       );
     }
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('execPkg.batchDeleteConfirm', { count: targets.length }),
       content: t('execPkg.batchDeleteConfirmDesc'),
-      okText: t('execPkg.delete'), okType: 'danger', cancelText: t('execPkg.cancel'),
-      onOk: async () => {
+      confirmText: t('execPkg.delete'),
+      cancelText: t('execPkg.cancel'),
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         setBatchDeleting(true);
         const failed: string[] = [];
         for (const pkg of targets) {
@@ -597,7 +600,6 @@ export default function ExecutorPackagesPage() {
         // P3-2：本页被清空时同样要钳回上一页（只按**成功删除**的条数算，
         // 失败台还在本页上，不能据此回退）。
         afterRemoved(okCount);
-      },
     });
   };
 

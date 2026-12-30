@@ -5,6 +5,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { message } from '../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 // R59：展示口径与「计数不一致」提示外提到组件（页面已到体量棘轮上限）。
 import RunningMetricsCard from '../components/executor/RunningMetricsCard';
 // 摘要头与 RunningMetricsCard/列表页同一换算（R62：三处一个口径）
@@ -295,12 +296,13 @@ export default function ExecutorDetailPage() {
   const reloadConfig = (values: Record<string, unknown>) => {
     const hasAnyValue = Object.values(values).some((v) => v !== undefined && v !== null && v !== '');
     if (!hasAnyValue) {
-      confirmModal.confirm({
+      void confirmDanger({
         title: t('executorDetail.config.emptyPushConfirmTitle'),
         content: t('executorDetail.config.emptyPushConfirmContent'),
-        okText: t('executorDetail.confirm'),
+        confirmText: t('executorDetail.confirm'),
         cancelText: t('executorDetail.cancel'),
-        onOk: () => reloadConfigMut.mutate(values),
+      }).then((confirmed) => {
+        if (confirmed) reloadConfigMut.mutate(values);
       });
       return;
     }
@@ -580,12 +582,13 @@ export default function ExecutorDetailPage() {
                   disabled={!isOnline}
                   loading={settingOffline}
                   onClick={() => {
-                    confirmModal.confirm({
+                    void confirmDanger({
                       title: t('executorDetail.offline.confirmTitle'),
                       content: t('executorDetail.offline.confirmContent'),
-                      okText: t('executorDetail.confirm'),
+                      confirmText: t('executorDetail.confirm'),
                       cancelText: t('executorDetail.cancel'),
-                      onOk: setOffline,
+                    }).then((confirmed) => {
+                      if (confirmed) setOffline();
                     });
                   }}
                 >

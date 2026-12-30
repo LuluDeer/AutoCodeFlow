@@ -55,6 +55,7 @@ import { showApiError } from '../utils/error';
 // WEB-4：批准前的二次确认走 MODAL-01 出口（主题化/locale 化；JSX 形态的
 // `<Modal>` 仍用 antd 组件，两者并存是本仓既有写法，见 SopsPage.tsx:11/26）
 import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 // WEB-4：审批行的入参结构化视图（只读键值列表，长值可折叠）
 import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
@@ -722,12 +723,13 @@ export default function AgentSessionsPage() {
   // 先让用户明确接受「可能的写操作 + token 成本」，取消时一次请求都不发。
   const confirmResume = useCallback(() => {
     if (!detail || !resumable || resuming) return;
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('agents.resumeConfirm.title'),
       content: t('agents.resumeConfirm.description'),
-      okText: t('agents.resumeConfirm.ok'),
+      confirmText: t('agents.resumeConfirm.ok'),
       cancelText: t('agents.resumeConfirm.cancel'),
-      onOk: () => resume(),
+    }).then((confirmed) => {
+      if (confirmed) void resume();
     });
   }, [detail, resumable, resuming, resume, t]);
 

@@ -39,7 +39,7 @@ import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton
 import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
 import { isFormValidationError, showApiError } from '../utils/error';
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { message } from '../utils/toast';
 import { formatDateTime } from '../utils/timeFormat';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -437,13 +437,13 @@ export default function EmployeeQuotaLayersPage() {
   }, [load]);
 
   const handleDeleteClick = useCallback((row: QuotaLayer) => {
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('quotaLayers.deleteConfirmTitle'),
       content: t('quotaLayers.deleteConfirmContent', { scopeId: row.scopeId }),
-      okText: t('quotaLayers.action.delete'),
-      okButtonProps: { danger: true },
+      confirmText: t('quotaLayers.action.delete'),
       cancelText: t('quotaLayers.action.cancel'),
-      onOk: async () => {
+    }).then(async (confirmed) => {
+      if (!confirmed) return;
         try {
           await deleteQuotaLayer(row.scope, row.scopeId);
           message.success(t('quotaLayers.deleted'));
@@ -452,7 +452,6 @@ export default function EmployeeQuotaLayersPage() {
         } catch (err: unknown) {
           showApiError(err, t('quotaLayers.deleteFail'));
         }
-      },
     });
   }, [reload, t]);
 
