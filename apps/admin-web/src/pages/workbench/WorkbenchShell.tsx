@@ -45,6 +45,7 @@ import {
   WORKBENCH_RAIL_PANE_ID,
   type PaneTreeRestoreState,
 } from './pane-tree-restore';
+import { isAuthoritativeRecoveryRequired } from './startupRecoveryGuard';
 
 const RAIL_PANEL_ID = 'wb-rail-column';
 const INSPECTOR_PANEL_ID = 'wb-inspector-column';
@@ -354,6 +355,11 @@ export default function WorkbenchShell({
   livePaneSessionIds,
 }: WorkbenchShellProps) { // ALLOW: 工作台壳层三栏布局、窄屏 Drawer 与焦点/键盘闭环集中在本组件，拆分属独立重构任务。
   const { t } = useTranslation();
+  // R121-I1：startup-recovery 判定权威证据仍在时，抑制新建会话/自动初始化与布局快照回写。
+  // 必须 decision 与 mayInit 双证据同时成立；restore 等其它 mayInit=false 决议照常工作。
+  const authoritativeRecoveryRequired = isAuthoritativeRecoveryRequired(
+    typeof document !== 'undefined' ? document.documentElement : null,
+  );
   const railToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorTrigger = useRef<HTMLElement | null>(null);
@@ -410,6 +416,7 @@ export default function WorkbenchShell({
     ? t('workbenchPrefs.paneTreeMode.disable')
     : t('workbenchPrefs.paneTreeMode.enable');
   const togglePaneTreeMode = (): void => {
+    if (authoritativeRecoveryRequired) return;
     const next = !paneTreeMode;
     // 只在数据可用（首次或已通过全量校验）时初始化两栏树；损坏/未验证态保持回退默认与原存储不动。
     if (next && (paneTreeRestore.reason === 'first-restore' || !paneTreeRestore.unvalidated)) {
@@ -424,12 +431,14 @@ export default function WorkbenchShell({
     paneTreeModePersistence.flush(() => next);
   };
   const onPaneTreeFocus = (paneId: string): void => {
+    if (authoritativeRecoveryRequired) return;
     const nextSnapshot = focusPane(paneTreeRestore.snapshot, paneId);
     if (nextSnapshot === paneTreeRestore.snapshot) return;
     setPaneTreeRestore({ ...paneTreeRestore, snapshot: nextSnapshot });
     paneTreePersistence.flush(() => nextSnapshot);
   };
   const onPaneTreeResize = (resize: PaneSplitResize): void => {
+    if (authoritativeRecoveryRequired) return;
     const nextSnapshot = applyPaneSplitResize(paneTreeRestore.snapshot, resize.path, resize.ratio);
     if (nextSnapshot === paneTreeRestore.snapshot) return;
     setPaneTreeRestore({ ...paneTreeRestore, snapshot: nextSnapshot });
@@ -439,6 +448,8 @@ export default function WorkbenchShell({
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
   // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
   const showTopNewSession = singleColumn || sessionCount !== 0;
+  const startTaskBlockedByRecovery = authoritativeRecoveryRequired;
+  const visibleTopNewSession = !startTaskBlockedByRecovery && showTopNewSession;
 
   // 中栏的「检查面板」入口在窄屏必须真的打开抽屉：只翻 inspectorOpen 时
   // 抽屉状态不动，用户点了没反应（390/1024 实测）。
@@ -606,6 +617,7 @@ export default function WorkbenchShell({
                   className="cxwb-toggle"
                   icon={<AppstoreOutlined aria-hidden />}
                   onClick={togglePaneTreeMode}
+                  disabled={authoritativeRecoveryRequired}
                   aria-pressed={paneTreeMode}
                   aria-label={paneTreeModeLabel}
                   title={paneTreeModeLabel}
@@ -614,12 +626,14 @@ export default function WorkbenchShell({
                   <span className="cxwb-toggle-label">{paneTreeModeLabel}</span>
                 </Button>
               ) : null}
-              {showTopNewSession ? (
+              {visibleTopNewSession ? (
                 <Button
                   type={newConversation ? 'default' : 'primary'}
                   className={newConversation ? 'cxwb-new-session' : 'wb2-primary'}
                   icon={<PlusOutlined aria-hidden />}
-                  onClick={onNewTask}
+                  onClick={() => {
+                    if (!startTaskBlockedByRecovery) onNewTask?.();
+                  }}
                   data-testid="workbench-start-task"
                 >
                   {t('workbench.v2.startTask')}
@@ -707,6 +721,7 @@ export default function WorkbenchShell({
           data-pane-restore-state={paneTreeRestore.unvalidated ? 'unvalidated' : 'valid'}
           data-pane-restore-reason={paneTreeRestore.reason}
           data-workbench-layout-mode={paneTreeActive ? 'pane-tree' : 'classic'}
+          data-startup-recovery-guard={authoritativeRecoveryRequired ? 'authoritative-recovery-required' : undefined}
           style={{
             ...paneCssVars(railWidth, inspectorWidth),
             ...(paneTreeActive ? { display: 'block', gridTemplateColumns: 'minmax(0, 1fr)' } : {}),
