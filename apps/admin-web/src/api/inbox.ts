@@ -975,17 +975,18 @@ async function loadRecentFailures(signal?: AbortSignal): Promise<InboxItem[]> {
 
 type StallResult = { snapshot: QueueStallSnapshot | null } | { error: unknown };
 
-export interface LoadInboxOptions {
-  /**
-   * 当前用户是否 ADMIN（默认 true：保持既有直接调用方的全量口径）。
-   * 非 ADMIN 不加载 `recentFailures`：该小节来自全局 `GET /metrics/failures`
-   * （后端未按用户过滤），且其详情深链指向任务执行读面。
-   */
-  isAdmin?: boolean;
-}
-
-/** 全量装载：小节互相隔离，失败小节保留 error 态。 */
-export async function loadInbox(signal?: AbortSignal, options: LoadInboxOptions = {}): Promise<InboxSections> {
+/**
+ * 全量装载：小节互相隔离，失败小节保留 error 态。
+ *
+ * `options.isAdmin` 是**纯前端加载开关**，不是生成 API 契约的字段（故不单独
+ * 导出为 `api/` 顶层类型）：默认 true 保持既有直接调用方的全量口径；非 ADMIN
+ * 不加载 `recentFailures`（该小节来自全局 `GET /metrics/failures`，后端未按
+ * 用户过滤，且其详情深链指向任务执行读面）。
+ */
+export async function loadInbox(
+  signal?: AbortSignal,
+  options: { isAdmin?: boolean } = {},
+): Promise<InboxSections> {
   const { isAdmin = true } = options;
   const recentFailuresPromise = isAdmin
     ? loadRecentFailures(signal).then(
