@@ -26,10 +26,12 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
         {
           key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun',
           status: 'pending', createdAt: NOW, scope: 'workspace', reason: '上次同类命令已获批准',
+          optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
         },
         {
           key: 'apr-qa-2', title: '删除临时目录', detail: 'rm -rf /tmp/demo', tool: 'local.trialRun',
           status: 'pending', createdAt: NOW,
+          optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
         },
       ],
     });
@@ -84,6 +86,7 @@ test.describe('R29 真 Electron：审批 / 思考档位 / 反馈 / Plan 批准',
     const approval = {
       key: 'apr-keyboard', title: '生成报告', detail: '命令：npm run report',
       tool: 'run_command', status: 'pending', createdAt: NOW,
+      optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'],
     };
     const session = makeSession({
       status: 'waiting_approval', approvals: [approval],

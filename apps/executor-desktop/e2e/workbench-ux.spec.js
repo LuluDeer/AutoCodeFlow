@@ -28,7 +28,7 @@ const SESSION = {
     { seq: 2, kind: 'assistant', summary: '已整理出三项风险', timestamp: NOW },
     { seq: 3, kind: 'tool', summary: '读取工作区', timestamp: NOW, toolPart: { tool: 'local.read', status: 'ok' } },
   ],
-  approvals: [{ key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun', status: 'pending', createdAt: NOW }],
+  approvals: [{ key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun', status: 'pending', createdAt: NOW, optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'] }],
 };
 
 function writeFixtureStub(mode, overrides = {}, failOnce = {}, extraSessions = []) {

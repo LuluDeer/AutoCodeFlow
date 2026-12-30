@@ -202,6 +202,8 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.employeeTaskBoardUpsert', 'acfConsole.listMyNodes', 'acfConsole.employeeLocalExecutionLookup',
           'acfConsole.employeeLocalFileAsk', 'acfConsole.employeeLocalFileExcerpt', 'acfConsole.employeeLocalDirectoryAsk',
           'acfConsole.employeeProactiveReports', 'acfConsole.employeeProactiveMuteGet', 'acfConsole.employeeProactiveMuteSet',
+          // R81-V1（D-8）：会话 read-cursor 读/写通道已在 preload 暴露，同步白名单。
+          'acfConsole.employeeReadCursorGet', 'acfConsole.employeeReadCursorAck',
           'acfConsole.employeeNotificationFeed', 'acfConsole.employeeNotificationSeenGet',
           'acfConsole.employeeNotificationSeenSet', 'acfConsole.onEmployeeNotificationSeenChanged',
           // 文件夹同步与快捷键设置属于 acfConsole；随手问窗口操作走独立的 quickAsk 桥。

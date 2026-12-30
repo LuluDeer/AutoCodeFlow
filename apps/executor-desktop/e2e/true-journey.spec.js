@@ -25,7 +25,7 @@ function writeStub(markers) {
       { seq: 2, kind: 'assistant', summary: '方案已生成，等待执行确认', timestamp: NOW },
       { seq: 3, kind: 'tool', summary: '本地预检', timestamp: NOW, toolPart: { tool: 'local.preflight', status: 'ok' } },
     ],
-    approvals: [{ key: 'apr-journey-1', title: '允许写入 main.js', detail: '将创建并校验 main.js', tool: 'local.trialRun', status: 'pending', createdAt: NOW }],
+    approvals: [{ key: 'apr-journey-1', title: '允许写入 main.js', detail: '将创建并校验 main.js', tool: 'local.trialRun', status: 'pending', createdAt: NOW, optionIds: ['grant_once', 'grant_session', 'grant_workspace', 'deny'] }],
   };
   const provider = {
     id: 'qa-provider', label: 'QA Provider', model: 'qa-model',
