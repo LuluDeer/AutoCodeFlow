@@ -142,10 +142,24 @@ const POSITIVE_HTML = `<!doctype html>
         <button style="height:28px;padding:0 10px">Four</button>
       </div>
 
+      <!-- 10e. near-misalign: grid align-items:flex-end（Chromium 计算值 flow-end）下，被 margin 抬起的格子仍须命中 -->
+      <div id="bug-misalign-grid-flow-end" style="display:grid;grid-template-columns:repeat(4,96px);align-items:flex-end;gap:8px">
+        <div style="height:24px">Cell A</div>
+        <div id="bug-misalign-grid-offset" style="height:24px;margin-bottom:6px">Cell B</div>
+        <div style="height:24px">Cell C</div>
+        <div style="height:24px">Cell D</div>
+      </div>
+
       <!-- 11. flex-squeeze -->
       <div id="bug-flex-squeeze" style="display:flex;flex-wrap:nowrap;width:100px;gap:4px">
         <div style="flex:none;width:72px">AlphaBox</div>
         <div style="flex:none;width:72px">BetaBox</div>
+      </div>
+
+      <!-- 11b. flex-squeeze (child-level): 可收缩子项被挤到 18px 以下仍须命中 -->
+      <div id="bug-flex-squeeze-child-row" style="display:flex;flex-wrap:nowrap;width:120px">
+        <span id="bug-flex-squeeze-child" style="flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap">ShrinkableLabel</span>
+        <span style="flex:0 0 112px">FixedBlock</span>
       </div>
 
       <!-- 12. tiny-target + low-contrast + tiny-text + gap-irregular -->
@@ -614,6 +628,26 @@ const NEGATIVE_CONTROL_HTML = `<!doctype html>
     <img width="200" height="100" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'%3E%3Crect width='200' height='100' fill='%231d4ed8'/%3E%3C/svg%3E" alt="Aspect-correct image" />
     <svg width="64" height="32" viewBox="0 0 64 32"><rect width="64" height="32" fill="#f1f5f9" /></svg>
   </section>
+
+  <!-- 12. R87-A1: flex-shrink:0 子项不可收缩——短文本「· 33」是它本来的尺寸，不得判 flex-squeeze -->
+  <section class="card">
+    <h2>Non-shrinkable Count</h2>
+    <div style="display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px">
+      <span id="clean-shrink-zero" style="flex-shrink:0">· 3</span>
+      <span>items awaiting review</span>
+    </div>
+  </section>
+
+  <!-- 13. R87-A1: grid align-items:flex-end（Chromium 计算值 flow-end）底部对齐不同高度格子 → 不得判 near-misalign -->
+  <section class="card">
+    <h2>Grid Bottom-Aligned Row</h2>
+    <div style="display:grid;grid-template-columns:repeat(4,120px);align-items:flex-end;gap:8px">
+      <div style="height:24px;background:#f1f5f9">Cell one</div>
+      <div style="height:32px;background:#f1f5f9">Cell two</div>
+      <div style="height:24px;background:#f1f5f9">Cell three</div>
+      <div style="height:24px;background:#f1f5f9">Cell four</div>
+    </div>
+  </section>
 </main>
 
 <!-- 3. Intentional open [role="dialog"] modal sitting right over background buttons & text -->
@@ -867,6 +901,22 @@ async function main() {
     assert.ok(
       partialMisalign,
       `expected near-misalign on partial-width item #bug-misalign-partial-item, got: ${JSON.stringify(posReport.issues.filter((i) => i.kind === 'near-misalign'))}`
+    );
+    // R87-A1：grid flow-end 豁免不得放水——被 margin 抬起、未贴边的格子仍须命中 near-misalign
+    const gridOffsetMisalign = posReport.issues.find(
+      (i) => i.kind === 'near-misalign' && i.target.includes('bug-misalign-grid-offset')
+    );
+    assert.ok(
+      gridOffsetMisalign,
+      `expected near-misalign on offset grid cell #bug-misalign-grid-offset, got: ${JSON.stringify(posReport.issues.filter((i) => i.kind === 'near-misalign'))}`
+    );
+    // R87-A1：flex-shrink:0 豁免不得放水——可收缩子项被挤到 18px 以下仍须命中 flex-squeeze
+    const squeezedChild = posReport.issues.find(
+      (i) => i.kind === 'flex-squeeze' && i.target.includes('bug-flex-squeeze-child')
+    );
+    assert.ok(
+      squeezedChild,
+      `expected flex-squeeze on shrinkable child #bug-flex-squeeze-child, got: ${JSON.stringify(posReport.issues.filter((i) => i.kind === 'flex-squeeze'))}`
     );
 
     // Verify low-contrast severity is err for #d4d4d4 on #fff, and opacity is reported when < 0.99

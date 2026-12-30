@@ -1296,9 +1296,10 @@ export function runGeometryProbe(options = {}) {
             // Ignore intentional top-aligned or bottom-aligned items of different heights
             const alignItems = ccs.alignItems;
             const alignSelf = csOf(item.el).alignSelf;
-            const isEdgeAlignedH =
-              alignItems === 'flex-start' || alignItems === 'start' || alignItems === 'flex-end' || alignItems === 'end' ||
-              alignItems === 'baseline' || alignSelf === 'flex-start' || alignSelf === 'flex-end';
+            // Chromium 把 flex/grid 容器上的 `align-items: flex-end` 计算为 `flow-end`（`flex-start` 同理为 `flow-start`），
+            // 旧判据只认 flex-*/start/end/baseline ⇒ grid 的边缘对齐豁免从不生效（R87-A1）。
+            const EDGE_ALIGNED_H = new Set(['flex-start', 'start', 'flex-end', 'end', 'baseline', 'flow-start', 'flow-end']);
+            const isEdgeAlignedH = EDGE_ALIGNED_H.has(alignItems) || EDGE_ALIGNED_H.has(alignSelf);
             if (
               isEdgeAlignedH &&
               Math.abs(item.r.height - medH) >= 3 &&
@@ -1505,6 +1506,8 @@ export function runGeometryProbe(options = {}) {
     for (let k = 0; k < kids.length; k++) {
       const child = kids[k];
       if (isDividerEl(child) || pointerTransparent(child)) continue;
+      // flex-shrink:0 的子项不可收缩：宽度小是它本来的尺寸（如 span.shrink-0 的「· 33」），不是被挤扁（R87-A1）。
+      if (parseFloat(csOf(child).flexShrink) === 0) continue;
       const kt = textOf(child);
       if (/^[·•|/\\,，.。:：\-–—]+$/.test(kt)) continue;
       const isInter = isInteractive(child);
