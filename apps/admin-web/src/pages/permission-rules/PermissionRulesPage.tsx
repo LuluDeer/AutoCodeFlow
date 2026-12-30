@@ -12,7 +12,6 @@ import {
   Button,
   Empty,
   Input,
-  Popconfirm,
   Select,
   Space,
   Switch,
@@ -21,6 +20,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -708,28 +708,28 @@ export function PermissionRulesPage() {
                 >
                   {bi('编辑', 'Edit')}
                 </Button>
-                <Popconfirm
-                  title={bi('确认删除该权限规则？', 'Delete permission rule?')}
-                  description={bi(
-                    `删除「${row.name}」后将立即停止按该规则裁决工具调用，且不可恢复。`,
-                    `Deleting "${row.name}" immediately removes this rule and cannot be undone.`,
-                  )}
-                  okText={bi('删除', 'Delete')}
-                  cancelText={bi('取消', 'Cancel')}
-                  okButtonProps={{
-                    danger: true,
-                    loading: deletingId === row.id,
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  aria-label={bi(`删除规则 ${row.name}`, `Delete ${row.name}`)}
+                  data-testid={`pr-delete-${row.id}`}
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: bi('确认删除该权限规则？', 'Delete permission rule?'),
+                      description: bi(
+                        `删除「${row.name}」后将立即停止按该规则裁决工具调用，且不可恢复。`,
+                        `Deleting "${row.name}" immediately removes this rule and cannot be undone.`,
+                      ),
+                      okText: bi('删除', 'Delete'),
+                      cancelText: bi('取消', 'Cancel'),
+                      okButtonProps: { loading: deletingId === row.id },
+                      event,
+                    }).then((ok) => {
+                      if (ok) void handleDeleteRule(row);
+                    });
                   }}
-                  onConfirm={() => void handleDeleteRule(row)}
-                >
-                  <Button
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    aria-label={bi(`删除规则 ${row.name}`, `Delete ${row.name}`)}
-                    data-testid={`pr-delete-${row.id}`}
-                  />
-                </Popconfirm>
+                />
               </>
             )}
             {!isAdmin && (

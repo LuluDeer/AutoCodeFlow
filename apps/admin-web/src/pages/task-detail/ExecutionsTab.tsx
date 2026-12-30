@@ -52,12 +52,12 @@ import {
   Card,
   Empty,
   Pagination,
-  Popconfirm,
   Space,
   Table,
   Tooltip,
   Typography,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   EyeOutlined,
   ReloadOutlined,
@@ -223,18 +223,27 @@ export default function ExecutionsTab({
       render: (_: unknown, r: TaskExecution) => (
         <Space size={2}>
           {r.status === 'running' && (
-            <Popconfirm
-              title={t('taskDetail.killConfirmTitle')}
-              description={t('taskDetail.killConfirmDesc')}
-              onConfirm={() => onKill(r.id)}
-              okText={t('taskDetail.kill')} okButtonProps={{ danger: true }}
-            >
-              <Tooltip title={t('taskDetail.kill')}>
-                {/* A11Y-ICON-01：纯图标按钮补 aria-label（与 Tooltip 同键，读屏可播报） */}
-                <Button type="text" size="small" danger icon={<StopOutlined />} aria-label={t('taskDetail.kill')}
-                  loading={killingId === r.id} />
-              </Tooltip>
-            </Popconfirm>
+            <Tooltip title={t('taskDetail.kill')}>
+              {/* A11Y-ICON-01：纯图标按钮补 aria-label（与 Tooltip 同键，读屏可播报） */}
+              <Button
+                type="text"
+                size="small"
+                danger
+                icon={<StopOutlined />}
+                aria-label={t('taskDetail.kill')}
+                loading={killingId === r.id}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: t('taskDetail.killConfirmTitle'),
+                    description: t('taskDetail.killConfirmDesc'),
+                    okText: t('taskDetail.kill'),
+                    event,
+                  }).then((ok) => {
+                    if (ok) onKill(r.id);
+                  });
+                }}
+              />
+            </Tooltip>
           )}
           <Button type="link" size="small" icon={<EyeOutlined />}
             onClick={() => onOpenDetail(r.id)}>{t('taskDetail.detail')}</Button>

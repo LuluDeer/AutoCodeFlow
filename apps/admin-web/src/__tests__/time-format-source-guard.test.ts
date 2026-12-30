@@ -72,7 +72,7 @@ describe('时间格式化源码守卫：pages/components 禁止裸调 toLocaleSt
     // 「上次执行」列搬到了 task-list-columns.tsx），故本条锚定的是**其余 7 个**文件；
     // TaskListPage 一族的锚定见下一条用例（读新家）。
     for (const rel of [
-      'pages/AppDeploymentPage.tsx',
+      'pages/app-deployments/deploymentColumns.tsx',
       'pages/ExecutorListPage.tsx',
       'pages/ExecutorDetailPage.tsx',
       'pages/UserManagementPage.tsx',

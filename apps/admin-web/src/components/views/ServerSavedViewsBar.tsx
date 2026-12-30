@@ -6,7 +6,8 @@
  * Persists Private & Team filter views via `GET/POST/PATCH/DELETE /api/saved-views`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Input, Popconfirm, Popover, Radio, Tooltip } from 'antd';
+import { Button, Checkbox, Input, Popover, Radio, Tooltip } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   DeleteOutlined,
   DownOutlined,
@@ -590,23 +591,25 @@ export function ServerSavedViewsBar({
                 </button>
               </Tooltip>
               {mutable ? (
-                <Popconfirm
-                  title={copy.deleteConfirmTitle}
-                  okText={copy.deleteConfirmOk}
-                  cancelText={copy.deleteConfirmCancel}
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => void handleDelete(view)}
+                <button
+                  type="button"
+                  className="sv-icon-btn sv-icon-btn--danger"
+                  aria-label={`${copy.deleteTooltip}: ${view.name}`}
+                  disabled={isBusy}
+                  data-testid={`server-saved-view-delete-${view.id}`}
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: copy.deleteConfirmTitle,
+                      okText: copy.deleteConfirmOk,
+                      cancelText: copy.deleteConfirmCancel,
+                      event,
+                    }).then((ok) => {
+                      if (ok) void handleDelete(view);
+                    });
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="sv-icon-btn sv-icon-btn--danger"
-                    aria-label={`${copy.deleteTooltip}: ${view.name}`}
-                    disabled={isBusy}
-                    data-testid={`server-saved-view-delete-${view.id}`}
-                  >
-                    <DeleteOutlined aria-hidden="true" />
-                  </button>
-                </Popconfirm>
+                  <DeleteOutlined aria-hidden="true" />
+                </button>
               ) : null}
             </div>
           </div>
@@ -747,23 +750,25 @@ export function ServerSavedViewsBar({
                   </Tooltip>
 
                   {mutable ? (
-                    <Popconfirm
-                      title={copy.deleteConfirmTitle}
-                      okText={copy.deleteConfirmOk}
-                      cancelText={copy.deleteConfirmCancel}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => void handleDelete(view)}
+                    <button
+                      type="button"
+                      className="sv-icon-btn sv-icon-btn--danger"
+                      aria-label={`${copy.deleteTooltip}: ${view.name}`}
+                      disabled={isBusy}
+                      data-testid={`server-saved-view-delete-${view.id}`}
+                      onClick={(event) => {
+                        void dangerPopconfirm({
+                          title: copy.deleteConfirmTitle,
+                          okText: copy.deleteConfirmOk,
+                          cancelText: copy.deleteConfirmCancel,
+                          event,
+                        }).then((ok) => {
+                          if (ok) void handleDelete(view);
+                        });
+                      }}
                     >
-                      <button
-                        type="button"
-                        className="sv-icon-btn sv-icon-btn--danger"
-                        aria-label={`${copy.deleteTooltip}: ${view.name}`}
-                        disabled={isBusy}
-                        data-testid={`server-saved-view-delete-${view.id}`}
-                      >
-                        <DeleteOutlined aria-hidden="true" />
-                      </button>
-                    </Popconfirm>
+                      <DeleteOutlined aria-hidden="true" />
+                    </button>
                   ) : null}
                 </div>
               </div>

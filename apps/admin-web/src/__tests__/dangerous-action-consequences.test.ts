@@ -72,7 +72,8 @@ describe("R188（P3-7 / P3-8 / P3-9）· 危险操作的确认必须写明后果
   });
 
   it("③ P3-8：单行「升级」必须有确认 + 后果说明（复用「升级所有」的措辞）", () => {
-    const src = codeOnly(read("pages/AppDeploymentPage.tsx"));
+    // R88-B1 拆分后单行升级的 Popconfirm 搬至 pages/app-deployments/deploymentColumns.tsx。
+    const src = codeOnly(read("pages/app-deployments/deploymentColumns.tsx"));
     // 单行升级按钮外层有 Popconfirm，且带后果说明
     expect(src).toMatch(/upgradeOneTitle/);
     expect(src).toMatch(/upgradeAllDesc/);

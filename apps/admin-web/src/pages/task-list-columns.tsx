@@ -27,10 +27,10 @@ import {
   Space,
   Typography,
   Badge,
-  Popconfirm,
   Tooltip,
   Switch,
 } from 'antd';
+import { dangerPopconfirm } from '../utils/dangerPopconfirm';
 import {
   CopyOutlined, DeleteOutlined, EyeOutlined, EditOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -322,16 +322,26 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
               style={{ color: colorPrimary }}
             />
           </Tooltip>
-          <Popconfirm
-            title={t('taskList.deleteConfirm')}
-            description={t('taskList.deleteForceTerminateDesc')}
-            onConfirm={() => onDelete(r.id)}
-            okText={t('taskList.ok')} okButtonProps={{ danger: true }}
-          >
-            <Tooltip title={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} placement="bottom">
-              <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} disabled={!isAdmin || batchLoading} />
-            </Tooltip>
-          </Popconfirm>
+          <Tooltip title={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')} placement="bottom">
+            <Button
+              type="text"
+              size="small"
+              icon={<DeleteOutlined />}
+              danger
+              aria-label={isAdmin ? t('taskList.action.delete') : t('taskList.adminOnly')}
+              disabled={!isAdmin || batchLoading}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('taskList.deleteConfirm'),
+                  description: t('taskList.deleteForceTerminateDesc'),
+                  okText: t('taskList.ok'),
+                  event,
+                }).then((ok) => {
+                  if (ok) onDelete(r.id);
+                });
+              }}
+            />
+          </Tooltip>
         </Space>
       ),
     },

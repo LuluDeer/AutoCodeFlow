@@ -14,7 +14,8 @@
  * 组件本身仍是纯回调壳，不含持久化与筛选语义。
  */
 import { useRef, useState } from 'react';
-import { Button, Input, Popconfirm, Select } from 'antd';
+import { Button, Input, Select } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   CheckOutlined,
   DeleteOutlined,
@@ -156,16 +157,22 @@ export default function SavedViewsBar<F>({
               {t('views.rename')}
             </Button>
           )}
-          <Popconfirm
-            title={t('views.removeConfirm')}
-            onConfirm={() => onRemove(active.id)}
-            okText={t('views.remove')}
-            cancelText={t('taskList.cancel')}
+          <Button
+            danger
+            icon={<DeleteOutlined />}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('views.removeConfirm'),
+                okText: t('views.remove'),
+                cancelText: t('taskList.cancel'),
+                event,
+              }).then((ok) => {
+                if (ok) onRemove(active.id);
+              });
+            }}
           >
-            <Button danger icon={<DeleteOutlined />}>
-              {t('views.remove')}
-            </Button>
-          </Popconfirm>
+            {t('views.remove')}
+          </Button>
         </>
       )}
       {error && (

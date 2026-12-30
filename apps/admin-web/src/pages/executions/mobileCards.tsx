@@ -10,7 +10,8 @@
  *   ③ 行为逐字保留：勾选回调、终止确认的双文案（waiting 有独立说明）、
  *      详情深链、错误信息两行截断 + tooltip，全部与迁移前一致。
  */
-import { Badge, Button, Checkbox, Popconfirm } from 'antd';
+import { Badge, Button, Checkbox } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { EyeOutlined, StopOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import { Link } from 'react-router-dom';
@@ -89,16 +90,24 @@ export default function ExecMobileCard({
       {/* 行 3：操作 */}
       <div className="lpx-card-actions">
         {(r.status === 'running' || r.status === 'waiting') && (
-          <Popconfirm
-            title={t('execs.killConfirm')}
-            description={r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc')}
-            onConfirm={() => onKill(r)}
-            okText={t('execs.action.kill')} okButtonProps={{ danger: true }}
+          <Button
+            size="small"
+            danger
+            icon={<StopOutlined />}
+            loading={killingId === r.id}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('execs.killConfirm'),
+                description: r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc'),
+                okText: t('execs.action.kill'),
+                event,
+              }).then((ok) => {
+                if (ok) onKill(r);
+              });
+            }}
           >
-            <Button size="small" danger icon={<StopOutlined />} loading={killingId === r.id}>
-              {t('execs.action.kill')}
-            </Button>
-          </Popconfirm>
+            {t('execs.action.kill')}
+          </Button>
         )}
         <Button size="small" icon={<EyeOutlined />} onClick={() => onOpen(r)}>
           {t('execs.action.detail')}

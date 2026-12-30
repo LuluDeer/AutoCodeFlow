@@ -21,6 +21,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   AppstoreOutlined,
   BookOutlined,
@@ -2869,25 +2870,27 @@ export function SessionWorkspaceCanvasPanel({
                       data-testid="swc-detail-copy-btn"
                     />
                   </Tooltip>
-                  <Popconfirm
-                    title={copy.deleteConfirmTitle}
-                    description={copy.deleteConfirmDesc}
-                    okText={copy.confirmDelete}
-                    cancelText={copy.cancel}
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => void handleDeleteItem(selectedItem)}
-                  >
-                    <Tooltip title={copy.deleteBtn}>
-                      <Button
-                        size="small"
-                        type="text"
-                        danger
-                        icon={<DeleteOutlined />}
-                        loading={deleteBusy}
-                        data-testid="swc-detail-delete-btn"
-                      />
-                    </Tooltip>
-                  </Popconfirm>
+                  <Tooltip title={copy.deleteBtn}>
+                    <Button
+                      size="small"
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      loading={deleteBusy}
+                      data-testid="swc-detail-delete-btn"
+                      onClick={(event) => {
+                        void dangerPopconfirm({
+                          title: copy.deleteConfirmTitle,
+                          description: copy.deleteConfirmDesc,
+                          okText: copy.confirmDelete,
+                          cancelText: copy.cancel,
+                          event,
+                        }).then((ok) => {
+                          if (ok) void handleDeleteItem(selectedItem);
+                        });
+                      }}
+                    />
+                  </Tooltip>
                 </Space>
               </div>
 

@@ -13,7 +13,6 @@ import {
   Col,
   Empty,
   Input,
-  Popconfirm,
   Row,
   Select,
   Space,
@@ -23,6 +22,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import type { ColumnsType } from 'antd/es/table';
 import {
   CopyOutlined,
@@ -293,13 +293,21 @@ export default function ModelPresetsPage() {
           >
             {c.checkAccessBtn}
           </Button>
-          <Popconfirm
-            title={c.deleteConfirmTitle}
-            description={c.deleteConfirmDesc}
-            onConfirm={() => void handleDelete(row)}
-          >
-            <Button size="small" danger icon={<DeleteOutlined />} aria-label={c.deleteBtn} />
-          </Popconfirm>
+          <Button
+            size="small"
+            danger
+            icon={<DeleteOutlined />}
+            aria-label={c.deleteBtn}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: c.deleteConfirmTitle,
+                description: c.deleteConfirmDesc,
+                event,
+              }).then((ok) => {
+                if (ok) void handleDelete(row);
+              });
+            }}
+          />
         </Space>
       ),
     },

@@ -16,7 +16,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Radio,
   Row,
   Segmented,
@@ -30,6 +29,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import { dangerPopconfirm } from '../../../utils/dangerPopconfirm';
 import type { ColumnsType } from 'antd/es/table';
 import {
   CheckCircleFilled,
@@ -1450,27 +1450,29 @@ export function ToolPermissionPolicyPanel() {
               >
                 {copy.actionEdit}
               </Button>
-              <Popconfirm
-                title={copy.deleteConfirmTitle}
-                description={copy.deleteConfirmDesc(
-                  row.toolPattern,
-                  copy.behaviors[row.behavior].label,
-                )}
-                okText={copy.deleteOk}
-                cancelText={copy.cancel}
-                okButtonProps={{ danger: true }}
-                onConfirm={() => handleDeleteRule(row)}
+              <Button
+                type="link"
+                size="small"
+                danger
+                loading={deletingId === row.id}
+                icon={<DeleteOutlined aria-hidden />}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: copy.deleteConfirmTitle,
+                    description: copy.deleteConfirmDesc(
+                      row.toolPattern,
+                      copy.behaviors[row.behavior].label,
+                    ),
+                    okText: copy.deleteOk,
+                    cancelText: copy.cancel,
+                    event,
+                  }).then((ok) => {
+                    if (ok) handleDeleteRule(row);
+                  });
+                }}
               >
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  loading={deletingId === row.id}
-                  icon={<DeleteOutlined aria-hidden />}
-                >
-                  {copy.actionDelete}
-                </Button>
-              </Popconfirm>
+                {copy.actionDelete}
+              </Button>
             </>
           )}
         </Space>

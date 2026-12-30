@@ -31,6 +31,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import { dangerPopconfirm } from '../../../utils/dangerPopconfirm';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ApiOutlined,
@@ -1497,25 +1498,26 @@ export function AgentHooksAndInstructionsPanel({
               disabled={!isAdmin}
             />
           </Tooltip>
-          <Popconfirm
-            title={copy.deleteHookConfirm}
-            description={copy.deleteHookConfirmDesc}
-            okText={copy.actionDelete}
-            cancelText={copy.cancel}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => void handleDeleteHook(record)}
-            disabled={!isAdmin}
-          >
-            <Tooltip title={copy.actionDelete}>
-              <Button
-                size="small"
-                type="text"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={!isAdmin}
-              />
-            </Tooltip>
-          </Popconfirm>
+          <Tooltip title={copy.actionDelete}>
+            <Button
+              size="small"
+              type="text"
+              danger
+              icon={<DeleteOutlined />}
+              disabled={!isAdmin}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: copy.deleteHookConfirm,
+                  description: copy.deleteHookConfirmDesc,
+                  okText: copy.actionDelete,
+                  cancelText: copy.cancel,
+                  event,
+                }).then((ok) => {
+                  if (ok) void handleDeleteHook(record);
+                });
+              }}
+            />
+          </Tooltip>
         </Space>
       ),
     },

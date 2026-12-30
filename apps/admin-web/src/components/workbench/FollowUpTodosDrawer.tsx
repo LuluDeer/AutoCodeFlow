@@ -28,6 +28,7 @@ import {
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { employeeWorkbenchHash } from '../../routes/workbench-employee-link';
 import { copyText } from '../../utils/clipboard';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
@@ -217,17 +218,27 @@ function TodoItemCard({ item, bi, busyId, dismissedUntil, onToggleDone, onHandov
               <Button size="small" type="primary" ghost icon={<SendOutlined />} loading={isBusy} data-testid={`followup-handover-btn-${item.id}`} onClick={() => onHandover(item)}>
                 {bi('交接给数字员工', 'Hand Over')}
               </Button>
-              <Popconfirm
-                title={bi('忽略此待办？', 'Dismiss this todo?')}
-                description={bi('标记为已忽略并写入 30 天去重抑制窗口，避免巡检重复打扰。', 'Marks as dismissed with a 30-day dedup suppression window.')}
-                okText={bi('确认忽略 (30d)', 'Dismiss (30d)')}
-                cancelText={bi('取消', 'Cancel')}
-                onConfirm={() => onDismiss(item)}
+              <Button
+                size="small"
+                danger
+                type="text"
+                icon={<DeleteOutlined />}
+                disabled={isBusy}
+                data-testid={`followup-dismiss-btn-${item.id}`}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: bi('忽略此待办？', 'Dismiss this todo?'),
+                    description: bi('标记为已忽略并写入 30 天去重抑制窗口，避免巡检重复打扰。', 'Marks as dismissed with a 30-day dedup suppression window.'),
+                    okText: bi('确认忽略 (30d)', 'Dismiss (30d)'),
+                    cancelText: bi('取消', 'Cancel'),
+                    event,
+                  }).then((ok) => {
+                    if (ok) onDismiss(item);
+                  });
+                }}
               >
-                <Button size="small" danger type="text" icon={<DeleteOutlined />} disabled={isBusy} data-testid={`followup-dismiss-btn-${item.id}`}>
-                  {bi('忽略 (30d 去重)', 'Dismiss (30d)')}
-                </Button>
-              </Popconfirm>
+                {bi('忽略 (30d 去重)', 'Dismiss (30d)')}
+              </Button>
             </div>
           )}
         </div>

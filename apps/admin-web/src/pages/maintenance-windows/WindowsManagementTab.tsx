@@ -6,7 +6,6 @@ import type { ColumnsType } from 'antd/es/table';
 import {
   Button,
   Input,
-  Popconfirm,
   Select,
   Space,
   Switch,
@@ -15,6 +14,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   ClearOutlined,
   DeleteOutlined,
@@ -266,24 +266,27 @@ function buildWindowColumns({
               >
                 {bi('编辑', 'Edit')}
               </Button>
-              <Popconfirm
-                title={bi('确认删除该维护窗口？', 'Delete maintenance window?')}
-                description={bi(
-                  `删除「${row.name}」后将立即解除其冻结/审批约束，不可恢复。`,
-                  `Deleting "${row.name}" immediately removes its schedule rules and cannot be undone.`,
-                )}
-                okText={bi('删除', 'Delete')}
-                cancelText={bi('取消', 'Cancel')}
-                okButtonProps={{ danger: true, loading: deletingId === row.id }}
-                onConfirm={() => onTriggerDelete(row)}
-              >
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label={bi('删除', 'Delete')}
-                />
-              </Popconfirm>
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={bi('删除', 'Delete')}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: bi('确认删除该维护窗口？', 'Delete maintenance window?'),
+                    description: bi(
+                      `删除「${row.name}」后将立即解除其冻结/审批约束，不可恢复。`,
+                      `Deleting "${row.name}" immediately removes its schedule rules and cannot be undone.`,
+                    ),
+                    okText: bi('删除', 'Delete'),
+                    cancelText: bi('取消', 'Cancel'),
+                    okButtonProps: { loading: deletingId === row.id },
+                    event,
+                  }).then((ok) => {
+                    if (ok) onTriggerDelete(row);
+                  });
+                }}
+              />
             </>
           )}
         </Space>

@@ -8,7 +8,6 @@ import {
   Empty,
   Input,
   Modal,
-  Popconfirm,
   Segmented,
   Space,
   Spin,
@@ -18,6 +17,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   CheckOutlined,
   ClockCircleOutlined,
@@ -988,25 +988,27 @@ export default function SessionShareModal({
 
                       {canRevoke ? (
                         <div style={{ flexShrink: 0 }}>
-                          <Popconfirm
-                            title={copy.revokeConfirmTitle}
-                            description={copy.revokeConfirmDesc}
-                            okText={copy.revokeConfirmOk}
-                            cancelText={copy.revokeConfirmCancel}
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => handleRevoke(item.id)}
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<DeleteOutlined aria-hidden />}
+                            loading={revokingId === item.id}
+                            data-testid={`session-share-revoke-btn-${item.id}`}
+                            onClick={(event) => {
+                              void dangerPopconfirm({
+                                title: copy.revokeConfirmTitle,
+                                description: copy.revokeConfirmDesc,
+                                okText: copy.revokeConfirmOk,
+                                cancelText: copy.revokeConfirmCancel,
+                                event,
+                              }).then((ok) => {
+                                if (ok) handleRevoke(item.id);
+                              });
+                            }}
                           >
-                            <Button
-                              size="small"
-                              type="text"
-                              danger
-                              icon={<DeleteOutlined aria-hidden />}
-                              loading={revokingId === item.id}
-                              data-testid={`session-share-revoke-btn-${item.id}`}
-                            >
-                              {copy.revokeBtn}
-                            </Button>
-                          </Popconfirm>
+                            {copy.revokeBtn}
+                          </Button>
                         </div>
                       ) : null}
                     </div>
