@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Card, Form, Input, Switch, Button, Space, Tabs, Tag, Typography, Alert, Checkbox, Popconfirm, Table, Select, InputNumber, Tooltip, Spin, theme, Pagination } from 'antd';
+import { Card, Form, Input, Switch, Button, Space, Tabs, Tag, Typography, Alert, Checkbox, Table, Select, InputNumber, Tooltip, Spin, theme, Pagination } from 'antd';
 import { message } from '../utils/toast';
+import { dangerPopconfirm } from '../utils/dangerPopconfirm';
 import { CheckCircleFilled, CloseCircleFilled, InfoCircleOutlined, BellOutlined } from '@ant-design/icons';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
@@ -416,6 +417,16 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     onError: (err: unknown) => { showApiError(err, t('notif.silence.deleteFail')); },
   });
   const removeRule = (id: string) => removeRuleMut.mutate(id);
+  const askRemoveRule = (id: string, event: { currentTarget?: EventTarget | null }) => {
+    void dangerPopconfirm({
+      title: t('notif.silence.deleteConfirm'),
+      description: t('notif.silence.deleteConfirmDesc'),
+      okText: t('notif.silence.delete'),
+      event,
+    }).then((confirmed) => {
+      if (confirmed) removeRule(id);
+    });
+  };
 
   const onFinish = (values: {
     scope: SilenceScope;
@@ -480,16 +491,9 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
       render: (v: string | null) => v ?? '—' },
     { title: '', key: 'actions', width: 80,
       render: (_: unknown, r: NotificationSilence) => (
-        // Popconfirm 删除，对齐 settings 页 SystemConfigTab 先例
-        <Popconfirm
-          title={t('notif.silence.deleteConfirm')}
-          description={t('notif.silence.deleteConfirmDesc')}
-          okText={t('notif.silence.delete')}
-          okButtonProps={{ danger: true }}
-          onConfirm={() => removeRule(r.id)}
-        >
-          <Button size="small" danger>{t('notif.silence.delete')}</Button>
-        </Popconfirm>
+        <Button size="small" danger onClick={(event) => askRemoveRule(r.id, event)}>
+          {t('notif.silence.delete')}
+        </Button>
       ) },
   ];
   // R30：<1440 紧凑列 = 维度/渠道/截止时间/说明/操作（650 ≤ 688 内容宽）；
@@ -620,15 +624,9 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
                     ) : null}
                   </div>
                   <div style={{ marginTop: 8 }}>
-                    <Popconfirm
-                      title={t('notif.silence.deleteConfirm')}
-                      description={t('notif.silence.deleteConfirmDesc')}
-                      okText={t('notif.silence.delete')}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => removeRule(rule.id)}
-                    >
-                      <Button size="small" danger>{t('notif.silence.delete')}</Button>
-                    </Popconfirm>
+                    <Button size="small" danger onClick={(event) => askRemoveRule(rule.id, event)}>
+                      {t('notif.silence.delete')}
+                    </Button>
                   </div>
                 </Card>
               );

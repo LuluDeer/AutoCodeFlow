@@ -12,8 +12,9 @@ import { Card,
   Checkbox,
   Typography,
   Alert,
-  Popconfirm } from 'antd';
+  } from 'antd';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   PlusOutlined, ApiOutlined,
 } from '@ant-design/icons';
@@ -323,29 +324,33 @@ export default function ApiKeysSettings() {
       title: t('apiKeys.col.actions'), key: 'action', width: 96, fixed: 'right',
       render: (_: unknown, record: ApiKeyView) =>
         apiKeyDeletable(record) ? (
-          <Popconfirm
-            title={t('apiKeys.deleteConfirm')}
-            okText={t('apiKeys.delete')}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => removeMut.mutate(record.id)}
-          >
-            <Button size="small" type="text" danger data-testid={`apikey-delete-${record.id}`}
-              loading={removeMut.isPending && removeMut.variables === record.id}>
-              {t('apiKeys.delete')}
-            </Button>
-          </Popconfirm>
+          <Button size="small" type="text" danger data-testid={`apikey-delete-${record.id}`}
+            loading={removeMut.isPending && removeMut.variables === record.id}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('apiKeys.deleteConfirm'),
+                okText: t('apiKeys.delete'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) removeMut.mutate(record.id);
+              });
+            }}>
+            {t('apiKeys.delete')}
+          </Button>
         ) : (
-          <Popconfirm
-            title={t('apiKeys.revokeConfirm')}
-            okText={t('apiKeys.revoke')}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => revokeMut.mutate(record.id)}
-          >
-            <Button size="small" danger data-testid={`apikey-revoke-${record.id}`}
-              loading={revokeMut.isPending && revokeMut.variables === record.id}>
-              {t('apiKeys.revoke')}
-            </Button>
-          </Popconfirm>
+          <Button size="small" danger data-testid={`apikey-revoke-${record.id}`}
+            loading={revokeMut.isPending && revokeMut.variables === record.id}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('apiKeys.revokeConfirm'),
+                okText: t('apiKeys.revoke'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) revokeMut.mutate(record.id);
+              });
+            }}>
+            {t('apiKeys.revoke')}
+          </Button>
         ),
     },
   ];

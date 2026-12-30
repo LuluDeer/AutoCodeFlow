@@ -14,13 +14,13 @@ import { Card,
   Form,
   Select,
   Tooltip,
-  Popconfirm,
   Divider,
   Badge,
   theme } from 'antd';
 import { message } from '../../utils/toast';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
 import { confirmDanger } from '../../utils/confirmDanger';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   KeyOutlined, CopyOutlined, EyeOutlined, EyeInvisibleOutlined,
   PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, SearchOutlined, SettingOutlined,
@@ -460,18 +460,25 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
         // 创建条目（oldValue 为 null）回滚=删除该配置项，禁用并说明。
         const disabled = row.oldValue == null;
         return (
-          <Popconfirm
-            title={t('sysSettings.history.rollbackConfirm')}
-            description={row.action === 'create' ? t('sysSettings.history.rollbackCreateDesc') : undefined}
-            onConfirm={() => handleRollback(row.id)}
-            okText={t('sysSettings.history.rollback')}
-            okButtonProps={{ danger: true }}
-            disabled={disabled}
-          >
-            <Tooltip title={disabled ? t('sysSettings.history.noRollbackValue') : undefined}>
-              <Button size="small" loading={rollingId === row.id} disabled={disabled}>{t('sysSettings.history.rollback')}</Button>
-            </Tooltip>
-          </Popconfirm>
+          <Tooltip title={disabled ? t('sysSettings.history.noRollbackValue') : undefined}>
+            <Button
+              size="small"
+              loading={rollingId === row.id}
+              disabled={disabled}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('sysSettings.history.rollbackConfirm'),
+                  description: row.action === 'create' ? t('sysSettings.history.rollbackCreateDesc') : undefined,
+                  okText: t('sysSettings.history.rollback'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) handleRollback(row.id);
+                });
+              }}
+            >
+              {t('sysSettings.history.rollback')}
+            </Button>
+          </Tooltip>
         );
       } },
   ];
@@ -594,11 +601,26 @@ function SystemConfigTab() {
           <Tooltip title={t('sysSettings.history.tooltip')}>
             <Button size="small" icon={<HistoryOutlined aria-hidden />} onClick={() => setHistoryKey(row.key)} aria-label={t('sysSettings.history.aria')} />
           </Tooltip>
-          <Popconfirm title={t('sysSettings.config.deleteConfirm')} onConfirm={() => remove(row.key).catch(() => { /* R92：onError 已提示，消费 rejection 防浮空 */ })} okText={t('sysSettings.config.delete')} okButtonProps={{ danger: true }} disabled={!isAdmin}>
-            <Tooltip title={isAdmin ? t('sysSettings.config.delete') : t('sysSettings.config.deleteAdminOnly')}>
-              <Button size="small" danger icon={<DeleteOutlined aria-hidden />} disabled={!isAdmin} aria-label={t('sysSettings.config.deleteAria')} />
-            </Tooltip>
-          </Popconfirm>
+          <Tooltip title={isAdmin ? t('sysSettings.config.delete') : t('sysSettings.config.deleteAdminOnly')}>
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined aria-hidden />}
+              disabled={!isAdmin}
+              aria-label={t('sysSettings.config.deleteAria')}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('sysSettings.config.deleteConfirm'),
+                  okText: t('sysSettings.config.delete'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) {
+                    remove(row.key).catch(() => { /* R92：onError 已提示，消费 rejection 防浮空 */ });
+                  }
+                });
+              }}
+            />
+          </Tooltip>
         </Space>
       ) },
   ];

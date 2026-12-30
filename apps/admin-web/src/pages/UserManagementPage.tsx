@@ -6,7 +6,6 @@ import {
   Form,
   Input,
   Tag,
-  Popconfirm,
   Card,
   Empty,
   Switch,
@@ -17,6 +16,7 @@ import {
 import { message } from '../utils/toast';
 // MODAL-01：命令式确认弹窗走主题化出口（暗色主题/locale 语境，与 toast 同源动机）
 import { confirmDanger } from '../utils/confirmDanger';
+import { dangerPopconfirm } from '../utils/dangerPopconfirm';
 import { PlusOutlined, SearchOutlined, LockOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, type User, type CreateUserDto, type UpdateUserDto } from '../api/users';
@@ -458,24 +458,26 @@ export default function UserManagementPage() {
       </Button>
       <LocalFileAccessEntry user={record} />
       <div className="user-destructive-actions">
-        <Popconfirm
-          title={t('users.deleteConfirm')}
-          description={t('users.deleteConfirmDesc', { name: record.username })}
-          onConfirm={() => deleteMutation.mutate(record.id)}
-          okText={t('users.action.delete')}
-          cancelText={t('users.cancel')}
-          okButtonProps={{ danger: true }}
+        <Button
+          type="text"
+          size="small"
+          danger
+          icon={<DeleteOutlined aria-hidden />}
+          loading={deleteMutation.isPending && deleteMutation.variables === record.id}
+          onClick={(event) => {
+            void dangerPopconfirm({
+              title: t('users.deleteConfirm'),
+              description: t('users.deleteConfirmDesc', { name: record.username }),
+              okText: t('users.action.delete'),
+              cancelText: t('users.cancel'),
+              event,
+            }).then((confirmed) => {
+              if (confirmed) deleteMutation.mutate(record.id);
+            });
+          }}
         >
-          <Button
-            type="text"
-            size="small"
-            danger
-            icon={<DeleteOutlined aria-hidden />}
-            loading={deleteMutation.isPending && deleteMutation.variables === record.id}
-          >
-            {t('users.action.delete')}
-          </Button>
-        </Popconfirm>
+          {t('users.action.delete')}
+        </Button>
         <UserOffboardingTrigger
           user={record}
           isSelf={record.id === currentUserId}

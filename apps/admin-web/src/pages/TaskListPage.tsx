@@ -31,6 +31,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tasksApi, Task, type BatchItemResult } from '../api/tasks';
 import { useTasksList, invalidateTaskData, usePauseTask, useResumeTask } from '../api/queries';
 import { showApiError } from '../utils/error';
+import { dangerPopconfirm } from '../utils/dangerPopconfirm';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
@@ -1037,9 +1038,22 @@ export default function TaskListPage() {
           <Popconfirm title={t('taskList.batchResume.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchResume} okText={t('taskList.confirm')}>
             <Button size="small" loading={batchAction === 'resume'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchResume')}</Button>
           </Popconfirm>
-          <Popconfirm title={t('taskList.batchDelete.confirm', { count: selectedRowKeys.length })} onConfirm={handleBatchDelete} okText={t('taskList.ok')} okButtonProps={{ danger: true }}>
-            <Button size="small" danger icon={<DeleteOutlined />} loading={batchAction === 'delete'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchDelete')}</Button>
-          </Popconfirm>
+          <Button
+            size="small" danger icon={<DeleteOutlined />}
+            loading={batchAction === 'delete'}
+            disabled={batchAction !== null || !isAdmin}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('taskList.batchDelete.confirm', { count: selectedRowKeys.length }),
+                okText: t('taskList.ok'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) void handleBatchDelete();
+              });
+            }}
+          >
+            {t('taskList.batchDelete')}
+          </Button>
           <span className="lpx-bulkbar-spacer" />
           <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
         </div>

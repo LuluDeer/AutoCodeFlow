@@ -5,13 +5,14 @@
  * 渲染口径与原位逐字节一致（列宽 / 文案 / 操作按钮 / 窄屏收起类不变）。
  * 页面只负责把 t、状态映射、执行器名解析、导航与终止回调传进来。
  */
-import { Badge, Button, Popconfirm, Space, Tooltip, Typography } from 'antd';
+import { Badge, Button, Space, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { EyeOutlined, StopOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 
 import type { TaskExecution } from '../../api/tasks';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { triggerLabel } from '../../utils/trigger-label';
 import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/timeFormat';
 import { shortExecutorRowId } from '../../utils/executorRowId';
@@ -184,20 +185,23 @@ export function buildExecColumns({
             // KILL-WAITING：互斥排队中的执行也走既有 killExecution——后端
             // OPEN_EXECUTION_STATUSES 已把 WAITING 列为打开态（MUTEX-01），
             // 前端此前只对 running 出按钮，排队中的执行只能等占用释放。
-            <Popconfirm
-              title={t('execs.killConfirm')}
-              description={r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc')}
-              onConfirm={() => onKill(r)}
-              okText={t('execs.action.kill')} okButtonProps={{ danger: true }}
+            <Button
+              type="link" size="small" danger
+              icon={<StopOutlined />}
+              loading={killingId === r.id}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('execs.killConfirm'),
+                  description: r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc'),
+                  okText: t('execs.action.kill'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) onKill(r);
+                });
+              }}
             >
-              <Button
-                type="link" size="small" danger
-                icon={<StopOutlined />}
-                loading={killingId === r.id}
-              >
-                {t('execs.action.kill')}
-              </Button>
-            </Popconfirm>
+              {t('execs.action.kill')}
+            </Button>
           )}
         </Space>
       ),
