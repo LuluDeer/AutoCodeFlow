@@ -264,9 +264,11 @@ describe('R34-C2 批量取消', () => {
     expect(screen.getByText(/逐项调用取消接口/)).toBeTruthy();
     expect(agentApi.cancelSession).not.toHaveBeenCalled();
 
-    // 点「再想想」：关闭，无请求
+    // 点「再想想」：先让 onCancel → confirmDanger 的 Promise 续体释放 confirmingRef，
+    // 再清掉 antd jsdom 中不自动卸载的已关闭弹层 holder，避免二次打开叠加旧弹层。
     fireEvent.click(screen.getByRole('button', { name: '再想想' }));
     expect(agentApi.cancelSession).not.toHaveBeenCalled();
+    await act(async () => { await Promise.resolve(); });
     clearModals();
 
     fireEvent.click(screen.getByTestId('session-batch-cancel'));
