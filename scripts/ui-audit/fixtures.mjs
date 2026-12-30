@@ -66,6 +66,48 @@ export const WEB_PAGES = [
     ],
   },
   { key: 'workbench', path: '/workbench', group: 'workbench' },
+  // R100-N1：损坏/未验证恢复态场景，让 WorkbenchShell 的恢复提示条在五口径几何探针中真实渲染受检。
+  {
+    key: 'workbench-restore-corrupt',
+    path: '/workbench',
+    emptySessions: true,
+    group: 'workbench',
+    // 空 live sessions 时不触发 confirmPaneTreeSessions 自动清态，corrupt-json 提示条保持可见。
+    initLocalStorage: { 'acf-web-wb-pane-tree': '{broken-json' },
+    interactions: [
+      {
+        id: 'corrupt-restore-alert',
+        label: 'Corrupt pane tree restore alert',
+        run: ['expect-visible:[data-testid="workbench-pane-restore-banner"]'],
+      },
+    ],
+  },
+  {
+    key: 'workbench-restore-unknown-ref',
+    path: '/workbench',
+    group: 'workbench',
+    // 合法 v2 快照含非 live 的 sessionRef ⇒ 恢复态 flagged 不被对账清除，提示条在常规会话下也可见。
+    initLocalStorage: {
+      'acf-web-wb-pane-tree': JSON.stringify({
+        version: 2,
+        focusedPaneId: 'workspace-main',
+        tree: {
+          type: 'split',
+          orientation: 'horizontal',
+          ratio: 0.5,
+          first: { type: 'leaf', id: 'workspace-main', sessionRef: 'audit-stale-session-1' },
+          second: { type: 'leaf', id: 'workspace-side', sessionRef: 'audit-stale-session-2' },
+        },
+      }),
+    },
+    interactions: [
+      {
+        id: 'unknown-ref-restore-alert',
+        label: 'Unvalidated pane restore alert',
+        run: ['expect-visible:[data-testid="workbench-pane-restore-banner"]'],
+      },
+    ],
+  },
   {
     key: 'workbench-active',
     path: `/workbench?session=${ACTIVE_SESSION_ID}`,
@@ -1956,7 +1998,7 @@ function applyStressTransform(pathname, body) {
  * 4. 经典路由委派 `apiHandler`；若 `apiHandler` 命中缺口试图返回 404，对只读 `GET` 拦截为 200 安全空结构。
  */
 export function createWebApiHandler(options = {}) {
-  const { activeSession = false, sessionId = ACTIVE_SESSION_ID, dataMode = 'normal' } = options;
+  const { activeSession = false, sessionId = ACTIVE_SESSION_ID, dataMode = 'normal', emptySessions = false } = options;
   const stressMode = dataMode === 'stress';
   const fx = buildFixtures(sessionId);
   const fallbackGaps = new Set();
@@ -2520,9 +2562,11 @@ export function createWebApiHandler(options = {}) {
     [
       /^\/workbench\/sessions$/,
       () =>
-        activeSession
-          ? { items: [fx.activeSessionSummary, fx.secondSessionSummary], total: 2 }
-          : { items: [fx.secondSessionSummary], total: 1 },
+        emptySessions
+          ? { items: [], total: 0 }
+          : activeSession
+            ? { items: [fx.activeSessionSummary, fx.secondSessionSummary], total: 2 }
+            : { items: [fx.secondSessionSummary], total: 1 },
     ],
     [
       new RegExp(`^/workbench/sessions/${escapeRegex(sessionId)}$`),

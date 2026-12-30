@@ -387,6 +387,7 @@ async function mountOfflineContext(
     target === 'web'
       ? createWebApiHandler({
           activeSession: Boolean(pageDef.activeSession),
+          emptySessions: Boolean(pageDef.emptySessions),
           dataMode,
         })
       : null;
@@ -431,11 +432,14 @@ async function mountOfflineContext(
   } else {
     const withAuth = pageDef.auth !== false;
     await ctx.addInitScript(
-      ({ user, themeMode, shouldAuth, lang }) => {
+      ({ user, themeMode, shouldAuth, lang, extraStorage }) => {
         // 语言是最高性价比的文案压力源：en 的长单词/长短语最先把窄列挤出折行或横滚。
         // 默认仍是 zh，保证 186 例基线不变；--locale en 只改注入值。
         localStorage.setItem('autoflow-lang', lang);
         localStorage.setItem('autoflow-theme', JSON.stringify({ state: { mode: themeMode }, version: 0 }));
+        for (const [key, value] of Object.entries(extraStorage ?? {})) {
+          localStorage.setItem(key, value);
+        }
         if (shouldAuth) {
           localStorage.setItem(
             'autoflow-auth',
@@ -445,7 +449,7 @@ async function mountOfflineContext(
           localStorage.removeItem('autoflow-auth');
         }
       },
-      { user: USER, themeMode: mode, shouldAuth: withAuth, lang: locale ?? 'zh' },
+      { user: USER, themeMode: mode, shouldAuth: withAuth, lang: locale ?? 'zh', extraStorage: pageDef.initLocalStorage ?? null },
     );
   }
 
