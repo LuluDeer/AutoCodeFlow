@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 // 而根目录的 northstar/telemetry config 同样写法却正常（run 46144200900 实证）。
 // 用 config 文件位置锚定绝对路径，与 cwd / 调用方式无关。
 const apiDir = fileURLToPath(new URL('../../admin-api', import.meta.url));
+const preflight = fileURLToPath(new URL('./check-real-e2e-preflight.mjs', import.meta.url));
 const port = 5179;
 const apiPort = 3107;
 const baseURL = `http://127.0.0.1:${port}`;
@@ -38,7 +39,9 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `cd "${apiDir}" && node dist/main`,
+      // 真栈 e2e 前置：先查 apps/admin-api/dist 新鲜度与迁移编译完整性，
+      // 否则旧 dist 会产生 404/42P01 假失败（R93-G4 实证）。
+      command: `node "${preflight}" && cd "${apiDir}" && node dist/main`,
       env: {
         PORT: String(apiPort),
         DB_DATABASE: dbName,
