@@ -8,10 +8,26 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isEditableTarget, isInsideOverlay } from '../../hooks/useGlobalHotkeys';
-import { browserStorage, createTabPersistence } from '../../components/workbench/tab-persistence';
+import {
+  browserStorage,
+  createTabPersistence,
+  type TabPersistence,
+} from '../../components/workbench/tab-persistence';
+import {
+  computeWorkspaceContextKey,
+  createWorkspaceSwitchController,
+  versionedWorkspaceStorageKey,
+  type WorkspaceSwitchController,
+  type WorkspaceSwitchToken,
+  type WorkspaceSwitchTrigger,
+} from '../../lib/workspace-switch';
 
 export const MAX_WORKBENCH_TABS = 8;
 export const WORKBENCH_TABS_STORAGE_KEY = 'acf.workbench.tabs.v1';
+/** 工作区隔离持久化键的逻辑段（`acf.<logicalKey>.<ws-key>.v<version>`，见 workspace-switch）。 */
+export const WORKBENCH_TABS_LOGICAL_KEY = 'workbench-tabs';
+/** 工作区页签持久化 schema 版本：版本变化生成新 key，旧版本快照不再被读取。 */
+export const WORKBENCH_TABS_PERSISTENCE_VERSION = 1;
 /** 按住 Alt 超过该时长（ms）后浮出数字键帽 1..8，避免轻按组合键时闪烁。 */
 export const ALT_KEYCAP_HOLD_DELAY_MS = 180;
 
@@ -76,6 +92,16 @@ export interface UseWorkbenchTabsOptions {
   enableHotkeys?: boolean;
   /** 可选滚动容器读取器：切走前自动记忆 scrollTop，切回后自动恢复。 */
   getScrollContainer?: () => HTMLElement | null;
+  /**
+   * R103-Q1：当前工作区路径（opt-in）。提供合法绝对路径时页签按工作区隔离持久化
+   * （`acf.workbench-tabs.<ws-key>.v<version>`）；缺省/空串回退旧全局 key 保持兼容；
+   * 非法路径 fail-closed（不读任何旧快照）。
+   */
+  workspacePath?: string | null;
+  /** 工作区切换触发来源（默认 'user'）：'auto-restore' 不抢占用户等待中的切换。 */
+  workspaceSwitchTrigger?: WorkspaceSwitchTrigger;
+  /** 工作区页签持久化版本（默认 1）：版本变化生成新 key，不读旧快照。 */
+  workspaceStorageVersion?: number;
 }
 
 interface PersistedTabsState {
@@ -187,20 +213,49 @@ function sanitizePersistedTabsState(parsed: unknown): PersistedTabsState | null 
 
 /**
  * 标签持久化契约（R16 范式：load(fallback) + start(getSnapshot) → disposer）。
- * 同 sessionStorage key（acf.workbench.tabs.v1）、同 JSON schema：旧的裸读写数据可直接读回。
+ * 同 sessionStorage、同 JSON schema：旧的裸读写数据可直接读回；每个工作区键各建一个实例。
  */
-const tabsPersistence = createTabPersistence<PersistedTabsState>({
-  storage: browserStorage('sessionStorage'),
-  key: WORKBENCH_TABS_STORAGE_KEY,
-  serialize: (snapshot) => JSON.stringify(snapshot),
-  parse: (raw, fallback) => {
-    try {
-      return sanitizePersistedTabsState(JSON.parse(raw)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  },
-});
+function createTabsPersistenceFor(key: string): TabPersistence<PersistedTabsState> {
+  return createTabPersistence<PersistedTabsState>({
+    storage: browserStorage('sessionStorage'),
+    key,
+    serialize: (snapshot) => JSON.stringify(snapshot),
+    parse: (raw, fallback) => {
+      try {
+        return sanitizePersistedTabsState(JSON.parse(raw)) ?? fallback;
+      } catch {
+        return fallback;
+      }
+    },
+  });
+}
+
+/** 工作区路径 → 稳定上下文键 `ws-<64hex>`；缺省/非法路径返回 null。 */
+export function workbenchTabsWorkspaceContextKey(
+  workspacePath: string | null | undefined,
+): string | null {
+  if (workspacePath === null || workspacePath === undefined) return null;
+  return computeWorkspaceContextKey(workspacePath);
+}
+
+/**
+ * R103-Q1：工作区隔离的页签持久化键（R102-P1：normalizeWorkspacePath → versionedWorkspaceStorageKey）：
+ *   - 缺省/空串（无工作区）→ 旧全局 key `acf.workbench.tabs.v1`（向后兼容）；
+ *   - 合法绝对路径 → `acf.workbench-tabs.<ws-key>.v<version>`；
+ *   - 非法路径 / 非法版本 → null（fail-closed：不读任何旧快照，也不回落到全局 key）。
+ */
+export function workbenchTabsStorageKey(
+  workspacePath: string | null | undefined,
+  version: number = WORKBENCH_TABS_PERSISTENCE_VERSION,
+): string | null {
+  if (workspacePath === null || workspacePath === undefined) return WORKBENCH_TABS_STORAGE_KEY;
+  if (typeof workspacePath === 'string' && workspacePath.trim().length === 0) {
+    return WORKBENCH_TABS_STORAGE_KEY;
+  }
+  const contextKey = computeWorkspaceContextKey(workspacePath);
+  if (contextKey === null) return null;
+  return versionedWorkspaceStorageKey(contextKey, WORKBENCH_TABS_LOGICAL_KEY, version);
+}
 
 function pickSecondaryTabId(
   tabs: ReadonlyArray<WorkbenchTab>,
@@ -414,6 +469,10 @@ export interface UseWorkbenchTabsResult {
   canSplitCompare: boolean;
   /** 按住 Alt 超过 180ms 后为 true，驱动标签栏浮出 1..8 数字键帽。 */
   altHeld: boolean;
+  /** 当前生效的页签持久化键（无工作区 → 旧全局 key；非法路径/版本 → null 不持久化）。 */
+  workspaceStorageKey: string | null;
+  /** 当前工作区稳定上下文键（无工作区/非法路径 → null）。 */
+  workspaceContextKey: string | null;
   /** 打开或切换到指定会话标签（超 8 个时按 LRU 淘汰最久未用非活跃标签）。 */
   openOrActivateTab: (input: {
     sessionId: string;
@@ -449,9 +508,24 @@ export interface UseWorkbenchTabsResult {
 }
 
 export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWorkbenchTabsResult {
-  const { activeSession, sessions, onSelectSession, onNewTab, enableHotkeys = true, getScrollContainer } = options;
+  const {
+    activeSession,
+    sessions,
+    onSelectSession,
+    onNewTab,
+    enableHotkeys = true,
+    getScrollContainer,
+    workspacePath = null,
+    workspaceSwitchTrigger = 'user',
+    workspaceStorageVersion = WORKBENCH_TABS_PERSISTENCE_VERSION,
+  } = options;
 
-  const [state, setState] = useState<PersistedTabsState>(() => tabsPersistence.load(EMPTY_PERSISTED_TABS_STATE));
+  const workspaceContextKey = workbenchTabsWorkspaceContextKey(workspacePath);
+  const storageKey = workbenchTabsStorageKey(workspacePath, workspaceStorageVersion);
+  const [state, setState] = useState<PersistedTabsState>(() => {
+    if (storageKey === null) return EMPTY_PERSISTED_TABS_STATE;
+    return createTabsPersistenceFor(storageKey).load(EMPTY_PERSISTED_TABS_STATE);
+  });
   const [altHeld, setAltHeld] = useState(false);
   const altHeldRef = useRef(false);
   const altHoldTimerRef = useRef<number | null>(null);
@@ -459,6 +533,16 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
   callbacksRef.current = { onSelectSession, onNewTab, getScrollContainer };
   const stateRef = useRef(state);
   stateRef.current = state;
+  // R103-Q1：工作区切换单飞令牌（R102-P1）+ 每个工作区键一个持久化实例。
+  const switchControllerRef = useRef<WorkspaceSwitchController | null>(null);
+  if (switchControllerRef.current === null) {
+    switchControllerRef.current = createWorkspaceSwitchController();
+  }
+  const switchTokenRef = useRef<WorkspaceSwitchToken | null>(null);
+  const activeWorkspaceContextKeyRef = useRef<string | null>(workspaceContextKey);
+  const activeStorageKeyRef = useRef<string | null | undefined>(undefined);
+  const activePersistenceRef = useRef<TabPersistence<PersistedTabsState> | null>(null);
+  const disposePersistenceRef = useRef<(() => void) | null>(null);
 
   const clearAltHold = useCallback(() => {
     if (altHoldTimerRef.current !== null && typeof window !== 'undefined') {
@@ -472,11 +556,57 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
   }, []);
 
   useEffect(() => {
-    // 先 load（useState 初始化）再 start：start 只记基线，快照变化才写回；卸载时 flush + dispose。
-    const dispose = tabsPersistence.start(() => stateRef.current);
+    // 先 load（useState 初始化 / 切换时 load）再 start：start 只记基线，快照变化才写回。
+    if (activeStorageKeyRef.current === storageKey) return;
+    const controller = switchControllerRef.current!;
+    const isMount = activeStorageKeyRef.current === undefined;
+    let token: WorkspaceSwitchToken | null = null;
+    if (workspaceContextKey === null) {
+      if (!isMount) controller.cancelCurrent();
+    } else {
+      token = controller.beginSwitch({
+        contextKey: workspaceContextKey,
+        trigger: workspaceSwitchTrigger,
+      });
+      // 自动恢复被用户等待中的切换挡住：保持当前工作区状态，不切换。
+      if (token === null) return;
+    }
+
+    // 旧工作区先 flush 再停写：旧 key 保留旧工作区的页签，不会写进新 key。
+    const prevPersistence = activePersistenceRef.current;
+    if (prevPersistence) prevPersistence.flush(() => stateRef.current);
+    disposePersistenceRef.current?.();
+    disposePersistenceRef.current = null;
+    activePersistenceRef.current = null;
+
+    activeStorageKeyRef.current = storageKey;
+    activeWorkspaceContextKeyRef.current = workspaceContextKey;
+    switchTokenRef.current = token;
+
+    const nextPersistence = storageKey === null ? null : createTabsPersistenceFor(storageKey);
+    if (!isMount) {
+      const loaded = nextPersistence
+        ? nextPersistence.load(EMPTY_PERSISTED_TABS_STATE)
+        : EMPTY_PERSISTED_TABS_STATE;
+      stateRef.current = loaded;
+      setState(loaded);
+    }
+    activePersistenceRef.current = nextPersistence;
+    if (nextPersistence) {
+      disposePersistenceRef.current = nextPersistence.start(() => stateRef.current);
+    }
+    token?.finish();
+  }, [storageKey, workspaceContextKey, workspaceSwitchTrigger]);
+
+  useEffect(() => {
     return () => {
-      tabsPersistence.flush(() => stateRef.current);
-      dispose();
+      const persistence = activePersistenceRef.current;
+      if (persistence) persistence.flush(() => stateRef.current);
+      disposePersistenceRef.current?.();
+      disposePersistenceRef.current = null;
+      activePersistenceRef.current = null;
+      activeStorageKeyRef.current = undefined;
+      switchTokenRef.current = null;
     };
   }, []);
 
@@ -490,7 +620,16 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
 
   const restoreScrollLater = useCallback((scrollTop: number) => {
     if (!callbacksRef.current.getScrollContainer?.() || typeof requestAnimationFrame !== 'function') return;
+    // R103-Q1：把在途滚动恢复绑定到调度时的工作区令牌；切换后旧恢复必须丢弃。
+    const scheduledToken = switchTokenRef.current;
+    const scheduledContextKey = activeWorkspaceContextKeyRef.current;
     requestAnimationFrame(() => {
+      const controller = switchControllerRef.current;
+      if (scheduledToken !== null) {
+        if (!controller || !controller.acceptResponse(scheduledToken, scheduledContextKey ?? '')) return;
+      } else if (activeWorkspaceContextKeyRef.current !== scheduledContextKey) {
+        return;
+      }
       const target = callbacksRef.current.getScrollContainer?.();
       if (target) target.scrollTop = scrollTop;
     });
@@ -798,6 +937,8 @@ export function useWorkbenchTabs(options: UseWorkbenchTabsOptions = {}): UseWork
     secondaryTab,
     canSplitCompare: state.tabs.length >= 2,
     altHeld,
+    workspaceStorageKey: storageKey,
+    workspaceContextKey,
     openOrActivateTab,
     createNewTab,
     activateTab,

@@ -43,7 +43,11 @@ import { useWorkbenchMessageQueue } from '../components/workbench/WorkbenchMessa
 import type { EmployeeDeskItem, EmployeeDeskSessionItem } from '../api/employee-desk';
 import { parseEmployeeIdFromHash } from '../routes/workbench-employee-link';
 import { useIsMobile } from '../hooks/useIsMobile';
-import { useProjectFilter } from '../hooks/useProjectFilter';
+import {
+  PROJECT_FILTER_ALL,
+  PROJECT_FILTER_DEFAULT,
+  useProjectFilter,
+} from '../hooks/useProjectFilter';
 import { DEFAULT_PROJECT_ID } from '../constants/project';
 import { useDynamicFaviconBadge } from '../hooks/useDynamicFaviconBadge';
 import { useWorkbenchForm } from '../hooks/workbench-form';
@@ -412,15 +416,36 @@ function workbenchSessionCounts(
   return { sessionsUnknown, sessionCount, activeCount };
 }
 
+/** R103-Q1：项目 UUID 形状（与 hooks/useProjectFilter 的归一化口径一致；该 hook 已把非法值归一为 all）。 */
+const TABS_PROJECT_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * R103-Q1：把项目上下文映射为页签工作区的合成绝对路径命名空间。
+ *   - 具体项目 UUID → `/projects/<encodeURIComponent(id)>`（与 normalizeWorkspacePath 兼容）；
+ *   - `all` / `default` / 缺省 / 非 UUID（非法）→ undefined（回退旧全局 key，不抛错）。
+ */
+export function workbenchTabsWorkspacePathForProject(
+  projectId: string | null | undefined,
+): string | undefined {
+  if (typeof projectId !== 'string') return undefined;
+  const id = projectId.trim();
+  if (!id || id === PROJECT_FILTER_ALL || id === PROJECT_FILTER_DEFAULT) return undefined;
+  if (!TABS_PROJECT_ID_SHAPE.test(id)) return undefined;
+  return `/projects/${encodeURIComponent(id)}`;
+}
+
 function WorkbenchChatPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [workbenchSearchParams] = useSearchParams();
-  const { backendProjectId } = useProjectFilter();
+  const { projectId, backendProjectId } = useProjectFilter();
   const resolvedProjectId =
     backendProjectId === 'default'
       ? DEFAULT_PROJECT_ID
       : (backendProjectId ?? DEFAULT_PROJECT_ID);
+  // R103-Q1：页签按项目上下文隔离——具体项目映射为合成绝对路径命名空间 `/projects/<id>`；
+  // all / default / 缺省 / 非法值 → undefined，回退旧全局 key（保持现有行为）。
+  const tabsWorkspacePath = workbenchTabsWorkspacePathForProject(projectId);
   const activeFolderId = workbenchSearchParams.get('folderId')?.trim() || null;
   const isMobile = useIsMobile();
   const resolvedTheme = useThemeStore(selectResolvedTheme);
@@ -643,6 +668,7 @@ function WorkbenchChatPage() {
     onSelectSession: handleSelectTabSession,
     onNewTab: handleNew,
     getScrollContainer: getTimelineScrollContainer,
+    workspacePath: tabsWorkspacePath,
   });
   const tabsCtlRef = useRef(tabsCtl);
   tabsCtlRef.current = tabsCtl;
