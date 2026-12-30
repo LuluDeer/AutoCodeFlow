@@ -117,6 +117,8 @@ export interface LocalSession extends LocalSessionSummary {
 
 export interface LocalApprovalRule {
   tool: string;
+  /** R93：精确规则指纹 = SHA-256(tool + '\n' + 归一化参数) 前 16 位；按 tool 名存的旧规则（无此字段）读取即丢弃。 */
+  fingerprint: string;
   decision: 'grant' | 'deny';
   scope: string;           // 'session' | 'workspace'（保留 string 兼容旧数据）
 }
@@ -176,6 +178,8 @@ export interface LocalApproval {
   policyFingerprint?: string;
   /** R16：请求参数摘要（规范化后 SHA-256 前 16 位）。 */
   argsDigest?: string;
+  /** R93：本审批单对应的规则指纹（批准 session/workspace 时按它落规则；同 tool 不同参不命中）。 */
+  ruleFingerprint?: string;
   /** R16：裁决人（local=本机操作者，rule=审批规则自动裁决）。 */
   decidedBy?: string;
   /** R16：裁决时刻（ISO）。 */

@@ -97,30 +97,48 @@ async function checkWorkspaceApprovalRuleScoping(store: LocalSessionStore, base:
   const wsA = fs.mkdtempSync(path.join(base, 'rules-a-'));
   const wsB = fs.mkdtempSync(path.join(base, 'rules-b-'));
   const legacyPath = path.join(base, 'local-agent', 'workspace-approval-rules.json');
+  const fpA = 'aaaaaaaaaaaaaaaa';
+  const fpB = 'bbbbbbbbbbbbbbbb';
+  const fpA2 = 'cccccccccccccccc';
+  const fpL1 = '1111111111111111';
+  const fpL2 = '2222222222222222';
+  const fpChanged = '3333333333333333';
+  const fpGlobal = '4444444444444444';
 
   await store.addWorkspaceApprovalRule(
-    { tool: 'tool.a', decision: 'grant', scope: 'workspace' }, wsA);
+    { tool: 'tool.a', fingerprint: fpA, decision: 'grant', scope: 'workspace' }, wsA);
   await store.addWorkspaceApprovalRule(
-    { tool: 'tool.b', decision: 'deny', scope: 'workspace' }, wsB);
+    { tool: 'tool.b', fingerprint: fpB, decision: 'deny', scope: 'workspace' }, wsB);
   assert.deepEqual(await store.getWorkspaceApprovalRules(wsA), [
-    { tool: 'tool.a', decision: 'grant', scope: 'workspace' },
+    { tool: 'tool.a', fingerprint: fpA, decision: 'grant', scope: 'workspace' },
   ], 'workspace A 只看到自己的规则');
   assert.deepEqual(await store.getWorkspaceApprovalRules(wsB), [
-    { tool: 'tool.b', decision: 'deny', scope: 'workspace' },
+    { tool: 'tool.b', fingerprint: fpB, decision: 'deny', scope: 'workspace' },
   ], 'workspace B 只看到自己的规则');
   assert.equal(fs.existsSync(legacyPath), false, 'scoped 写入不得创建旧全局文件');
+
+  // R93：规则按精确指纹去重——同 tool 不同指纹各自成条，不互相覆盖；同指纹覆盖写。
+  await store.addWorkspaceApprovalRule(
+    { tool: 'tool.a', fingerprint: fpA2, decision: 'deny', scope: 'workspace' }, wsA);
+  assert.equal((await store.getWorkspaceApprovalRules(wsA)).length, 2, '同 tool 不同指纹各自成规则');
+  await store.addWorkspaceApprovalRule(
+    { tool: 'tool.a', fingerprint: fpA, decision: 'deny', scope: 'workspace' }, wsA);
+  assert.deepEqual(await store.getWorkspaceApprovalRules(wsA), [
+    { tool: 'tool.a', fingerprint: fpA2, decision: 'deny', scope: 'workspace' },
+    { tool: 'tool.a', fingerprint: fpA, decision: 'deny', scope: 'workspace' },
+  ], '同指纹覆盖写（不新增重复项）');
 
   fs.writeFileSync(legacyPath, JSON.stringify({
     version: 1,
     rules: [
-      { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
-      { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+      { tool: 'legacy.1', fingerprint: fpL1, decision: 'grant', scope: 'workspace' },
+      { tool: 'legacy.2', fingerprint: fpL2, decision: 'deny', scope: 'workspace' },
     ],
   }));
   const wsM1 = fs.mkdtempSync(path.join(base, 'rules-migrate-1-'));
   assert.deepEqual(await store.getWorkspaceApprovalRules(wsM1), [
-    { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
-    { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+    { tool: 'legacy.1', fingerprint: fpL1, decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.2', fingerprint: fpL2, decision: 'deny', scope: 'workspace' },
   ], '旧全局规则首次迁移到该工作区');
   assert.equal(fs.existsSync(legacyPath), true, '旧全局文件保留给其它工作区');
 
@@ -134,42 +152,52 @@ async function checkWorkspaceApprovalRuleScoping(store: LocalSessionStore, base:
 
   fs.writeFileSync(legacyPath, JSON.stringify({
     version: 1,
-    rules: [{ tool: 'legacy.changed', decision: 'grant', scope: 'workspace' }],
+    rules: [{ tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' }],
   }));
   assert.deepEqual(await store.getWorkspaceApprovalRules(wsM1), [
-    { tool: 'legacy.1', decision: 'grant', scope: 'workspace' },
-    { tool: 'legacy.2', decision: 'deny', scope: 'workspace' },
+    { tool: 'legacy.1', fingerprint: fpL1, decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.2', fingerprint: fpL2, decision: 'deny', scope: 'workspace' },
   ], '独立文件已存在时不得重复迁移');
   assert.equal(fs.readFileSync(path.join(scopedDir, migratedFile!), 'utf8'), migratedBytes,
     '重复读取不得改写独立文件');
 
   const wsM2 = fs.mkdtempSync(path.join(base, 'rules-migrate-2-'));
   assert.deepEqual(await store.getWorkspaceApprovalRules(wsM2), [
-    { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
   ], '其它工作区仍从保留的旧文件迁移');
 
   assert.deepEqual(await store.getWorkspaceApprovalRules('   '), [
-    { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
   ], '空白 workspaceRoot 回落旧全局文件');
   assert.deepEqual(await store.getWorkspaceApprovalRules(undefined), [
-    { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
   ], '不传 workspaceRoot 保持旧行为');
   assert.deepEqual(await store.getWorkspaceApprovalRules(123 as never), [
-    { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
   ], '非字符串 workspaceRoot 回落旧行为');
   await store.addWorkspaceApprovalRule(
-    { tool: 'legacy.global', decision: 'deny', scope: 'workspace' }, '  ');
+    { tool: 'legacy.global', fingerprint: fpGlobal, decision: 'deny', scope: 'workspace' }, '  ');
   assert.deepEqual(await store.getWorkspaceApprovalRules(), [
-    { tool: 'legacy.changed', decision: 'grant', scope: 'workspace' },
-    { tool: 'legacy.global', decision: 'deny', scope: 'workspace' },
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
+    { tool: 'legacy.global', fingerprint: fpGlobal, decision: 'deny', scope: 'workspace' },
   ], '脏值写入仍走旧全局文件');
+
+  // R93：按 tool 名存的旧规则（无 fingerprint）读取即丢弃，不得宽匹配放行。
+  fs.writeFileSync(legacyPath, JSON.stringify({
+    version: 1,
+    rules: [{ tool: 'legacy.tool-only', decision: 'grant', scope: 'workspace' }],
+  }));
+  assert.deepEqual(await store.getWorkspaceApprovalRules(), [], '按 tool 名存的旧规则读取即丢弃');
+  assert.deepEqual(await store.getWorkspaceApprovalRules(wsM2), [
+    { tool: 'legacy.changed', fingerprint: fpChanged, decision: 'grant', scope: 'workspace' },
+  ], '丢弃旧规则不影响已有 scoped 规则');
 
   await assert.rejects(store.getWorkspaceApprovalRules('../escape'), /workspaceRoot/,
     '路径穿越必须拒绝');
   await assert.rejects(store.getWorkspaceApprovalRules(`/tmp/${'x'.repeat(4_100)}`), /workspaceRoot/,
     '超长 workspaceRoot 必须拒绝');
   await assert.rejects(store.addWorkspaceApprovalRule(
-    { tool: 'evil', decision: 'grant', scope: 'workspace' }, '/tmp/../etc'), /workspaceRoot/,
+    { tool: 'evil', fingerprint: 'dddddddddddddddd', decision: 'grant', scope: 'workspace' }, '/tmp/../etc'), /workspaceRoot/,
   'add 路径穿越必须拒绝');
 }
 
@@ -406,14 +434,20 @@ async function main(): Promise<void> {
           key: 'k', title: 't', detail: 'd', createdAt: now, status: 'denied',
           scope: 'session', reason: 'r', tool: 'x',
         }],
-        approvalRules: [{ tool: 'x', decision: 'grant', scope: 'session' }],
+        approvalRules: [{ tool: 'x', fingerprint: 'abcdef0123456789', decision: 'grant', scope: 'session' }],
       });
       const saved = await store.save(s);
       assert.deepEqual(saved.steps[0].toolPart, { tool: 'x', status: 'ok', input: 'in', output: 'out' });
       assert.equal(saved.approvals[0].reason, 'r');
       assert.equal(saved.approvals[0].tool, 'x');
-      assert.deepEqual(saved.approvalRules, [{ tool: 'x', decision: 'grant', scope: 'session' }]);
-      assert.deepEqual((await store.get(s.id))?.approvalRules, [{ tool: 'x', decision: 'grant', scope: 'session' }]);
+      assert.deepEqual(saved.approvalRules, [{ tool: 'x', fingerprint: 'abcdef0123456789', decision: 'grant', scope: 'session' }]);
+      assert.deepEqual((await store.get(s.id))?.approvalRules, [{ tool: 'x', fingerprint: 'abcdef0123456789', decision: 'grant', scope: 'session' }]);
+      // R93：按 tool 名存的旧规则（无 fingerprint）读取即丢弃，不得宽匹配放行。
+      const legacyRuleSession = makeSession(randomUUID(), {
+        approvalRules: [{ tool: 'x', decision: 'grant', scope: 'session' } as never],
+      });
+      const savedLegacy = await store.save(legacyRuleSession);
+      assert.equal(savedLegacy.approvalRules, undefined, '按 tool 名存的旧规则读取即丢弃');
     }
 
     // 7b. R24：按 workspaceRoot 隔离规则；旧全局文件只迁移一次，危险输入不落盘

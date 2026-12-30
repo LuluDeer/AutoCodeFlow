@@ -732,11 +732,12 @@ async function main(): Promise<void> {
       await waitUntil(async () => (await approvalStore.get(s.id))?.status === 'waiting_approval', '首次审批');
       const pending = (await approvalStore.get(s.id))!.approvals.find((a) => a.status === 'pending')!;
       assert.equal(pending.tool, 'local.trialRun');
+      assert.match(pending.ruleFingerprint ?? '', /^[0-9a-f]{16}$/, 'R93：审批单带规则指纹');
       await approvalService.decideApproval({ id: s.id, key: pending.key, decision: 'grant', scope: 'session' });
       const first = await approvalService.waitForRun(s.id);
       assert.equal(first.status, 'succeeded', first.error ?? '');
       assert.deepEqual(first.approvalRules, [
-        { tool: 'local.trialRun', decision: 'grant', scope: 'session' },
+        { tool: 'local.trialRun', fingerprint: pending.ruleFingerprint, decision: 'grant', scope: 'session' },
       ]);
       await approvalService.sendMessage({ id: s.id, message: '第二轮' });
       const second = await approvalService.waitForRun(s.id);
@@ -750,7 +751,7 @@ async function main(): Promise<void> {
       const f2 = await approvalService.waitForRun(s2.id);
       assert.equal(f2.status, 'succeeded', f2.error ?? '');
       assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(ws), [
-        { tool: 'local.trialRun', decision: 'grant', scope: 'workspace' },
+        { tool: 'local.trialRun', fingerprint: p2.ruleFingerprint, decision: 'grant', scope: 'workspace' },
       ], 'service 必须按会话 workspaceRoot 写工作区规则');
       const legacyRulesPath = path.join(base, 'local-agent', 'workspace-approval-rules.json');
       assert.equal(fs.existsSync(legacyRulesPath), false,
@@ -761,9 +762,9 @@ async function main(): Promise<void> {
         version: 1,
         rules: [{ tool: 'legacy.only', decision: 'grant', scope: 'workspace' }],
       }));
-      assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(), [
-        { tool: 'legacy.only', decision: 'grant', scope: 'workspace' },
-      ], '无参调用只读旧全局文件');
+      // R93：旧全局文件里按 tool 名存的规则（无 fingerprint）读取即丢弃，不再宽匹配放行。
+      assert.deepEqual(await approvalStore.getWorkspaceApprovalRules(), [],
+        '按 tool 名存的旧规则读取即丢弃（首次需重新确认）');
       const s3 = await approvalService.createSession({ goal: '产出 out.txt', workspaceRoot: ws, model: 'fake-model' });
       const f3 = await approvalService.waitForRun(s3.id);
       assert.equal(f3.status, 'succeeded', f3.error ?? '');

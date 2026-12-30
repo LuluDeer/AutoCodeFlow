@@ -18,6 +18,15 @@ export function deriveApprovalArgsDigest(detail: string): string {
   return createHash('sha256').update(normalizeApprovalDetail(detail)).digest('hex').slice(0, 16);
 }
 
+/**
+ * R93：审批规则指纹 = SHA-256(tool + '\n' + 归一化 detail) 前 16 位。
+ * 规则按它精确匹配（同 tool 同参）；按 tool 名宽匹配的旧规则不再生效（读取时丢弃，首次需重新确认）。
+ */
+export function deriveApprovalRuleFingerprint(tool: string, detail: string): string {
+  const canonical = `${tool.trim()}\n${normalizeApprovalDetail(detail)}`;
+  return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+}
+
 /** 策略指纹：工具 + 权限模式 + 规则集（排序去重）的 SHA-256 前 16 位。 */
 export function deriveApprovalPolicyFingerprint(input: {
   tool: string;
@@ -60,7 +69,7 @@ export function normalizeApprovalFactFields(
         .slice(0, 8)
     : [];
   if (optionIds.length > 0) out.optionIds = optionIds;
-  for (const field of ['policyFingerprint', 'argsDigest'] as const) {
+  for (const field of ['policyFingerprint', 'argsDigest', 'ruleFingerprint'] as const) {
     const value = raw[field];
     if (typeof value === 'string' && /^[0-9a-f]{8,64}$/.test(value)) out[field] = value;
   }

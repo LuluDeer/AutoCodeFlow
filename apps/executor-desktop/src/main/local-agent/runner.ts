@@ -24,6 +24,7 @@ import {
   LOCAL_APPROVAL_OPTION_IDS,
   deriveApprovalArgsDigest,
   deriveApprovalPolicyFingerprint,
+  deriveApprovalRuleFingerprint,
   normalizeAffectedPaths,
 } from './approval-facts';
 import {
@@ -978,12 +979,14 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
     const gate = deps.gate ?? new LocalApprovalGate();
     const affectedPaths = normalizeAffectedPaths(options?.affectedPaths);
     const approvalFactsPolicyFingerprint = deriveApprovalPolicyFingerprint({ tool, permissionMode });
+    // R93：规则按「tool + 归一化参数」的精确指纹匹配；同 tool 不同参不命中（旧按 tool 名的规则已被 store 丢弃）。
+    const ruleFingerprint = deriveApprovalRuleFingerprint(tool, detail);
     if (options?.bypassSavedRules !== true) {
       const current = await deps.store.get(sessionId);
       const sessionRules: LocalApprovalRule[] = current?.approvalRules ?? [];
       const workspaceRules = await deps.store.getWorkspaceApprovalRules?.(current?.workspaceRoot) ?? [];
-      const matched = sessionRules.find((r) => r.tool === tool)
-        ?? workspaceRules.find((r) => r.tool === tool);
+      const matched = sessionRules.find((r) => r.fingerprint === ruleFingerprint)
+        ?? workspaceRules.find((r) => r.fingerprint === ruleFingerprint);
       if (matched) {
         return applyMatchedApprovalRule(matched, key, detail, tool, timestamp(), persist, failOnDeny, {
           policyFingerprint: approvalFactsPolicyFingerprint,
@@ -1006,6 +1009,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
         existing.optionIds = [...(approval.optionIds ?? LOCAL_APPROVAL_OPTION_IDS)];
         existing.argsDigest = deriveApprovalArgsDigest(detail);
         existing.policyFingerprint = approvalFactsPolicyFingerprint;
+        existing.ruleFingerprint = ruleFingerprint;
         if (affectedPaths) existing.affectedPaths = affectedPaths;
         else delete existing.affectedPaths;
         delete existing.decidedBy;
@@ -1018,6 +1022,7 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           status: 'pending',
           argsDigest: deriveApprovalArgsDigest(detail),
           policyFingerprint: approvalFactsPolicyFingerprint,
+          ruleFingerprint,
           ...(affectedPaths ? { affectedPaths } : {}),
         });
       }

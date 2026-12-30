@@ -12,6 +12,7 @@ import {
   type SessionPermissionMode,
 } from './types';
 import { LocalSessionStore, resolveSubsessionOrigin, type LocalSessionRecord } from './session-store';
+import { deriveApprovalRuleFingerprint } from './approval-facts';
 import {
   LocalApprovalGate,
   classifyLocalFailure,
@@ -1046,10 +1047,14 @@ export class LocalWorkbenchService {
     const scope = input.scope === 'session' || input.scope === 'workspace' ? input.scope : 'once';
     const reason = typeof input.reason === 'string' ? input.reason.slice(0, 2_000) : '';
     let tool = '';
+    let ruleFingerprint = '';
     const saved = await this.persist(input.id, (s) => {
       const approval = s.approvals.find((a) => a.key === input.key && a.status === 'pending');
       if (!approval) return;
       tool = approval.tool ?? '';
+      // R93：规则指纹精确到 (tool + 归一化参数)；旧审批单没有 ruleFingerprint 时按 detail 现算，绝不退回按 tool 名宽匹配。
+      ruleFingerprint = approval.ruleFingerprint
+        ?? (tool ? deriveApprovalRuleFingerprint(tool, approval.detail) : '');
       approval.status = decision;
       approval.scope = scope;
       approval.decidedBy = 'local';
@@ -1070,16 +1075,17 @@ export class LocalWorkbenchService {
           }
         }
       }
-      if (scope !== 'once' && tool) {
+      if (scope !== 'once' && tool && ruleFingerprint) {
         const ruleDecision = decision === 'granted' ? 'grant' : 'deny';
-        const rules = (s.approvalRules ?? []).filter((r) => r.tool !== tool);
-        rules.push({ tool, decision: ruleDecision, scope });
+        const rules = (s.approvalRules ?? []).filter((r) => r.fingerprint !== ruleFingerprint);
+        rules.push({ tool, fingerprint: ruleFingerprint, decision: ruleDecision, scope });
         s.approvalRules = rules;
       }
     }, 'approval');
-    if (scope === 'workspace' && tool) {
+    if (scope === 'workspace' && tool && ruleFingerprint) {
       await this.store.addWorkspaceApprovalRule({
         tool,
+        fingerprint: ruleFingerprint,
         decision: decision === 'granted' ? 'grant' : 'deny',
         scope,
       }, saved.workspaceRoot);

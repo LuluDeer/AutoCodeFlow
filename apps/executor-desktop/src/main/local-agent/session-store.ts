@@ -261,13 +261,21 @@ function normalizeStep(raw: unknown, index: number, timestamp: string): LocalSte
   return step;
 }
 
+const APPROVAL_RULE_FINGERPRINT_RE = /^[0-9a-f]{16}$/;
+
 function normalizeApprovalRule(raw: unknown): LocalApprovalRule | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const tool = typeof r.tool === 'string' ? r.tool.trim().slice(0, 120) : '';
   if (!tool || (r.decision !== 'grant' && r.decision !== 'deny')) return null;
+  // R93：只认精确指纹规则（sha256(tool + 归一化参数) 前 16 位）。
+  // 按 tool 名存的旧规则（无 fingerprint）读取即丢弃——旧格式不得静默放大权限（首次需重新确认）。
+  const fingerprint = typeof r.fingerprint === 'string' && APPROVAL_RULE_FINGERPRINT_RE.test(r.fingerprint)
+    ? r.fingerprint
+    : '';
+  if (!fingerprint) return null;
   const scope = typeof r.scope === 'string' && r.scope ? r.scope.slice(0, 32) : 'session';
-  return { tool, decision: r.decision, scope };
+  return { tool, fingerprint, decision: r.decision, scope };
 }
 
 function normalizeApproval(raw: unknown, timestamp: string): LocalApproval | null {
@@ -503,13 +511,13 @@ export class LocalSessionStore {
     return this.enqueue(() => this.readWorkspaceRulesUnlocked(workspaceRoot));
   }
 
-  /** 同 tool 覆盖式写入（用户后续选择为最新事实）。 */
+  /** 同指纹覆盖式写入（用户后续选择为最新事实）；旧按 tool 名规则读取时已被 normalizeApprovalRule 丢弃。 */
   async addWorkspaceApprovalRule(rule: LocalApprovalRule, workspaceRoot?: string): Promise<LocalApprovalRule[]> {
     return this.enqueue(() => {
       const normalized = normalizeApprovalRule(rule);
       if (!normalized) return this.readWorkspaceRulesUnlocked(workspaceRoot);
       const rules = this.readWorkspaceRulesUnlocked(workspaceRoot)
-        .filter((r) => r.tool !== normalized.tool);
+        .filter((r) => r.fingerprint !== normalized.fingerprint);
       rules.push(normalized);
       const trimmed = rules.slice(-LOCAL_APPROVAL_RULES_MAX);
       this.atomicWrite(this.workspaceRulesPath(workspaceRoot), { version: 1, rules: trimmed });

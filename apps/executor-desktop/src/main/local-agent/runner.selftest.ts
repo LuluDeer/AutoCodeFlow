@@ -919,13 +919,25 @@ async function main(): Promise<void> {
       assert.match(final.lastFailure?.hint ?? '', /为空/);
     }
 
-    // 10. R29：自动 deny 规则命中的审批记录标题写「拒绝」；grant 记录仍写「放行」
+    // 10. R29 + R93：自动 deny/grant 规则按「tool + 归一化参数」精确指纹命中；同 tool 不同参不命中。
+    let trialFingerprint = '';
     {
       const ws = fs.mkdtempSync(path.join(base, 'ws-rule-deny-'));
+      // 先跑一次拿到本轮 trial 审批的规则指纹（同一 workspace + 同一 fakeLlm → 同参同指纹）。
+      const probe = await make(ws);
+      const probeGate = new LocalApprovalGate();
+      const probeRunning = runLocalSession(probe.id, { store, llm: fakeLlm(), gate: probeGate });
+      await waitUntil(async () => (await store.get(probe.id))?.status === 'waiting_approval', '规则指纹探测');
+      const probePending = (await store.get(probe.id))!;
+      trialFingerprint = probePending.approvals[0]?.ruleFingerprint ?? '';
+      assert.match(trialFingerprint, /^[0-9a-f]{16}$/, 'R93：审批单携带 16 位十六进制规则指纹');
+      probeGate.decide(probe.id, probePending.approvals[0].key, 'denied');
+      await probeRunning;
+
       const s = await make(ws);
       await store.save({
         ...s,
-        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, decision: 'deny', scope: 'session' }],
+        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, fingerprint: trialFingerprint, decision: 'deny', scope: 'session' }],
       });
       const final = await runLocalSession(s.id, { store, llm: fakeLlm() });
       assert.equal(final.status, 'failed');
@@ -939,7 +951,7 @@ async function main(): Promise<void> {
       const s = await make(ws);
       await store.save({
         ...s,
-        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, decision: 'grant', scope: 'session' }],
+        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, fingerprint: trialFingerprint, decision: 'grant', scope: 'session' }],
       });
       const final = await runLocalSession(s.id, { store, llm: fakeLlm() });
       assert.equal(final.status, 'succeeded', final.error ?? '');
@@ -948,6 +960,30 @@ async function main(): Promise<void> {
       assert.equal(final.approvals[0].title, '审批规则自动放行');
       assert.equal(final.approvals[0].decidedBy, 'rule', 'R16：规则裁决记决定人');
       assert.ok(Array.isArray(final.approvals[0].optionIds), 'R16：规则裁决同样带选项白名单');
+    }
+    // 10b. R93：同 tool 不同参数（不同计划 → 不同 detail）不得命中规则，必须重新审批。
+    {
+      const ws = fs.mkdtempSync(path.join(base, 'ws-rule-diff-args-'));
+      const s = await make(ws);
+      await store.save({
+        ...s,
+        approvalRules: [{ tool: LOCAL_TOOL_TRIAL, fingerprint: trialFingerprint, decision: 'grant', scope: 'session' }],
+      });
+      const otherPlan = JSON.stringify({
+        files: [{ path: 'main.js', content: MAIN_OK }, { path: 'verify.js', content: VERIFY_OK }],
+        entry: { interpreter: 'node', path: 'main.js' },
+        notes: 'selftest plan v2 (different args)',
+      });
+      const gate = new LocalApprovalGate();
+      const running = runLocalSession(s.id, { store, llm: fakeLlm(otherPlan), gate });
+      await waitUntil(async () => (await store.get(s.id))?.status === 'waiting_approval', '不同参应重新审批');
+      const pending = (await store.get(s.id))!;
+      const pendingApproval = pending.approvals.find((a) => a.status === 'pending')!;
+      assert.ok(pendingApproval, '同 tool 不同参不命中规则（仍 pending）');
+      assert.notEqual(pendingApproval.ruleFingerprint, trialFingerprint, '不同参指纹不同');
+      gate.decide(s.id, pendingApproval.key, 'granted');
+      const final = await running;
+      assert.equal(final.status, 'succeeded', final.error ?? '');
     }
 
     // 11. P0 权限模式回归：guarded 模式下预检 edit 必须经审批，拒绝不写盘、放行才写盘；plan 模式硬禁 edit
@@ -1093,8 +1129,8 @@ async function planGrantSecurityCases(
       ],
       // 预先写入“总是放行”的会话审批规则，验证越界升级绝不被自动放行
       approvalRules: [
-        { tool: LOCAL_TOOL_PREFLIGHT, decision: 'grant', scope: 'session' },
-        { tool: LOCAL_TOOL_TRIAL, decision: 'grant', scope: 'session' },
+        { tool: LOCAL_TOOL_PREFLIGHT, fingerprint: '1111111111111111', decision: 'grant', scope: 'session' },
+        { tool: LOCAL_TOOL_TRIAL, fingerprint: '2222222222222222', decision: 'grant', scope: 'session' },
       ],
     });
     const gate = new LocalApprovalGate();

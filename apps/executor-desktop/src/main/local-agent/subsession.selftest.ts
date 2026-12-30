@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     const sourceStepId = randomUUID();
     const otherStepId = randomUUID();
     const parentRules: LocalApprovalRule[] = [
-      { tool: 'local.read', decision: 'grant', scope: 'session' },
+      { tool: 'local.read', fingerprint: '1234567890abcdef', decision: 'grant', scope: 'session' },
     ];
     await store.save(makeSeed(parentId, parentWs, 'parent-model', {
       title: '父会话',
