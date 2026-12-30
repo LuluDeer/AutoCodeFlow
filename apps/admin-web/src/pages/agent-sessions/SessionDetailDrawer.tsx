@@ -1,5 +1,6 @@
-import type { RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import {
+  Alert,
   Button,
   Drawer,
   Space,
@@ -28,6 +29,7 @@ import type {
   AgentLiveState,
   AgentSessionStreamStatus,
 } from '../../hooks/useAgentSessionLiveSession';
+import { useStallWatchdogTimer, type StallWatchdogClock } from '../../hooks/useStallWatchdogTimer';
 import { agentKindLabel } from './sessionLabels';
 import { SessionOverview } from './SessionOverview';
 import SessionControlPanel from './SessionControlPanel';
@@ -44,6 +46,83 @@ function actorLabel(raw: string, t: TFunction): string {
     return t('agents.actorSystem', { name: raw.slice('system:'.length) });
   }
   return raw;
+}
+
+const ACTIVE_SESSION_STATUSES = new Set(['pending', 'running', 'waiting_input']);
+
+export interface SessionStallWatchdogBannerProps {
+  t: TFunction;
+  sessionId: string | null;
+  detail: AgentSession | null;
+  detailState: 'loading' | 'ready' | 'error';
+  live: AgentLiveState;
+  stepsCount: number;
+  toolCallsCount: number;
+  approvals: AgentApproval[];
+  onRefreshSession: (id: string) => void;
+  clock?: StallWatchdogClock;
+}
+
+/** R111-Y3：真实定时器驱动 watchdog，区分「等待审批」与「真卡住」的可见反馈。 */
+export function SessionStallWatchdogBanner({
+  t, sessionId, detail, detailState, live, stepsCount, toolCallsCount, approvals, onRefreshSession, clock,
+}: SessionStallWatchdogBannerProps) {
+  const effectiveStatus = live.status ?? detail?.status ?? '';
+  const active = Boolean(sessionId) && detailState === 'ready' && ACTIVE_SESSION_STATUSES.has(effectiveStatus);
+  const { state, verdict, touch } = useStallWatchdogTimer({
+    executionId: sessionId, enabled: active, clock,
+  });
+  const progressKey = `${live.lastSeq}|${stepsCount}|${toolCallsCount}|${detail?.updatedAt ?? ''}`;
+  const pendingApprovalKey = approvals.filter((a) => a.status === 'pending').map((a) => a.id).join(',');
+  // 初值留空：首拍 effect 必须把已有待审批与进展事件送进 watchdog，不能漏判。
+  const prevRef = useRef({ progressKey: '', pendingApprovalKey: '' });
+
+  useEffect(() => {
+    if (!active || !sessionId) return;
+    const prev = prevRef.current;
+    const now = clock?.now() ?? Date.now();
+    if (progressKey !== prev.progressKey) touch({ atMs: now, kind: 'progress' });
+    if (pendingApprovalKey !== prev.pendingApprovalKey) {
+      const ids = pendingApprovalKey ? pendingApprovalKey.split(',') : [];
+      if (ids.length > 0) {
+        for (const approvalId of ids) touch({ atMs: now, kind: 'approval-wait', approvalId });
+      } else {
+        touch({ atMs: now, kind: 'approval-resume' });
+      }
+    }
+    prevRef.current = { progressKey, pendingApprovalKey };
+  }, [active, sessionId, progressKey, pendingApprovalKey, touch, clock]);
+
+  if (!active) return null;
+  if (verdict.kind === 'waiting-approval') {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        role="status"
+        data-testid="session-stall-watchdog-banner"
+        data-stall-verdict="waiting-approval"
+        data-real-stall="false"
+        data-pending-approval-count={state.pendingApprovalCount}
+        title={`${t('agents.approvalBadge')} (${state.pendingApprovalCount})`}
+      />
+    );
+  }
+  if (verdict.kind === 'idle-warning' || verdict.kind === 'stalled') {
+    return (
+      <Alert
+        type={verdict.kind === 'stalled' ? 'error' : 'warning'}
+        showIcon
+        role={verdict.kind === 'stalled' ? 'alert' : 'status'}
+        data-testid="session-stall-watchdog-banner"
+        data-stall-verdict={verdict.kind}
+        data-real-stall={verdict.isRealStall ? 'true' : 'false'}
+        title={`${t('agents.stalled.label')} · ${Math.floor(verdict.elapsedMs / 60_000)}m`}
+        action={<Button size="small" onClick={() => { if (sessionId) onRefreshSession(sessionId); }}>{t('agents.approvalsRetry')}</Button>}
+      />
+    );
+  }
+  return null;
 }
 
 interface SessionMetaTabProps {
@@ -325,6 +404,7 @@ export function SessionDetailDrawer({
               />
             </SessionOverview>
             <AgentSessionLiveBanner status={streamStatus} live={live} t={t} />
+            <SessionStallWatchdogBanner t={t} sessionId={validId} detail={detail} detailState={detailState} live={live} stepsCount={steps.length} toolCallsCount={toolCalls?.length ?? 0} approvals={approvals} onRefreshSession={onRefreshSession} />
             <SessionControlPanel
               session={detail}
               ready={detailState === 'ready'}
