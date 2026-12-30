@@ -28,6 +28,7 @@ import { showApiError, isFormValidationError } from '../utils/error';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useRaceGuard } from '../utils/raceGuard';
 import { listQueryKey } from '../lib/list-scroll-anchor';
+import { useEmployeeListFocusFallback } from './employee-list/useEmployeeListFocusFallback';
 import { useEmployeeListScrollAnchor } from './employee-list/useEmployeeListScrollAnchor';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { isAdminUser, useAuthStore } from '../store/auth';
@@ -225,6 +226,7 @@ export default function EmployeeListPage() {
   const { tableBodyRef, captureAnchor } = useEmployeeListScrollAnchor({
     queryKey: anchorQueryKey, enabled: !loading && filtered.length > 0,
   });
+  const scheduleFocusFallback = useEmployeeListFocusFallback(filtered, tableBodyRef);
 
   const statusLabel = useCallback((status: EmployeeStatus): string =>
     t(`empList.status.${status}`), [t]);
@@ -260,12 +262,13 @@ export default function EmployeeListPage() {
         try {
           await employeesApi.archive(employee.id);
           message.success(t('empList.archiveDone'));
+          scheduleFocusFallback(filtered.length, filtered.findIndex((r) => r.id === employee.id));
           refreshAfterMutation();
         } catch (err: unknown) {
           showApiError(err, t('empList.archiveFail'));
         }
     });
-  }, [t, refreshAfterMutation]);
+  }, [t, refreshAfterMutation, filtered, scheduleFocusFallback]);
 
   const columns = useMemo(
     () => buildEmployeeColumns(t, nav, handleArchive, isCompactTable),
@@ -391,7 +394,7 @@ export default function EmployeeListPage() {
         ) : listFailed ? (
           <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
         ) : (
-          <div className="cx-card-body cx-card-body--table" ref={tableBodyRef} onClickCapture={captureAnchor}>
+          <div className="cx-card-body cx-card-body--table" ref={tableBodyRef} onClickCapture={captureAnchor} tabIndex={-1}>
             {isMobile ? (
               <EmployeeMobileList
                 rows={filtered}
