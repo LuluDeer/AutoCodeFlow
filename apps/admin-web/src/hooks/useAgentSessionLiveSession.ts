@@ -25,6 +25,15 @@ import {
   type SseClient,
   type SseClientStatus,
 } from '../api/sse-client';
+import {
+  authorizeRetry,
+  createRetryBudget,
+  markRetryBudgetExhausted,
+  recordRunDispatch,
+  recordRunModelProgress,
+  recordRunRetry,
+  type RetryBudgetState,
+} from '../lib/retry-budget';
 
 /** 与 workbench 流状态同一词表；`polling` 对应 workbench.stream.fallback 文案。 */
 export type AgentSessionStreamStatus = 'connecting' | 'live' | 'polling' | 'reconnecting';
@@ -250,6 +259,8 @@ export interface UseAgentSessionLiveSessionOptions {
   /** synced/resync_required/error 后的权威快照重读；signal 随会话生命周期中断。 */
   onResync: (reason: AgentResyncReason, signal: AbortSignal) => void;
   onStatus: (status: AgentSessionStreamStatus) => void;
+  /** SSE 自管重连的计数预算上限（默认 6）；真实帧/建连进展会重置计数窗口。 */
+  reconnectBudgetMaxAttempts?: number;
 }
 
 /**
@@ -262,6 +273,7 @@ export function useAgentSessionLiveSession({
   onFrame,
   onResync,
   onStatus,
+  reconnectBudgetMaxAttempts,
 }: UseAgentSessionLiveSessionOptions): void {
   // 回调放 ref：effect 只随 sessionId/enabled 重建，避免每次渲染都重连。
   const handlers = useRef({ onFrame, onResync, onStatus });
@@ -284,6 +296,16 @@ export function useAgentSessionLiveSession({
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     const ac = new AbortController();
     const signal = ac.signal;
+    // R114-B1：dispatched 与 counted 分离；真实帧 seq / live 建连进展重置计数窗口。
+    let budget: RetryBudgetState =
+      createRetryBudget({ maxAttempts: reconnectBudgetMaxAttempts ?? 6 }) ?? createRetryBudget()!;
+    let lastProgressSeq = lastSeqRef.current;
+    let liveProgressEpoch = 0;
+    const noteSeqProgress = (): void => {
+      if (lastSeqRef.current <= lastProgressSeq) return;
+      lastProgressSeq = lastSeqRef.current;
+      budget = recordRunModelProgress(budget, `seq:${lastProgressSeq}`);
+    };
 
     // 函数声明（提升）：connect 的回调与重连逻辑互相引用，避免 const 的 TDZ。
     function clearReconnect() {
@@ -315,6 +337,8 @@ export function useAgentSessionLiveSession({
           if (!alive || signal.aborted) return;
           if (s === 'live') {
             attempt = 0;
+            liveProgressEpoch += 1;
+            budget = recordRunModelProgress(budget, `live:${liveProgressEpoch}`);
             clearReconnect();
             report('live');
           } else if (s === 'reconnecting') {
@@ -331,6 +355,13 @@ export function useAgentSessionLiveSession({
       if (!alive || signal.aborted) return;
       // 已有重连在途：不重复触发 REST 重读（inFlight 之外再加一道门）。
       if (reconnectTimer !== undefined) return;
+      // 预算闸门只决定准入，不改变 sseReconnectBackoffMs(attempt) 退避曲线。
+      if (!authorizeRetry(budget).allowed) {
+        budget = markRetryBudgetExhausted(budget);
+        report('connecting');
+        return;
+      }
+      budget = recordRunRetry(recordRunDispatch(budget), 'failure');
       if (reason !== 'synced') {
         handlers.current.onResync(reason, signal);
       }
@@ -355,6 +386,7 @@ export function useAgentSessionLiveSession({
       if (eventName === 'synced' || frame.type === 'synced') {
         const lastSeq = typeof frame.lastSeq === 'number' ? frame.lastSeq : 0;
         lastSeqRef.current = Math.max(lastSeqRef.current, lastSeq);
+        noteSeqProgress();
         handlers.current.onFrame(frame, signal);
         // synced 是权威边界：重读一次 REST 快照，避免 replay 与实时帧错位。
         handlers.current.onResync('synced', signal);
@@ -373,6 +405,7 @@ export function useAgentSessionLiveSession({
 
       const seq = typeof frame.seq === 'number' ? frame.seq : 0;
       if (seq > lastSeqRef.current) lastSeqRef.current = seq;
+      noteSeqProgress();
       handlers.current.onFrame(frame, signal);
       // 终态帧：关流，后续由 detail 的 isLive 判定停止轮询。
       const status = str(frame.status);
@@ -391,5 +424,5 @@ export function useAgentSessionLiveSession({
       client = null;
       report('connecting');
     };
-  }, [sessionId, enabled, lastSeqRef]);
+  }, [sessionId, enabled, lastSeqRef, reconnectBudgetMaxAttempts]);
 }
