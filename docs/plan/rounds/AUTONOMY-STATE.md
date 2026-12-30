@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R102 / Wave 88 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R103 / Wave 89 收口 · 交接版 · ≤50 行）
 
-**基线**：5233d5b6e（develop）· 代码工作树干净 · 未 push · R79–R102 累计 107 个提交（自 df5772ebd 起）。
+**基线**：51ade217a（develop）· 代码工作树干净 · 未 push · R79–R103 累计 113 个提交（自 df5772ebd 起）。
 
-## Round 79–102（已提交，摘要）
+## Round 79–103（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -27,17 +27,18 @@
 - R100 Wave 86：ui-audit 恢复态两夹具（banner 12 OK 12，基线重签 216/0/0）· 瞬态重试延迟模型 · 离线/恢复通知成对替换 · **真栈抓到并修复 409 摘要顶层 reject 缺陷（4 passed）**。
 - R101 Wave 87：幂等 GET 429/502-504 有界重试（保留 F-41 500 不重试）· 工作区可切换两栏 pane 树模式（默认三栏不变）· 参考库「多工作区/上下文切换与隔离」对照（15 范式）· 真栈恢复态 fail-closed 5 passed。
 - R102 Wave 88：稳定上下文键+切换单飞/陈旧响应丢弃模型（25 例）· 未保存草稿切换护栏 `assertUnchanged` fail-closed · `dangerPopconfirm` 统一入口+9 处高危 Popconfirm（生产 154→145）· 五口径+真栈 5 passed 回归（级别 4，0 源码改动）。
-- R102 lead R6：web tsc 0；vitest 5 files/52 passed；lint:i18n 0；size-caps 非豁免 0；check-docs 10/10；leak-check 0。
-- PLAN-CLAIMS 压缩 Wave 87 行（原文逐字归档）后 184094B（头部日期同步 2026-12-30，`check-fact-source-freshness` 回绿）；AGENT_HANDOFF 新增 Wave 88 段并 rotate（归档 9 段 → `agent-handoff-2026-12-17.md`）后 101126B / 261 行。
+- R103 Wave 89：工作区页签按项目隔离（/projects/<id> → ws key）· **lead 修 first-restore 恢复告警条回归（5 例既有测试；宽口径 vitest run workbench 108 files/971 passed）** · 每轮不可变 WorkspaceScope 模型（27 例）· 高危 Popconfirm 第二批 16 处（145→129）· 真栈 dangerPopconfirm 像素+未保存草稿护栏 7 passed（37.7s）。
+- R103 lead R6：web tsc 0；vitest run workbench 108 files/971 passed；lint:i18n 0；size-caps 非豁免 0；check-docs 10/10；leak-check 0。
+- PLAN-CLAIMS 压缩 1790000000099 / 1790000000088 两行（原文逐字归档）后 184291B；AGENT_HANDOFF 新增 Wave 89 段后 108479B / 274 行。
 ## 未结项（如实）
-- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`。
-- P1 未接生产 UI/持久化（→Q1）；P2 只接 1 个调用点、未跑真浏览器/ui-audit/真栈 e2e（→Q4）；P3 未跑真浏览器/ui-audit/真栈 e2e、`dangerPopconfirm` 真实像素定位未实测（→Q4）、余 145 处 Popconfirm（→Q3）；余 23 处 Modal.confirm；size-caps 941 条 ALLOW 存量；审计检查点纯模型未接生产写路径；真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做。
-## 下轮第一步（Round 103 · 待派发）
+- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
+- Q1 auto-restore 被 pending 用户切换挡住的分支（无跨 tick 窗口）未覆盖；Q2 未接生产 UI/请求链路（→R104-R1）；Q3 未跑真浏览器/ui-audit/真栈 e2e、余 129 处 Popconfirm（→R104-R2）；余 23 处 Modal.confirm；size-caps 941 条 ALLOW 存量；审计检查点纯模型未接生产写路径；`recovery-navigation.ts` 模型未接启动路径；真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做。
+## 下轮第一步（Round 104 · 待派发）
 | 片 | 目标 |
 |---|---|
-| Q1 | 上下文切换模型接工作区：稳定上下文键 + 切换单飞/陈旧响应丢弃接 `useWorkbenchTabs`/工作区持久化运行路径 |
-| Q2 | 每轮不可变 `WorkspaceScope` 与归属校验（防跨上下文污染，R101-O3 / R4 范式） |
-| Q3 | 余 145 处 Popconfirm 有界收敛：选高危 8–12 处走 `dangerPopconfirm`（不削弱断言） |
-| Q4 | 真浏览器/ui-audit/真栈验收：`dangerPopconfirm` 真实像素定位实测 + 五口径（216/108/482/216）+ 真栈 5 passed 回归 |
+| R1 | `workspace-scope` 接 1 个真实调用点：工作台会话切换/恢复用 `resolveTurnWorkspaceScope` + `assertWorkspaceOwnership` 校验归属（不匹配 fail-closed 不切换） |
+| R2 | 高危 `Popconfirm` 第三批收敛：再迁 ≥12 处高危删除/撤销/停用至 `dangerPopconfirm`（余 129） |
+| R3 | R103 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归（含 first-restore 修复、16 处 Popconfirm、tabs 隔离） |
+| R4 | 参考库对照（只读，新主题）：大列表/虚拟滚动、批量选择与键盘可访问性 → `opensource/notes/r104-large-list-a11y-patterns.md` |
 ## 方法学
-- 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；真栈后 DROP 隔离库并清 3107/5179。
+- 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
