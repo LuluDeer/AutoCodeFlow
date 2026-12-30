@@ -16,6 +16,7 @@ import {
   CLIENT_MESSAGE_ID_PATTERN,
 } from "../client-message-id";
 import { ApprovalPhraseResponseDto } from "./approval-phrase.dto";
+import { CANCEL_REASONS, type CancelReason } from "../../../common/utils/cancel-attribution";
 
 /**
  * SSE 建连查询白名单：只允许 `ticket` / `fromSeq` / `capabilities` / `generation` / `baseSequence`。
@@ -204,6 +205,12 @@ export class AgentCancelResponseDto {
       "本次请求是否把会话置为 aborted；false 表示会话此前已是终态，没有覆盖既有结论",
   })
   aborted: boolean;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 128, description: "Structured canceller identity" })
+  cancelledBy?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, enum: [...CANCEL_REASONS, null], description: "Structured cancellation reason" })
+  cancelReason?: CancelReason | null;
 }
 
 /**

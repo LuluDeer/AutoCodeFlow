@@ -2124,6 +2124,25 @@
             "type": "boolean",
             "x-i18n-en": "Whether this request set the session to aborted; false means the session was already terminal and no existing conclusion was overwritten"
           },
+          "cancelReason": {
+            "description": "Structured cancellation reason",
+            "enum": [
+              "user_cancel",
+              "admin_kill",
+              "timeout",
+              "budget_exceeded",
+              "supervisor_cancel",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelledBy": {
+            "description": "Structured canceller identity",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
+          },
           "sessionId": {
             "description": "会话 id",
             "format": "uuid",
@@ -4529,6 +4548,30 @@
             },
             "type": "object",
             "x-i18n-en": "Budget snapshot taken at enqueue time (audit sees the quota that was allowed then)"
+          },
+          "cancelReason": {
+            "description": "Structured cancellation reason",
+            "enum": [
+              "user_cancel",
+              "admin_kill",
+              "timeout",
+              "budget_exceeded",
+              "supervisor_cancel",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelReasonDetail": {
+            "description": "Optional cancellation reason detail",
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelledBy": {
+            "description": "Structured canceller identity",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
           },
           "contextFoldLedger": {
             "description": "上下文折叠账本（最近若干轮，写入侧已封顶）。null = 无历史；[] = 有历史但一轮都没折过。口径：只落派生，不参与重建",
@@ -49541,6 +49584,30 @@
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
+          "cancelReason": {
+            "description": "Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
+            "enum": [
+              "user_cancel",
+              "admin_kill",
+              "timeout",
+              "budget_exceeded",
+              "supervisor_cancel",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelReasonDetail": {
+            "description": "Optional cancellation reason detail",
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelledBy": {
+            "description": "Structured canceller identity (login username/actor; NULL for system or legacy rows)",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
+          },
           "claimedAt": {
             "description": "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入",
             "format": "date-time",
@@ -65720,6 +65787,23 @@
       },
       "KillExecutionResponseDto": {
         "properties": {
+          "cancelReason": {
+            "enum": [
+              "user_cancel",
+              "admin_kill",
+              "timeout",
+              "budget_exceeded",
+              "supervisor_cancel",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelledBy": {
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
+          },
           "message": {
             "type": "string"
           },
@@ -104597,6 +104681,30 @@
             "nullable": true,
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
+          },
+          "cancelReason": {
+            "description": "Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
+            "enum": [
+              "user_cancel",
+              "admin_kill",
+              "timeout",
+              "budget_exceeded",
+              "supervisor_cancel",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelReasonDetail": {
+            "description": "Optional cancellation reason detail",
+            "nullable": true,
+            "type": "string"
+          },
+          "cancelledBy": {
+            "description": "Structured canceller identity (login username/actor; NULL for system or legacy rows)",
+            "maxLength": 128,
+            "nullable": true,
+            "type": "string"
           },
           "claimedAt": {
             "description": "pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入",

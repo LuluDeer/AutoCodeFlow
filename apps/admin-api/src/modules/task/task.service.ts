@@ -11,6 +11,7 @@ import {
 // LANG-ERR-01: 用户可见失败一律抛 AppError（稳定码 + 结构化参数），文案由前端
 // 按用户语言翻译；`zh` 仅作不翻译消费者（CLI/MCP/日志/落库）的兜底。
 import { AppError } from "../../common/errors/app-error";
+import { CancelReason } from "../../common/utils/cancel-attribution";
 // R32-B1：执行类写面的「判定不可用」必须抛出稳定码（503），故按规范用取值形态。
 import { ErrorCode } from "../../common/errors/error-codes";
 // 失败归因的**共享裁决入口**——回调路径与派发失败路径共用同一份判据与顺序。
@@ -5404,8 +5405,8 @@ export class TaskService implements OnModuleInit {
   /** Force-terminate a running execution */
   async killExecution(
     execId: string,
-    user?: { id: number; role: UserRole } | null,
-  ): Promise<{ success: boolean; message: string }> {
+    user?: { id: number; role: UserRole; username?: string } | null,
+  ): Promise<{ success: boolean; message: string; cancelledBy?: string | null; cancelReason?: CancelReason | null }> {
     const execution = await this.execRepo.findOne({ where: { id: execId } });
     if (!execution) {
       throw new AppError("TASK_EXECUTION_NOT_FOUND", {
@@ -5435,6 +5436,10 @@ export class TaskService implements OnModuleInit {
         duration: duration,
         errorMessage: "管理员手动终止",
         failureReason: ExecutionFailureReason.KILLED,
+        // Wave 100（迁移 1790000000465）：真实取消人与结构化原因（旧 errorMessage 保留兼容）。
+        // 无登录主体（如内部 kill_execution 工具）不臆造取消人，留 NULL。
+        cancelledBy: user?.username ?? null,
+        cancelReason: "admin_kill" satisfies CancelReason,
       },
       addressSnapshot: { [execId]: execution.executorAddress ?? null },
     });
@@ -5483,7 +5488,12 @@ export class TaskService implements OnModuleInit {
     // 读时快照仅在该列未取到时兜底（存量行为 null → 上层回落 address 寻路）。
     await this.notifyExecutorKill(execId, executorAddress, executorId);
     this.logger.warn(`Execution ${execId} has been manually terminated`);
-    return { success: true, message: "Execution marked as terminated" };
+    return {
+      success: true,
+      message: "Execution marked as terminated",
+      cancelledBy: user?.username ?? null,
+      cancelReason: "admin_kill" satisfies CancelReason,
+    };
   }
 
   /**

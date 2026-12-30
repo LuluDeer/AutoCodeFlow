@@ -23,6 +23,7 @@ import type { DataSource } from "typeorm";
 import type { Response } from "express";
 import Redis from "ioredis";
 import { EventEmitter } from "node:events";
+import { CancelReason } from "../../../common/utils/cancel-attribution";
 import { randomBytes } from "node:crypto";
 import type {
   AgentSession,
@@ -125,6 +126,7 @@ export interface AgentAbortResult {
   sessionId: string;
   status: AgentSessionStatus;
   aborted: boolean;
+  cancelledBy?: string | null; cancelReason?: CancelReason | null; // Wave 100 结构化取消归因
 }
 
 export interface SendMessageOptions {
@@ -930,8 +932,8 @@ export class AgentEventStreamService implements OnModuleDestroy {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
       // 不靠返回值（它不返回），改为写入后重读状态判定本次是否真的赢了。
       await this.sessions.finish(sessionId, "aborted", {
-        errorMessage: `已被 ${redactForStorage(actor)} 人工中止`,
-        abortedBy: actor,
+        errorMessage: `已被 ${redactForStorage(actor)} 人工中止`, abortedBy: actor,
+        cancelReason: "user_cancel", cancelledBy: actor === "unknown" ? null : redactForStorage(actor),
       });
     }
     try {
@@ -972,6 +974,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
       sessionId,
       status: fresh?.status ?? (aborted ? "aborted" : session.status),
       aborted,
+      cancelledBy: aborted ? (actor === "unknown" ? null : redactForStorage(actor)) : null, cancelReason: aborted ? ("user_cancel" as CancelReason) : null,
     };
   }
 

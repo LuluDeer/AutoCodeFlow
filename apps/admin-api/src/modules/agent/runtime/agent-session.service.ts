@@ -8,6 +8,7 @@ import { In, LessThan, Not, Repository } from "typeorm";
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
 import { AppError } from "../../../common/errors/app-error";
+import { cancelAttributionPatch, type CancelAttributionInput } from "./cancel-attribution-patch";
 import {
   AgentSession,
   AgentSessionKind,
@@ -1424,20 +1425,12 @@ export class AgentSessionService {
   async finish(
     id: string,
     status: AgentSessionFinishStatus,
-    options: {
-      result?: Record<string, unknown> | null;
-      summary?: string | null;
-      errorMessage?: string | null;
-      /** 本次中止的操作者（仅用于中止收口写入 tool_call 拒绝文案；缺省 system）。 */
-      abortedBy?: string;
-    } = {},
+    options: { result?: Record<string, unknown> | null; summary?: string | null; errorMessage?: string | null; abortedBy?: string } & CancelAttributionInput = {},
   ): Promise<void> {
     const session = await this.sessions.findOne({ where: { id } });
     if (!session) return;
     if (AGENT_TERMINAL_STATUSES.includes(session.status)) {
-      this.logger.debug(
-        `finish(${id}) ignored — already terminal (${session.status})`,
-      );
+      this.logger.debug(`finish(${id}) ignored — already terminal (${session.status})`);
       return;
     }
 
@@ -1478,6 +1471,7 @@ export class AgentSessionService {
         ),
         summary: redactNullableText(options.summary ?? session.summary),
         errorMessage: redactNullableText(options.errorMessage),
+        ...cancelAttributionPatch(options),
       },
     );
     if (!finished.affected) {

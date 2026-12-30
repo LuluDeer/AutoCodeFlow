@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { CANCEL_REASONS, type CancelReason } from "../../../common/utils/cancel-attribution";
 import {
   AGENT_SESSION_KINDS,
   AGENT_SESSION_STATUSES,
@@ -105,6 +106,15 @@ export class AgentSessionDto {
 
   @ApiProperty({ nullable: true })
   errorMessage: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 128, description: "Structured canceller identity" })
+  cancelledBy?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, enum: [...CANCEL_REASONS, null], description: "Structured cancellation reason" })
+  cancelReason?: CancelReason | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "Optional cancellation reason detail" })
+  cancelReasonDetail?: string | null;
 
   @ApiProperty()
   totalSteps: number;

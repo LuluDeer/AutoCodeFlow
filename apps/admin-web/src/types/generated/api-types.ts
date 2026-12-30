@@ -24732,6 +24732,13 @@ export interface components {
             /** @description 本次请求是否把会话置为 aborted；false 表示会话此前已是终态，没有覆盖既有结论 */
             aborted: boolean;
             /**
+             * @description Structured cancellation reason
+             * @enum {string|null}
+             */
+            cancelReason?: "user_cancel" | "admin_kill" | "timeout" | "budget_exceeded" | "supervisor_cancel" | null;
+            /** @description Structured canceller identity */
+            cancelledBy?: string | null;
+            /**
              * Format: uuid
              * @description 会话 id
              */
@@ -25493,6 +25500,15 @@ export interface components {
                 maxToolCalls?: number;
                 wallClockMs?: number;
             } | null;
+            /**
+             * @description Structured cancellation reason
+             * @enum {string|null}
+             */
+            cancelReason?: "user_cancel" | "admin_kill" | "timeout" | "budget_exceeded" | "supervisor_cancel" | null;
+            /** @description Optional cancellation reason detail */
+            cancelReasonDetail?: string | null;
+            /** @description Structured canceller identity */
+            cancelledBy?: string | null;
             /** @description 上下文折叠账本（最近若干轮，写入侧已封顶）。null = 无历史；[] = 有历史但一轮都没折过。口径：只落派生，不参与重建 */
             contextFoldLedger: {
                 /** @description 摘要全文的 sha256（全文不落库，可由同输入重算） */
@@ -42817,6 +42833,15 @@ export interface components {
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
             /**
+             * @description Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)
+             * @enum {string|null}
+             */
+            cancelReason?: "user_cancel" | "admin_kill" | "timeout" | "budget_exceeded" | "supervisor_cancel" | null;
+            /** @description Optional cancellation reason detail */
+            cancelReasonDetail?: string | null;
+            /** @description Structured canceller identity (login username/actor; NULL for system or legacy rows) */
+            cancelledBy?: string | null;
+            /**
              * Format: date-time
              * @description pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入
              */
@@ -48714,6 +48739,9 @@ export interface components {
             updatedAt: string;
         };
         KillExecutionResponseDto: {
+            /** @enum {string|null} */
+            cancelReason?: "user_cancel" | "admin_kill" | "timeout" | "budget_exceeded" | "supervisor_cancel" | null;
+            cancelledBy?: string | null;
             message: string;
             success: boolean;
         };
@@ -62654,6 +62682,15 @@ export interface components {
             attemptSeq: number;
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
+            /**
+             * @description Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)
+             * @enum {string|null}
+             */
+            cancelReason?: "user_cancel" | "admin_kill" | "timeout" | "budget_exceeded" | "supervisor_cancel" | null;
+            /** @description Optional cancellation reason detail */
+            cancelReasonDetail?: string | null;
+            /** @description Structured canceller identity (login username/actor; NULL for system or legacy rows) */
+            cancelledBy?: string | null;
             /**
              * Format: date-time
              * @description pull 领取回执时刻（执行器确认接单）；null 表示从未收到回执，与 claimedAttemptSeq 同批写入

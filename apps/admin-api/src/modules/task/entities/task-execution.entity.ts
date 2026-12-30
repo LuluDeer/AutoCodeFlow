@@ -9,6 +9,7 @@ import {
   VersionColumn,
 } from "typeorm";
 import { Task } from "./task.entity";
+import { CancelReason } from "../../../common/utils/cancel-attribution";
 
 export enum ExecutionStatus {
   PENDING = "pending",
@@ -599,6 +600,15 @@ export class TaskExecution {
   @Column({ nullable: true }) errorMessage: string;
   @Column({ type: "varchar", nullable: true })
   failureReason: ExecutionFailureReason | null;
+  /** Wave 100（迁移 1790000000465）：取消主体（登录用户名/actor；系统自动收口为 NULL）。 */
+  @Column({ name: "cancelled_by", type: "varchar", length: 128, nullable: true })
+  cancelledBy: string | null;
+  /** Wave 100：结构化取消原因（CHECK 白名单；历史行 NULL 不臆造）。 */
+  @Column({ name: "cancel_reason", type: "varchar", length: 32, nullable: true })
+  cancelReason: CancelReason | null;
+  /** Wave 100：有界补充文本（可选）。 */
+  @Column({ name: "cancel_reason_detail", type: "text", nullable: true })
+  cancelReasonDetail: string | null;
   /**
    * 改动2（可观测性补齐）：执行器回调上报的原始进程退出码（nullable=未上报）。
    * failureReason 是由 errorMessage/logs/exitCode 推断的分类，本列保留原始
