@@ -245,6 +245,7 @@ export default function ApprovalDelegationsPage() {
               okText: t('approvalDelegations.deleteAction'),
               cancelText: t('approvalDelegations.cancel'),
               event,
+              noDefaultButton: true,
             }).then((confirmed) => {
               if (confirmed) void handleDelete(row);
             });

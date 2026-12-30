@@ -317,6 +317,7 @@ export default function DataRetentionPanel() {
                 okText: t('dataRetention.holds.releaseConfirmOk'),
                 cancelText: t('dataRetention.policies.cancel'),
                 event,
+                noDefaultButton: true,
               }).then((confirmed) => {
                 if (confirmed) releaseHold(record.id);
               });
@@ -445,6 +446,7 @@ export default function DataRetentionPanel() {
                   okText: t('dataRetention.sweep.realConfirmOk'),
                   cancelText: t('dataRetention.policies.cancel'),
                   event,
+                  noDefaultButton: true,
                 }).then((confirmed) => {
                   if (confirmed) void runSweep();
                 });

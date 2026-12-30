@@ -225,6 +225,7 @@ export default function GuardrailsPanel() {
                     okText: t('guardrails.action.delete'),
                     cancelText: t('guardrails.action.cancel'),
                     event,
+                    noDefaultButton: true,
                   }).then((confirmed) => {
                     if (confirmed) void handleDelete(record);
                   });

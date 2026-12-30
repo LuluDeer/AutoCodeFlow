@@ -79,6 +79,7 @@ export function buildAiProviderColumns(
             onClick={() => {
               void confirmDanger({
                 title: t('aiProviders.deleteConfirm', { id: row.id }),
+                noDefaultButton: true,
               }).then((confirmed) => {
                 if (confirmed) remove(row.id);
               });

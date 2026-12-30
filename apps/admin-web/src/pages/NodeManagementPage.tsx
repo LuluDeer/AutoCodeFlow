@@ -304,6 +304,7 @@ export default function NodeManagementPage({
   const confirmRevoke = async (node: NodeItem) => {
     const ok = await confirmDanger({
       title: t('nodes.revokeConfirmTitle'),
+      noDefaultButton: true,
       content: (
         <Space orientation="vertical" size={8}>
           <div>{t('nodes.revokeConfirmDesc')}</div>

@@ -195,6 +195,7 @@ export function buildExecColumns({
                   description: r.status === 'waiting' ? t('execs.killConfirmWaitingDesc') : t('execs.killConfirmRunningDesc'),
                   okText: t('execs.action.kill'),
                   event,
+                  noDefaultButton: true,
                 }).then((confirmed) => {
                   if (confirmed) onKill(r);
                 });

@@ -572,6 +572,7 @@ export default function ExecutorPackagesPage() {
       content: t('execPkg.batchDeleteConfirmDesc'),
       confirmText: t('execPkg.delete'),
       cancelText: t('execPkg.cancel'),
+      noDefaultButton: true,
     }).then(async (confirmed) => {
       if (!confirmed) return;
         setBatchDeleting(true);
@@ -585,8 +586,7 @@ export default function ExecutorPackagesPage() {
             showApiError(err, t('execPkg.deleteFailItem', { name: `${pkg.name}@${pkg.version}` }));
           }
         }
-        setBatchDeleting(false);
-        setSelectedIds(failed);
+        setBatchDeleting(false); setSelectedIds(failed);
         const okCount = targets.length - failed.length;
         if (failed.length === 0) {
           message.success(t('execPkg.batchDeleteOk', { count: okCount }));

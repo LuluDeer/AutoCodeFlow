@@ -139,6 +139,7 @@ export default function KbSharesPanel() {
           void dangerPopconfirm({
             title: t('kbShares.deleteConfirm'),
             event,
+            noDefaultButton: true,
           }).then((confirmed) => {
             if (confirmed) void runAction(record, 'delete');
           });

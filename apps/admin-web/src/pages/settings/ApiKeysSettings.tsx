@@ -346,6 +346,7 @@ export default function ApiKeysSettings() {
                 title: t('apiKeys.revokeConfirm'),
                 okText: t('apiKeys.revoke'),
                 event,
+                noDefaultButton: true,
               }).then((confirmed) => {
                 if (confirmed) revokeMut.mutate(record.id);
               });
