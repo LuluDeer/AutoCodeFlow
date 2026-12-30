@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const USERNAME = process.env.UX_E2E_USERNAME || 'admin';
 const PASSWORD = process.env.UX_E2E_PASSWORD || 'admin123';
@@ -567,6 +569,133 @@ test.describe('UX browser-real R101 workbench restore state', () => {
 });
 
 /**
+ * R117-E1：真栈级别 4 覆盖 R115-C2 的 cancelReasonDetail 非空分支与
+ * R116-D3 周期取消检查点在真实会话详情中不臆造归因。
+ *
+ * 说明（测试夹具构造，非业务写面）：真实 kill 写面按契约把 cancel_reason_detail 留 NULL，
+ * 业务写面实际落库已由 apps/admin-api/test/r116-cancel-attribution-real-pg.e2e-spec.ts
+ * 在真 PG 上覆盖；本用例仅在隔离 e2e 库内直接 UPDATE 该行，构造超长 + 控制字符 detail，
+ * 以真 Chromium 验证 UI 的 200 字截断与控制字符归一呈现，不绕过任何业务写入语义。
+ */
+test.describe('UX browser-real R117 non-empty cancel detail & checkpoint', () => {
+  test('非空 cancelReasonDetail 经 200 字归一呈现，周期检查点在真实会话详情不臆造归因', async ({ page }) => {
+    const suffix = `${Date.now()}`;
+    const taskName = `ux_e2e_r117_detail_${suffix}`;
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+    const pageErrors: string[] = [];
+    const apiFailures: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+    page.on('response', (res) => {
+      const p = pathnameOf(res.url());
+      if (p.startsWith('/api/') && res.status() >= 400) {
+        apiFailures.push(`${res.request().method()} ${p} -> ${res.status()}`);
+      }
+    });
+
+    const createRes = await page.request.post('/api/tasks', {
+      headers,
+      data: { name: taskName, triggerType: 'manual', status: 'paused' },
+    });
+    expect(createRes.status(), `创建任务失败: ${await createRes.text()}`).toBeLessThan(400);
+    const createBody = (await createRes.json()) as { id?: string; data?: { id?: string } };
+    const taskId = createBody.id ?? createBody.data?.id;
+    expect(taskId, '创建响应应含任务 id').toBeTruthy();
+
+    const triggerRes = await page.request.post(`/api/tasks/${taskId}/trigger`, { headers, data: {} });
+    expect(triggerRes.status(), `触发任务失败: ${await triggerRes.text()}`).toBeLessThan(400);
+    const triggerBody = (await triggerRes.json()) as {
+      executionId?: string;
+      id?: string;
+      execution?: { id?: string };
+      data?: { executionId?: string; id?: string; execution?: { id?: string } };
+    };
+    const execId = triggerBody.executionId ?? triggerBody.id ?? triggerBody.execution?.id
+      ?? triggerBody.data?.executionId ?? triggerBody.data?.id ?? triggerBody.data?.execution?.id;
+    expect(execId, '触发响应应含执行 id').toBeTruthy();
+
+    const killRes = await page.request.post(`/api/tasks/${taskId}/executions/${execId}/kill`, { headers });
+    expect(killRes.status(), `kill 失败: ${await killRes.text()}`).toBeLessThan(400);
+
+    // 测试夹具构造：隔离 e2e 库内直接写非空 cancel_reason_detail（业务写面由 D1 真 PG 覆盖）。
+    const detailRaw = `R117 detail: ${'x'.repeat(250)}\nsecond-line-should-not-appear`;
+    const expectedDetail = detailRaw.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200);
+    const envText = await readFile(fileURLToPath(new URL('../../admin-api/.env', import.meta.url)), 'utf8');
+    const env = new Map<string, string>();
+    for (const line of envText.split(/\r?\n/)) {
+      const eq = line.indexOf('=');
+      if (eq > 0 && /^[A-Z0-9_]+$/.test(line.slice(0, eq))) {
+        env.set(line.slice(0, eq), line.slice(eq + 1).trim());
+      }
+    }
+    const apiRequire = createRequire(fileURLToPath(new URL('../../admin-api/package.json', import.meta.url)));
+    const { Client } = apiRequire('pg') as typeof import('pg');
+    const dbName = process.env.UX_E2E_DB_NAME || 'autoflow_ux_e2e';
+    const client = new Client({
+      host: env.get('DB_HOST') || 'localhost',
+      port: Number(env.get('DB_PORT') || 5432),
+      user: env.get('DB_USERNAME') || 'autoflow',
+      password: env.get('DB_PASSWORD') || '',
+      database: dbName,
+    });
+    await client.connect();
+    try {
+      const upd = await client.query(
+        'UPDATE "task_executions" SET "cancel_reason_detail" = $1 WHERE "id" = $2',
+        [detailRaw, execId],
+      );
+      expect(upd.rowCount, '夹具 UPDATE 应命中 1 行').toBe(1);
+    } finally {
+      await client.end();
+    }
+
+    const detailRes = await page.request.get(`/api/tasks/${taskId}/executions/${execId}`, { headers });
+    expect(detailRes.status(), '执行详情接口应成功').toBeLessThan(400);
+    const detailBody = (await detailRes.json()) as {
+      cancelReasonDetail?: string | null;
+      data?: { cancelReasonDetail?: string | null };
+    };
+    expect(detailBody.cancelReasonDetail ?? detailBody.data?.cancelReasonDetail, 'DB 应回读非空 detail').toBe(detailRaw);
+
+    await page.goto(`/tasks/${taskId}/executions/${execId}`);
+    const attribution = page.getByTestId('cancel-attribution');
+    await expect(attribution, '详情页应展示结构化取消归因').toBeVisible({ timeout: 20_000 });
+    await expect(attribution).toHaveAttribute('data-cancel-reason', 'admin_kill');
+    await expect(attribution).toContainText('Cancellation attribution');
+    await expect(attribution).toContainText('Admin kill');
+    await expect(attribution).toContainText(`Cancelled by: ${USERNAME}`);
+    await expect(attribution, '应呈现归一且 200 字截断的 Reason detail').toContainText(`Reason detail: ${expectedDetail}`);
+    await expect(attribution, '不得呈现截断溢出与换行后的文本').not.toContainText('second-line-should-not-appear');
+
+    // 周期取消检查点：真实会话详情中不得臆造取消归因或真卡住反馈。
+    const sessionRes = await page.request.post('/api/agent/sessions', {
+      headers,
+      data: { kind: 'ops_watch', title: `ux_e2e_r117_session_${suffix}` },
+    });
+    expect(sessionRes.status(), `创建会话失败: ${await sessionRes.text()}`).toBeLessThan(400);
+    const sessionBody = (await sessionRes.json()) as { id?: string; data?: { id?: string } };
+    const sessionId = sessionBody.id ?? sessionBody.data?.id;
+    expect(sessionId, '创建会话响应应含 id').toBeTruthy();
+    await page.goto(`/agent-sessions?session=${encodeURIComponent(sessionId!)}`);
+    await expect(page.locator('.as-drawer'), '会话详情抽屉应打开').toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.as-drawer [data-testid="cancel-attribution"]'), '未取消会话不得臆造归因').toHaveCount(0);
+    await expect(page.locator('[data-testid="session-stall-watchdog-banner"][data-real-stall="true"]'), '新会话不得误报真卡住').toHaveCount(0);
+
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
+  });
+});
+
+/**
  * R116-D2：真栈级别 4 验证结构化取消归因（迁移 1790000000465 + R115-C2 UI）。
  * 真 PG + 真 admin-api dist + 真 Chromium：真实 kill 写面落 cancelled_by/cancel_reason，
  * 详情页展示「谁取消 + 原因」且未取消/null 行不臆造归因。
@@ -724,10 +853,12 @@ test.describe('UX browser-real R103 dangerPopconfirm & unsaved guard', () => {
 
     // ── 第一次：打开 dangerPopconfirm，验证真实像素定位在视口内 ──
     await deleteBtn.click();
-    const popover = page.locator('[data-danger-popconfirm] .ant-popover').last();
+    const popover = page.locator('[data-danger-popconfirm] .ant-popover:not(.ant-popover-hidden)').last();
     await expect(popover, 'dangerPopconfirm 应渲染确认弹层').toBeVisible({ timeout: 10_000 });
     await expect(popover).toContainText('Confirm delete');
     await expect(popover).toContainText(`Delete user "${username}"? This cannot be undone.`);
+    // antd zoom 动画期间可能量到 0 宽；等待真实几何落定后再断言，判据不放松。
+    await expect.poll(async () => (await popover.boundingBox())?.width ?? 0, { timeout: 10_000 }).toBeGreaterThan(80);
     const box = await popover.boundingBox();
     expect(box, '弹层应有非零几何（真实像素定位，非 jsdom 0 矩形）').not.toBeNull();
     const viewport = page.viewportSize();
