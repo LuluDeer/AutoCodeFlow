@@ -37,4 +37,6 @@ export default {
   'workbenchPrefs.composer.charRemaining': '{{count}} left',
   'workbenchPrefs.composer.charOver': '{{count}} over',
   'workbenchPrefs.composer.charBudgetTitle': '{{current}} / {{max}} characters',
+  'workbenchPrefs.session.pinUnavailableArchived': 'Archived sessions cannot be pinned',
+  'workbenchPrefs.session.pinUnavailableDeleted': 'Deleted sessions cannot be pinned',
 };

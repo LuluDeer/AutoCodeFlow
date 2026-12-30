@@ -14,6 +14,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import UnitBoundary from '../../../i18n/UnitBoundary';
+import { derivePinAction } from '../session-pin-action';
 import RenameSessionModal from './RenameSessionModal';
 
 export interface SessionRowMoreMenuProps {
@@ -47,7 +48,19 @@ export default function SessionRowMoreMenu({
     trigger.current?.focus();
   };
 
+  const pinAction = derivePinAction({ archived }, { pinned });
+  // 静态 t() 调用（i18n-key-check 不允许动态键 t(variable)）。
+  const pinLabel =
+    pinAction.kind === 'unpin'
+      ? t('workbenchPrefs.session.unpin')
+      : pinAction.kind === 'pin'
+        ? t('workbenchPrefs.session.pin')
+        : pinAction.reason === 'deleted'
+          ? t('workbenchPrefs.session.pinUnavailableDeleted')
+          : t('workbenchPrefs.session.pinUnavailableArchived');
+
   const handlePin = () => {
+    if (pinAction.disabled) return;
     onTogglePin();
     close();
   };
@@ -99,14 +112,20 @@ export default function SessionRowMoreMenu({
               <button
                 ref={firstAction}
                 type="button"
-                style={menuItemStyle}
+                style={
+                  pinAction.disabled
+                    ? { ...menuItemStyle, cursor: 'not-allowed', opacity: 0.55 }
+                    : menuItemStyle
+                }
                 onClick={handlePin}
+                disabled={pinAction.disabled}
+                aria-disabled={pinAction.disabled || undefined}
+                title={pinAction.disabled ? pinLabel : undefined}
                 data-testid="workbench-prefs-toggle-pin"
+                data-pin-kind={pinAction.kind}
               >
                 <PushpinOutlined aria-hidden />
-                {pinned
-                  ? t('workbenchPrefs.session.unpin')
-                  : t('workbenchPrefs.session.pin')}
+                {pinLabel}
               </button>
               <button
                 type="button"

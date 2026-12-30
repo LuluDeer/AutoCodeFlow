@@ -36,4 +36,6 @@ export default {
   'workbenchPrefs.composer.charRemaining': '余 {{count}} 字',
   'workbenchPrefs.composer.charOver': '超出 {{count}} 字',
   'workbenchPrefs.composer.charBudgetTitle': '已输入 {{current}} / {{max}} 字符',
+  'workbenchPrefs.session.pinUnavailableArchived': '已归档的会话不可置顶',
+  'workbenchPrefs.session.pinUnavailableDeleted': '已删除的会话不可置顶',
 };

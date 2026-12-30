@@ -44,6 +44,7 @@ import {
   type WorkspaceAppearancePrefs,
 } from '../../utils/appearance-prefs';
 import './appearance-wave58.css';
+import { ThemePreviewCard } from './ThemePreviewCard';
 
 type LocaleKey = 'zh' | 'en';
 
@@ -378,6 +379,11 @@ export function WorkspaceAppearancePopover({
             {copy.customizedBadge(customizedCount)}
           </span>
         )}
+      </div>
+
+      {/* R90-D4: 主题 / 密度预览卡（参考 R12 ThemePreviewCard） */}
+      <div className="acf-appearance-section" data-testid="appearance-theme-preview-section">
+        <ThemePreviewCard density={prefs.density} contrast={prefs.contrast} />
       </div>
 
       {/* Section 1: Density Visual Mini-Previews */}
