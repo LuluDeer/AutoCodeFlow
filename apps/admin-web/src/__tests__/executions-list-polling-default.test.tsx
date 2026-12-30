@@ -110,8 +110,8 @@ describe('R4 useExecutionsList：轮询判定按「生效值」，不按调用�
     await expectOneShotPerTick(30_000);
   });
 
-  it('c) 显式 refetchInterval:false ⇒ 仍是一次性读面，保留传输层 1 次重试（控制组）', async () => {
-    adapter.mockImplementation(badGateway);
+  it('c) 显式 refetchInterval:false ⇒ 仍是一次性读面，保留传输层有界瞬态重试（控制组）', async () => {
+    adapter.mockImplementationOnce(badGateway).mockImplementation(success);
     // 全局默认**是**轮询，调用方显式 false 必须覆盖它（三态语义不能丢）。
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, refetchInterval: 30_000 } },
@@ -132,8 +132,8 @@ describe('R4 useExecutionsList：轮询判定按「生效值」，不按调用�
     expect(adapter, '显式 false ⇒ 零轮询').toHaveBeenCalledTimes(2);
   });
 
-  it('d) 三处都没给 ⇒ 一次性读面（控制组，行为与改动前逐字一致）', async () => {
-    adapter.mockImplementation(badGateway);
+  it('d) 三处都没给 ⇒ 一次性读面（控制组，保留有界瞬态重试）', async () => {
+    adapter.mockImplementationOnce(badGateway).mockImplementation(success);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderHook(() => useExecutionsList(PARAMS), { wrapper: wrapperFor(qc) });
 

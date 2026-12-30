@@ -12,6 +12,8 @@ import i18n from '../i18n';
 import { translateByErrorCode, isFrameworkBoilerplateMessage } from '../utils/error';
 // R8：轮询请求的「免传输层重试」登记表（Query 层写入、本层读取；无环，见 queryClient.ts 注释）。
 import { isNoTransportRetrySignal } from './queryClient';
+// R101-O1：幂等 GET 的 429/5xx 有界瞬态重试（消费 R100-N2 纯函数模型）。
+import { planTransientGetRetry, sleepBeforeRetry } from './client-retry';
 import { loginPath, workbenchEmployeeReturnPath } from '../routes/login-return';
 
 const RAW_API_URL_INTERNAL = import.meta.env.VITE_API_URL_INTERNAL || '/api';
@@ -478,7 +480,6 @@ client.interceptors.response.use(
     if (!originalRequest._retryCount) originalRequest._retryCount = 0;
     const status = err.response?.status;
     const isSafeMethod = ['get', 'head', 'options'].includes((originalRequest.method || 'get').toLowerCase());
-    const isTransient = !err.response || status === 502 || status === 503 || status === 504;
     // R8（web-runtime-round2，P3）：轮询请求**不重放**。
     //
     // 上面这套「安全方法 + 暂时性故障 ⇒ 1s 后重试 1 次」对**用户动作**是值得的
@@ -495,10 +496,28 @@ client.interceptors.response.use(
     //     api 层只透传 signal，不透传 config，这是唯一不扩散改动面的挂点。
     // 一次性请求（表单提交、登录、手动刷新）不登记 ⇒ 行为逐位不变。
     const skipRetry = originalRequest.skipRetry === true || isNoTransportRetrySignal(originalRequest.signal);
-    if (!skipRetry && isSafeMethod && originalRequest._retryCount < 1 && isTransient) {
-      originalRequest._retryCount++;
-      await new Promise<void>(resolve => setTimeout(resolve, 1000));
-      return _client(originalRequest);
+    // R101-O1：幂等 GET 的 429/5xx 走有界瞬态重试（Retry-After + 抖动 + 总预算 +
+    // 单次上限）；其余（网络层失败、head/options 既有 1 次重试）逐位保留旧行为。
+    // 非幂等写请求、401/403、业务错误码、skipRetry 与已中止 signal 不进重试面。
+    if (!skipRetry && !originalRequest.signal?.aborted) {
+      const now = Date.now();
+      const isGet = (originalRequest.method || 'get').toLowerCase() === 'get';
+      const plan = isGet
+        ? planTransientGetRetry(err, originalRequest._retryCount, originalRequest._retryStartedAt ?? now, now)
+        : null;
+      if (plan) {
+        originalRequest._retryStartedAt = originalRequest._retryStartedAt ?? now;
+        originalRequest._retryCount++;
+        await sleepBeforeRetry(plan.delayMs, originalRequest.signal);
+        return _client(originalRequest);
+      }
+      const isNonGetSafe = isSafeMethod && !isGet;
+      const legacyTransient = !err.response || (isNonGetSafe && (status === 502 || status === 503 || status === 504));
+      if (isSafeMethod && originalRequest._retryCount < 1 && legacyTransient) {
+        originalRequest._retryCount++;
+        await sleepBeforeRetry(1000, originalRequest.signal);
+        return _client(originalRequest);
+      }
     }
     // DUP-TOAST（本轮审计）：拦截器统一弹错后，页面 catch 里的 showApiError
     // 兜底原先还会对同一失败再弹一次（message.error + getErrMsg 的组合

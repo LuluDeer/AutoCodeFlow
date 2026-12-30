@@ -124,7 +124,8 @@ describe('R8 c) 一次性请求仍重试（1 次退避 → 共 2 发）', () => 
     const request = client.get('/tasks', { adapter });
     await vi.advanceTimersByTimeAsync(0);
     expect(adapter).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1_000);
+    // R101-O1：5xx 退避引入 ±25% 有界抖动（首次 750–1250ms），推进超过抖动上界。
+    await vi.advanceTimersByTimeAsync(1_300);
     await expect(request).resolves.toEqual({ ok: true });
     expect(adapter).toHaveBeenCalledTimes(2);
   });
@@ -146,7 +147,8 @@ describe('R8 d) 反证：去掉标记 ⇒ b 变红', () => {
     const controller = new AbortController();
     expect(isNoTransportRetrySignal(controller.signal)).toBe(false);
     const request = client.get('/metrics/summary', { adapter, signal: controller.signal });
-    await vi.advanceTimersByTimeAsync(1_000);
+    // R101-O1：5xx 退避引入 ±25% 有界抖动（首次 750–1250ms），推进超过抖动上界。
+    await vi.advanceTimersByTimeAsync(1_300);
     await expect(request).resolves.toEqual({ ok: true });
     expect(adapter).toHaveBeenCalledTimes(2);
   });
@@ -157,7 +159,8 @@ describe('R8 d) 反证：去掉标记 ⇒ b 变红', () => {
     const oneShot = new AbortController();
     adapter.mockImplementationOnce(gatewayError(504)).mockImplementation(success);
     const request = client.get('/tasks/new?ref=1', { adapter, signal: oneShot.signal });
-    await vi.advanceTimersByTimeAsync(1_000);
+    // R101-O1：5xx 退避引入 ±25% 有界抖动（首次 750–1250ms），推进超过抖动上界。
+    await vi.advanceTimersByTimeAsync(1_300);
     await expect(request).resolves.toEqual({ ok: true });
     expect(adapter, '一次性请求不得因别的轮询登记过而被免重试').toHaveBeenCalledTimes(2);
   });

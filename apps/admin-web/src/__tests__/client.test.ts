@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe('DR-06 safe-method retries', () => {
   it.each(['post', 'put', 'patch', 'delete'].flatMap(method =>
-    [undefined, 502, 504].map(status => ({ method, status })),
+    [undefined, 429, 500, 502, 503, 504].map(status => ({ method, status })),
   ))('$method does not retry on $status / network failure', async ({ method, status }) => {
     adapter.mockImplementation(failure(status));
     const result = expect((client as unknown as (config: { url: string; method: string; adapter: typeof adapter }) => Promise<unknown>)({ url: '/tasks', method, adapter })).rejects.toBeDefined();
@@ -59,6 +59,8 @@ describe('DR-06 safe-method retries', () => {
     // 网关类暂态 5xx（502/503/504）。
     [undefined, 502, 503, 504].map(status => ({ method, status })),
   ))('$method retries $status / network failure once after 1s', async ({ method, status }) => {
+    // R101-O1：GET 的 5xx 走指数抖动模型，jitter=0.5 时首个退避恰为 1000ms。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     adapter.mockImplementationOnce(failure(status));
     const request = (client as unknown as (config: { url: string; method: string; adapter: typeof adapter }) => Promise<unknown>)({ url: '/tasks', method, adapter });
     await vi.advanceTimersByTimeAsync(0);
@@ -71,9 +73,9 @@ describe('DR-06 safe-method retries', () => {
     expect(message.error).not.toHaveBeenCalled();
   });
 
-  // F-41：500 是应用层确定性故障（如深链坏 id 的 DB cast），重试零收益纯翻倍
-  // 请求与 toast——移出重试面；429 是限流信号，尊重之。两者都不重试。
-  it.each([400, 403, 404, 409, 429, 500])('GET does not retry HTTP %i', async (status) => {
+  // R101-O1：429/502/503/504 的幂等 GET 改走有界瞬态重试（见 R101-O1-client-retry）；
+  // F-41 保留：500 与 400/403/404/409 是确定性失败，依旧不重试。
+  it.each([400, 403, 404, 409])('GET does not retry HTTP %i', async (status) => {
     adapter.mockImplementation(failure(status));
     // DUP-TOAST：拦截器对这些状态码弹过 toast，reject 值带 __toastedByClient
     // 标——页面 catch 的 showApiError 兜底据此去重，不再二次弹错。
@@ -103,12 +105,20 @@ describe('DR-06 safe-method retries', () => {
     await expect(client.get('/tasks', { adapter })).rejects.toBe('not found');
   });
 
-  it.each([undefined, 503])('GET stops after a second transient failure ($0)', async (status) => {
+  it.each([undefined, 503])('GET stops after bounded transient retries ($0)', async (status) => {
     adapter.mockImplementation(failure(status));
-    const result = expect(client.get('/tasks', { adapter })).rejects.toBeDefined();
+    const result = expect(client.get('/tasks', { adapter })).rejects.toEqual(
+      status ? { message: `HTTP ${status}`, __toastedByClient: true, __status: status } : expect.any(Error),
+    );
     await vi.runAllTimersAsync();
     await result;
-    expect(adapter).toHaveBeenCalledTimes(2);
+    // 有界重试：网络失败仍 1 次重放；HTTP 503 走 120s 总预算后停止（非无限，尝试次数随抖动有界波动）。
+    if (status) {
+      expect(adapter.mock.calls.length).toBeGreaterThan(2);
+      expect(adapter.mock.calls.length).toBeLessThan(15);
+    } else {
+      expect(adapter).toHaveBeenCalledTimes(2);
+    }
     expect(message.error).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -125,7 +135,7 @@ describe('TOAST-I18N: 框架样板文案不得盖掉 i18n 文案（2026-10-13 �
   it('ThrottlerException: Too Many Requests → 走 i18n，而不是裸英文原文', async () => {
     // 用户报障现场的原句（NestJS ThrottlerException 的 message）。
     adapter.mockImplementation(failWithBody(429, { message: 'ThrottlerException: Too Many Requests' }));
-    await expect(client.get('/tasks', { adapter })).rejects.toBeDefined();
+    await expect(client.get('/tasks', { adapter, skipRetry: true })).rejects.toBeDefined();
     // 反证：若不过滤框架文案，这里会是 'ThrottlerException: Too Many Requests'
     // （i18n 的 http.error.429 恒被跳过，是死配置）。
     expect(message.error).toHaveBeenCalledExactlyOnceWith('操作过于频繁，请稍后再试', 4);
@@ -133,7 +143,7 @@ describe('TOAST-I18N: 框架样板文案不得盖掉 i18n 文案（2026-10-13 �
 
   it('纯状态名（Too Many Requests / Forbidden）同样回落 i18n', async () => {
     adapter.mockImplementation(failWithBody(429, { message: 'Too Many Requests' }));
-    await expect(client.get('/tasks', { adapter })).rejects.toBeDefined();
+    await expect(client.get('/tasks', { adapter, skipRetry: true })).rejects.toBeDefined();
     expect(message.error).toHaveBeenCalledExactlyOnceWith('操作过于频繁，请稍后再试', 4);
 
     __resetToastDedupe();
@@ -169,7 +179,7 @@ describe('TOAST-DEDUPE: 并发扇出的同文案只弹一条（2026-10-13 生产
     // 复现现场：应用列表页 26 个并发请求同时被限流。
     adapter.mockImplementation(failure(429));
     const reqs = Array.from({ length: 26 }, (_, i) =>
-      client.get(`/app-deployments?applicationId=app-${i}`, { adapter }).catch((e) => e),
+      client.get(`/app-deployments?applicationId=app-${i}`, { adapter, skipRetry: true }).catch((e) => e),
     );
     const rejected = await Promise.all(reqs);
 
@@ -193,14 +203,14 @@ describe('TOAST-DEDUPE: 并发扇出的同文案只弹一条（2026-10-13 生产
 
   it('超出窗口后同文案可再次弹出（不永久静音）', async () => {
     adapter.mockImplementation(failure(429));
-    await expect(client.get('/a', { adapter })).rejects.toBeDefined();
+    await expect(client.get('/a', { adapter, skipRetry: true })).rejects.toBeDefined();
     expect(message.error).toHaveBeenCalledTimes(1);
 
     // 推进超过去重窗口（1500ms）
     await vi.advanceTimersByTimeAsync(1600);
 
     adapter.mockImplementation(failure(429));
-    await expect(client.get('/b', { adapter })).rejects.toBeDefined();
+    await expect(client.get('/b', { adapter, skipRetry: true })).rejects.toBeDefined();
     expect(message.error).toHaveBeenCalledTimes(2);
   });
 });

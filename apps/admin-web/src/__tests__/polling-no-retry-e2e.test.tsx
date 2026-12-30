@@ -101,9 +101,10 @@ describe('R8 端到端：轮询 502 不重放', () => {
     });
     expect(adapter).toHaveBeenCalledTimes(1);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_000);
+      // R101-O1：5xx 退避引入 ±25% 有界抖动（首次 750–1250ms），推进超过抖动上界。
+      await vi.advanceTimersByTimeAsync(1_300);
     });
-    expect(adapter, '一次性请求的重试必须保留').toHaveBeenCalledTimes(2);
+    expect(adapter, '一次性请求的有界瞬态重试必须保留').toHaveBeenCalledTimes(2);
     // 重放成功后的落地：TanStack 的 notifyManager 用 setTimeout 批量通知，
     // 假时钟下必须再推进一个宏任务才会刷新 observer 状态（advance(0) 不够）。
     await act(async () => {
