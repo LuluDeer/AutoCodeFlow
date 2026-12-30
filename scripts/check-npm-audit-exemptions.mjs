@@ -132,11 +132,13 @@ export const NPM_AUDIT_ARGS = [
 ];
 
 /** 下次复查日期（对齐 ci.yml 注释里的人工承诺，两处必须同批更新）。 */
-export const REVIEW_BY = '2026-12-30';
+export const REVIEW_BY = '2027-03-31';
 
 /**
  * 豁免清单 —— **唯一事实源**。原样迁移自 ci.yml npm-audit job 的 `known='...'`
- * （5 条，2026-10-29 迁移；迁移前 CI 侧即这 5 条，无增无减）。
+ * （2026-10-29 迁移时 5 条；2026-12-30 复查：extract-zip 两条已随 admin-web
+ *  @lhci/cli 升到 0.16.1（依赖树不再含 @puppeteer/browsers → extract-zip）清偿移除，
+ *  剩 stream-json 三条续期至 2027-03-31）。
  *
  * 新增豁免必须在此登记 `chain`（链路）+ `reason`（为什么不能修）+ `reviewBy`
  * （到期日）；只往数组里塞个 GHSA 编号不算登记 —— 没有原因的豁免就是无限续期。
@@ -154,7 +156,7 @@ export const EXEMPTIONS = [
       '`stream-json/jsonl/Parser.js`（v1 路径 + 大写 P）；**N-13 实测不可 override 强升**：' +
       'stream-json@3 把文件改名为 src/jsonl/parser.js 并加 exports map，且 minio.js 第 32 行无条件 ' +
       'eager require notification.js，于是 `require("minio")` 本身即抛 MODULE_NOT_FOUND，整条 S3 日志链全废。' +
-      '到期动作=续期豁免或换 S3 客户端，不得 override',
+      '到期动作=续期豁免或换 S3 客户端，不得 override。【2026-12-30 复审续期：上游 minio 仍为 8.0.7（最新）且仍钉 stream-json ^1.8，结论维持】',
     reviewBy: REVIEW_BY,
   },
   {
@@ -164,7 +166,7 @@ export const EXEMPTIONS = [
     chain: 'apps/admin-api minio@8.0.7 → stream-json@1.9.1',
     reason:
       'stream-json ≤3.5.0 JSONC 解析器对累积注释每次输入整段重扫（O(n²)）。修复版 3.5.1 在 v3，' +
-      '与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面',
+      '与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面。【2026-12-30 复审续期：随 GHSA-528h 同批，上游状态未变】',
     reviewBy: REVIEW_BY,
   },
   {
@@ -174,28 +176,7 @@ export const EXEMPTIONS = [
     chain: 'apps/admin-api minio@8.0.7 → stream-json@1.9.1',
     reason:
       'stream-json <3.6.0 Assembler 原型污染（this.current[this.key] 写在 Object.prototype 上）。' +
-      '修复版 3.6.0 在 v3，与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面',
-    reviewBy: REVIEW_BY,
-  },
-  {
-    ghsa: 'GHSA-7pqw-9j4j-h8q3',
-    package: 'extract-zip',
-    severity: 'high',
-    chain: 'apps/admin-web devDep @lhci/cli@0.15.1 → @puppeteer/browsers → extract-zip@2.0.1',
-    reason:
-      '符号链接归档条目可导致任意文件写入。**上游无修复版**：extract-zip 最新即 2.0.1（vulnerable ' +
-      'range 含 2.0.1），@lhci/cli 最新 0.15.1 无法再升；该链仅 Lighthouse CI 性能审计用，' +
-      '不进任何生产构建产物。到期动作=复查上游是否发版或换链，无目标版本不得 override',
-    reviewBy: REVIEW_BY,
-  },
-  {
-    ghsa: 'GHSA-jmr9-qjv8-65gv',
-    package: 'extract-zip',
-    severity: 'high',
-    chain: 'apps/admin-web devDep @lhci/cli@0.15.1 → @puppeteer/browsers → extract-zip@2.0.1',
-    reason:
-      '未校验的符号链接路径穿越。与 GHSA-7pqw-9j4j-h8q3 同一不可修复约束（上游停更，2.0.1 即最新）；' +
-      '同样仅 Lighthouse CI 工具链可达',
+      '修复版 3.6.0 在 v3，与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面。【2026-12-30 复审续期：随 GHSA-528h 同批，上游状态未变】',
     reviewBy: REVIEW_BY,
   },
 ];
@@ -528,7 +509,7 @@ function fail(msg, code = 1) {
 // ─────────────────────────────── 自检 ───────────────────────────────
 // 判据的每一条都要有 fixture 钉着。**防「清单退化成死数据」**是这里最容易被忽略
 // 的一条：如果 fixture 只覆盖 2 条豁免，剩下 3 条即便在真实世界里永远匹配不到，
-// 也永远不会有任何测试报错——清单看起来"有 5 条"，实际生效 2 条。
+// 也永远不会有任何测试报错——清单看起来"有条目"，实际只有一部分生效。
 //
 // **T4 收编：执行层统一走 `scripts/lib/guard-selftest.mjs`**。旧实现自己攒 `failed`
 // 计数、用 `spawnSync` 起 CLI 后手判 `status`/`stdout.includes(...)`——那条路有两个
@@ -616,11 +597,9 @@ function selftest() {
     },
     metadata: { dependencies: { prod: 100, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 100 } },
   };
-  // dev-only 链的 fixture（admin-web 的 @lhci/cli → @puppeteer/browsers → extract-zip）。
-  // 注意：`--omit=dev` 的 audit 面**永远命中不到**这两条 —— 它们只在不带 --omit=dev 的
-  // 审计（Dependabot / 本地全量 npm audit）里出现。保留在清单里是因为 CI 的 known= 与
-  // scripts/check-dependency-review.mjs 的注册表都有它们（两边必须一致）；fixture 必须
-  // 覆盖它们，否则这 2 条就成了「永远匹配不到、也永远不会有测试报错」的死数据。
+  // 已清偿 dev 链的 fixture（原 admin-web @lhci/cli 0.15.1 → @puppeteer/browsers →
+  // extract-zip；2026-12-30 admin-web 已在 @lhci/cli 0.16.1 去掉该链并移出豁免）。
+  // 保留它作为「清偿后若重新引入会按未豁免红」的反证夹具，避免死数据重新混入。
   const devChainShape = {
     auditReportVersion: 2,
     vulnerabilities: {
@@ -668,12 +647,12 @@ function selftest() {
     assert('via 里的字符串（传递依赖名）不被误当 advisory', r.findings.every((f) => f.ghsa.startsWith('GHSA-')));
   }
 
-  // ①b dev 链 fixture（extract-zip 两条）同样全豁免 → 0
+  // ①b 已清偿的 dev 链 fixture（extract-zip 两条）不再登记 → 出现即判未豁免红
   {
     const r = evaluateAuditReport(devChainShape);
     assert(
-      'dev 链 fixture（extract-zip ×2）→ ok=true',
-      r.ok === true && new Set(r.registered.map((f) => f.ghsa)).size === 2,
+      '已清偿 dev 链 fixture（extract-zip ×2）→ ok=false 且 2 条未豁免',
+      r.ok === false && r.unregistered.length === 2,
       JSON.stringify(r.unregistered),
     );
   }

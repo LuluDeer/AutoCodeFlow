@@ -105,7 +105,7 @@ source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
 # 2026-12-25（R60 / Wave 23 C15）：main/agent/gui-capability.ts、gui-capability-driver.ts、agent-host.ts
 #   属 worker bundle 输入（gui.selftest.ts 按口径排除）；按维护规则同 commit 重打回填。
 # 2026-12-26：按 CI 51955339121 和本机 Node 24 干净安装重打，二者字节一致。
-source-digest: b334da81f120ded39b4235a02d578f921cc5c8fd3d2f649d277593a9960689dc
+source-digest: accc77419aaf6d4a18922adc0c29febb4b4cf0502a69c90ff6da7d614c8aa9dd
 fd61421b734bd4d6c5b615c4d2b37e99f79db5c5978e96c0b5e09c57114a0d45  index.js
 
 # 2026-12-28（吸收 dependabot PR #268：executor-desktop minor/patch 组升级）：

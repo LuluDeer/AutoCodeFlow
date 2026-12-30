@@ -82,6 +82,6 @@
     "@lhci/cli": {
       "chrome-launcher": "1.2.3"
     },
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.25"
   }
 }

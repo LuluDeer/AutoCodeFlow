@@ -773,13 +773,12 @@ jobs:
   # ① 门槛从 high 升到 moderate：moderate 已是可利用 DoS 级（如
   #    stream-json O(depth²) 事件循环阻塞），不应长期容忍；known 豁免走
   #    下方 AWK 豁免清单机制（命中即打印复查日期并通过，未命中仍红）。
-  # ② 豁免机制（SEC-06）：当前唯一豁免 = admin-api 的
-  #    minio→query-string→{decode-uri-component, stream-json} 链 4 处
-  #    moderate——上游 minio 8.0.7（2026-02-27 最新）仍钉
-  #    query-string ^7.1.3 / stream-json ^1.8.0，修复版需 minio 大版本
-  #    变更（npm audit fix --force 会装 minio@7.1.3 降级，不可取）。
-  #    ⏰ 复查日期 2026-12-30：届时若 minio 未发新版，评估 overrides
-  #    强制 query-string@9 / stream-json@3（需本地回归 S3 日志链）。
+  # ② 豁免机制（SEC-06）：当前豁免 = admin-api 的 minio@8.0.7 →
+  #    stream-json@1.9.1 三条 moderate（GHSA-528h / GHSA-hqr4 / GHSA-mjw6）——
+  #    上游 minio 8.0.7 仍为最新且仍钉 stream-json ^1.8.0，修复版在 v3，强升会
+  #    让 require("minio") 抛 MODULE_NOT_FOUND（N-13 实测，DO_NOT_OVERRIDE）。
+  #    extract-zip 两条已随 admin-web @lhci/cli 升到 0.16.1 清除依赖链而清偿移除。
+  #    ⏰ 复查：2027-03-31（届时若 minio 仍未发新版，续期豁免或换 S3 客户端）。
   # ③ 矩阵补 executor-desktop（此前漏审——本轮侦察发现其
   #    electron-builder→ajv→fast-uri 链 1 high + xmldom 1 moderate，
   #    已以 non-breaking audit fix 清偿并入库）。
@@ -1932,6 +1931,12 @@ jobs:
         id: static-g-43
         continue-on-error: true
         run: npm run check:i18n-zh-translation
+      # R118-F2 i18n 占位符一致性守卫：已随 apps/admin-web lint:i18n 跑主判据，
+      # 这里补根守卫链 CI 面（--selftest 8/8 + 主跑），满足 check-guards-wired 双面接线。
+      - name: i18n placeholder parity guard (zh/en placeholder sets)
+        id: static-g-50
+        continue-on-error: true
+        run: npm run check:i18n-placeholders
       # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
       # 本地 caller 已进 test:guards:repo，此 step 是 CI 面（check-guards-wired 要求双面都真跑）。
       - name: Event catalog parity

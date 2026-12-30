@@ -116,7 +116,7 @@ export const EXEMPTIONS = [
     chain: 'admin-api minio@8.0.7 → stream-json@1.9.1',
     reason:
       'minio 8.x 钉 stream-json ^1.8；其 notification.js 硬依赖 `stream-json/jsonl/Parser.js`（v1 路径+大写 P）',
-    reviewBy: '2026-12-30',
+    reviewBy: '2027-03-31',
     // N-13 复查实测（2026-09-27，真实 MinIO）：**原计划的 override 强升不可行**——
     // stream-json@3 把文件改名为 src/jsonl/parser.js（小写）并加了 exports map，
     // minio 的 require("stream-json/jsonl/Parser.js") 直接 MODULE_NOT_FOUND；
@@ -125,6 +125,8 @@ export const EXEMPTIONS = [
     // 故到期动作=**不采用 override**，维持豁免并等待上游，或改用别的 S3 客户端。
     // 2026-10-01 复审续期（+90d）：复核 minio@8.0.7 仍钉 ^1.8、stream-json@3
     // 无兼容回迁迹象，override 结论维持；下轮关注 minio 大版本是否更换解析器。
+    // 2026-12-30 复审续期（至 2027-03-31）：minio 最新仍 8.0.7、仍钉 stream-json ^1.8；
+    // stream-json 最新 3.9.1 但修复版仍在 v3，override 结论维持。
     expiredAction: 'DO_NOT_OVERRIDE（N-13 实测会 break require("minio")）；续期豁免或换 S3 客户端',
     probe: 'stream-json',
   },
@@ -135,7 +137,7 @@ export const EXEMPTIONS = [
     chain: 'admin-api minio@8.0.7 → stream-json@1.9.1',
     reason:
       'JSONC 解析器/校验器对累积注释每次输入整段重扫（O(n²)）——修复版 3.5.1 在 v3，与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面',
-    reviewBy: '2026-12-30',
+    reviewBy: '2027-03-31',
     expiredAction: '随 GHSA-528h 同批复查：续期豁免或换 S3 客户端，不得 override',
     probe: 'stream-json',
   },
@@ -146,48 +148,17 @@ export const EXEMPTIONS = [
     chain: 'admin-api minio@8.0.7 → stream-json@1.9.1',
     reason:
       'Assembler 原型污染（this.current[this.key] 写在 Object.prototype 上）——修复版 3.6.0 在 v3，与 GHSA-528h 同一不可 override 约束；通知链仅消费 admin 私服内部 MinIO 事件，非公网输入面',
-    reviewBy: '2026-12-30',
+    reviewBy: '2027-03-31',
     expiredAction: '随 GHSA-528h 同批复查：续期豁免或换 S3 客户端，不得 override',
     probe: 'stream-json',
   },
 
-  // ── 2026-10-19 依赖告警批次：无修复版的 devDependency 链 ────────────────
-  // 本轮把 38 条 Dependabot 告警逐条溯源，27 条已用 override/升级消除。
-  // 剩下 11 条的共同特征：**上游无修复版**（first_patched_version = null），
-  // 且全部位于开发期工具链，不进生产运行时。逐条登记如下。
-  {
-    ghsa: 'GHSA-7pqw-9j4j-h8q3',
-    package: 'extract-zip',
-    severity: 'high',
-    chain: 'admin-web devDep @lhci/cli@0.15.1 → @puppeteer/browsers → extract-zip@2.0.1',
-    reason:
-      '符号链接归档条目可导致任意文件写入。**上游无修复版**：extract-zip 最新即 2.0.1（vulnerable range = <=2.0.1）；@lhci/cli 最新 0.15.1 是唯一版本，无法再升。该链仅用于 Lighthouse CI 性能审计（`npm run lighthouse`，CI 的 admin-web-lighthouse job），不在任何生产构建产物中',
-    reviewBy: '2026-12-30',
-    expiredAction:
-      '复查上游是否发布 extract-zip >2.0.1 或 @lhci/cli 换掉 puppeteer 链；若已发布则升级并移除本条。不得 override（无目标版本）',
-    probe: 'extract-zip',
-  },
-  {
-    ghsa: 'GHSA-jmr9-qjv8-65gv',
-    package: 'extract-zip',
-    severity: 'high',
-    chain: '同上（@lhci/cli → @puppeteer/browsers → extract-zip@2.0.1）',
-    reason:
-      '未校验的符号链接路径穿越。与 GHSA-7pqw 同一不可修复约束（上游停更，2.0.1 即最新）；同样仅在 Lighthouse CI 工具链中可达',
-    reviewBy: '2026-12-30',
-    expiredAction: '随 GHSA-7pqw-9j4j-h8q3 同批复查',
-    probe: 'extract-zip',
-  },
-  // 2026-10-23（审计轮 #4）：`GHSA-hp3w-g68c-fv3c`（sprintf-js）**已从本注册表移除**。
-  // 理由：该 advisory 于 2026-10-22 19:21 UTC 被 GitHub **撤回**
-  // （`withdrawn_at` 已置，理由=格式串精度异常属应用侧职责），Dependabot 侧亦已
-  // dismiss。保留一条"已失效的豁免"会让注册表与真实告警面漂移——这正是本机制
-  // 要消灭的形态。
-  // 历史处置（仍有效）：admin-api / executor-node / node-sdk 用 `argparse@2.0.1`
-  // override 消除了 js-yaml@3→argparse@1→sprintf-js 链；executor-desktop 残留
-  // 的 sprintf-js@1.1.3 属构建期工具链（electron-builder 下载 Electron 时可达），
-  // 因 advisory 撤回已无需登记。
+  // 2026-12-30 复查：`GHSA-7pqw-9j4j-h8q3` / `GHSA-jmr9-qjv8-65gv`（extract-zip，
+  // 原 admin-web devDep @lhci/cli@0.15.1 → @puppeteer/browsers → extract-zip@2.0.1）
+  // 已随 admin-web 升级 @lhci/cli 0.16.1 清偿：新依赖树不再含 @puppeteer/browsers /
+  // extract-zip，两条豁免已从注册表与 CI 单一事实源移除。
 ];
+
 
 /** 从 CI 的 npm-audit job 解析豁免 GHSA 与复查日期（单一事实源=CI 文件）。 */
 export function parseCiExemptions(ciText) {
