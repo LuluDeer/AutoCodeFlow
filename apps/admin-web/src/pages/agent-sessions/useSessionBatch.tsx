@@ -18,7 +18,7 @@ import type { TFunction } from 'i18next';
 import { agentApi, type AgentSession } from '../../api/agent';
 import { agentStatusLabel } from '../../utils/agent-label';
 import { getErrMsg } from '../../utils/error';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import { SessionBatchConfirmBody } from './SessionBatchBar';
 import {
@@ -239,7 +239,7 @@ export function useSessionBatch({
     }
   }, []);
 
-  const requestRun = useCallback((action: BatchAction, idsOverride?: string[]) => {
+  const requestRun = useCallback(async (action: BatchAction, idsOverride?: string[]) => {
     if (busyRef.current || confirmingRef.current) return;
     const ids = idsOverride ?? [...selectedRef.current];
     if (ids.length === 0) return;
@@ -255,7 +255,7 @@ export function useSessionBatch({
       reason: describeBatchSkipReason(reason, tRef.current),
     }));
     confirmingRef.current = true;
-    confirmModal.confirm({
+    const ok = await confirmDanger({
       title: action === 'cancel'
         ? tRef.current('agents.batch.confirmCancelTitle', { count: plan.eligible.length })
         : tRef.current('agents.batch.confirmResumeTitle', { count: plan.eligible.length }),
@@ -267,21 +267,21 @@ export function useSessionBatch({
           t={tRef.current}
         />
       ),
-      okText: action === 'cancel'
+      confirmText: action === 'cancel'
         ? tRef.current('agents.batch.confirmOkCancel', { count: plan.eligible.length })
         : tRef.current('agents.batch.confirmOkResume', { count: plan.eligible.length }),
       cancelText: tRef.current('agents.batch.confirmCancelBtn'),
-      okButtonProps: action === 'cancel' ? { danger: true } : undefined,
-      onOk: async () => {
-        try {
-          await execute(action, ids);
-        } finally {
-          confirmingRef.current = false;
-        }
-      },
-      onCancel: () => { confirmingRef.current = false; },
-      afterClose: () => { confirmingRef.current = false; },
+      danger: action === 'cancel',
     });
+    if (!ok) {
+      confirmingRef.current = false;
+      return;
+    }
+    try {
+      await execute(action, ids);
+    } finally {
+      confirmingRef.current = false;
+    }
   }, [execute]);
 
   const retryFailed = useCallback(() => {

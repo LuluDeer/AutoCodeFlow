@@ -20,7 +20,7 @@ import { Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）。
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { codeSourceSwitchLosses, type CodeSource } from './executor-mode';
 
 const { Text } = Typography;
@@ -40,7 +40,7 @@ export function useCodeSourceSwitchGuard(
       return;
     }
     // 只列真正有值的字段，点名到值——用户才能判断"这就是我要的那份配置"
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('taskForm.codeSource.switch.title'),
       content: (
         <div>
@@ -61,10 +61,10 @@ export function useCodeSourceSwitchGuard(
           </ul>
         </div>
       ),
-      okText: t('taskForm.codeSource.switch.ok'),
+      confirmText: t('taskForm.codeSource.switch.ok'),
       cancelText: t('taskForm.codeSource.switch.cancel'),
-      okButtonProps: { danger: true },
-      onOk: () => applySwitch(next),
+    }).then((ok) => {
+      if (ok) applySwitch(next);
     });
   };
 }

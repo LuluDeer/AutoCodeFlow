@@ -54,7 +54,6 @@ import { AGENT_APPROVAL_STATUS_COLOR, AGENT_SESSION_STATUS_COLOR } from '../util
 import { showApiError } from '../utils/error';
 // WEB-4：批准前的二次确认走 MODAL-01 出口（主题化/locale 化；JSX 形态的
 // `<Modal>` 仍用 antd 组件，两者并存是本仓既有写法，见 SopsPage.tsx:11/26）
-import { Modal as confirmModal } from '../utils/modal';
 import { confirmDanger } from '../utils/confirmDanger';
 // WEB-4：审批行的入参结构化视图（只读键值列表，长值可折叠）
 import ToolArgsView from '../components/ToolArgsView';
@@ -536,7 +535,7 @@ export default function AgentSessionsPage() {
       : `${pairs.join(t('agents.approval.confirmSep'))}${
         rest > 0 ? t('agents.approval.confirmMore', { count: rest }) : ''
       }`;
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('agents.approval.confirmTitle', { tool: a.toolName }),
       content: (
         <GrantConfirmBody
@@ -553,10 +552,12 @@ export default function AgentSessionsPage() {
           }}
         />
       ),
-      okText: t('agents.approval.confirmOk'),
+      confirmText: t('agents.approval.confirmOk'),
       cancelText: t('agents.approval.confirmCancel'),
-      // onOk 返回 Promise：antd 在等待期间给确认键转圈，避免连点发出两次 grant
-      onOk: () => decideApproval(a.approvalKey, 'grant', scope),
+      // 授权确认保留原非 danger 样式；决定走带单锁的 decideApproval。
+      danger: false,
+    }).then((ok) => {
+      if (ok) void decideApproval(a.approvalKey, 'grant', scope);
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 

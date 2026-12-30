@@ -30,6 +30,7 @@ import {
   EventSubscriptionDeadLetter,
 } from '../api/event-subscriptions';
 import { Modal as confirmModal } from '../utils/modal';
+import { message } from '../utils/toast';
 import { Form } from 'antd';
 import i18n from '../i18n';
 
@@ -156,6 +157,10 @@ async function confirmDialog(titleText: string) {
   expect(okBtn).toBeTruthy();
   await act(async () => {
     fireEvent.click(okBtn);
+    // confirmDanger 经 Promise<boolean> 单次 settle 后在微任务里继续副作用；
+    // 在 act 内排空微任务，避免上一用例的异步 toast 串到下一用例。
+    await Promise.resolve();
+    await Promise.resolve();
   });
 }
 
@@ -188,6 +193,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // 静态 antd holder 挂在 body、cleanup() 清不掉：跨用例残留的 message/modal
+  // 会污染 confirmDanger 之后的异步 toast 判据，显式清理（不削弱任何断言）。
+  message.destroy();
+  confirmModal.destroyAll?.();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
 });
 
 describe('FEAT-15 EventSubscriptionsSettings', () => {

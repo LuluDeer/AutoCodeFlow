@@ -21,7 +21,7 @@ import { Form,
 import { message } from '../utils/toast';
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 // MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { ThunderboltOutlined, ArrowLeftOutlined, SaveOutlined, ReloadOutlined } from '@ant-design/icons';
 // （APP-SELECT-01 的 Link/空态引导随应用选择器一起迁入 TaskFormBasicSection。）
 import { useNavigate, useSearchParams, useParams, useBlocker } from 'react-router-dom';
@@ -684,16 +684,11 @@ export default function TaskFormPage() {
     // 不阻断（服务端仍是权威，在线层本就"先下载后有"），但用 Modal.confirm 把
     // "提交即失败"显式化——避免用户忽略 warning 直接提交，到执行时才排障。
     if (fleetOfflineWillFail) {
-      const go = await new Promise<boolean>((resolve) => {
-        confirmModal.confirm({
-          title: t('taskForm.submit.offlineFleetConfirm.title'),
-          content: t('taskForm.submit.offlineFleetConfirm.content'),
-          okText: t('taskForm.submit.offlineFleetConfirm.ok'),
-          cancelText: t('taskForm.submit.offlineFleetConfirm.cancel'),
-          okButtonProps: { danger: true },
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
+      const go = await confirmDanger({
+        title: t('taskForm.submit.offlineFleetConfirm.title'),
+        content: t('taskForm.submit.offlineFleetConfirm.content'),
+        confirmText: t('taskForm.submit.offlineFleetConfirm.ok'),
+        cancelText: t('taskForm.submit.offlineFleetConfirm.cancel'),
       });
       if (!go) return;
     }

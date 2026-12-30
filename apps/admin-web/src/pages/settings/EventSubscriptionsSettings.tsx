@@ -16,8 +16,7 @@ import { Card,
   Skeleton,
   Tabs } from 'antd';
 import { message } from '../../utils/toast';
-// MODAL-01：命令式 Modal.* 从 utils/modal 取（吃暗色主题 + i18n locale）；<Modal> JSX 仍用 antd。
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import {
   PlusOutlined, BellOutlined, DeleteOutlined, ThunderboltOutlined,
   EditOutlined,
@@ -254,12 +253,15 @@ function DeadLetterSection({
   });
 
   const handleReplay = (subId: string, dl: EventSubscriptionDeadLetter) => {
-    confirmModal.confirm({
+    void confirmDanger({
       title: t('eventSub.deadLetter.replayConfirm'),
       content: t('eventSub.deadLetter.replayConfirmDesc'),
-      okText: t('eventSub.deadLetter.replay'),
+      confirmText: t('eventSub.deadLetter.replay'),
       cancelText: t('eventSub.cancel'),
-      onOk: async () => {
+      // 死信重放不是破坏性操作（沿原确认框无 danger 语义）。
+      danger: false,
+    }).then(async (ok) => {
+      if (!ok) return;
         setReplayingId(dl.id);
         // UI-15：Modal.confirm onOk 返回的 Promise 会被确认弹层 await，
         // rejection 需有终点（onError 已 toast，这里吞掉防 unhandled rejection）。
@@ -270,7 +272,6 @@ function DeadLetterSection({
         } finally {
           setReplayingId(null);
         }
-      },
     });
   };
 

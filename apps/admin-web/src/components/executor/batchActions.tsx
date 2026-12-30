@@ -180,14 +180,15 @@ export function confirmBatchReloadConfig(params: BatchConfirmParams): void {
     message.warning(t('batchAction.reloadPullOnly'));
     return;
   }
-  confirmModal.confirm({
+  void confirmDanger({
     title: t('batchAction.reloadConfirmTitle', { count: pushable.length }),
     content: skippedPull > 0
       ? `${t('batchAction.reloadConfirmContent')} ${t('batchAction.reloadSkipPull', { count: skippedPull })}`
       : t('batchAction.reloadConfirmContent'),
-    okText: t('batchAction.confirmPush'),
+    confirmText: t('batchAction.confirmPush'),
     cancelText: t('batchAction.cancel'),
-    onOk: async () => {
+  }).then(async (ok) => {
+    if (!ok) return;
       onStart?.();
       try {
         const summary = await runBatch(
@@ -203,7 +204,6 @@ export function confirmBatchReloadConfig(params: BatchConfirmParams): void {
       } finally {
         onSettle?.();
       }
-    },
   });
 }
 

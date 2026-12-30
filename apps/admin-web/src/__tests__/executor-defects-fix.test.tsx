@@ -194,8 +194,10 @@ describe('#2 批量热更 queued 与单机同口径', () => {
     });
     await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
     await confirmSpy.mock.calls[0][0].onOk!();
-    expect(executorsApi.reloadConfig).toHaveBeenCalledTimes(2);
-    expect(okSpy).toHaveBeenCalledWith('execList.batchReloadQueued:{"queued":1,"pushed":1,"total":2}');
+    await waitFor(() => expect(executorsApi.reloadConfig).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(okSpy).toHaveBeenCalledWith('execList.batchReloadQueued:{"queued":1,"pushed":1,"total":2}'),
+    );
   });
 });
 

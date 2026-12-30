@@ -78,12 +78,14 @@ describe('执行器批量操作：部分失败收敛选中集到失败台', () =
     await spy.mock.calls[0][0].onOk!();
 
     // 反证：旧实现 onDone() 无参；父级清空全部选中 ⇒ 失败台无法重试。
-    expect(onDone).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(onDone.mock.calls[0][0]).toEqual(['b']);
     expect(onDone.mock.calls[0][0]).not.toEqual(['a', 'b', 'c']);
     // 明细展示不被破坏：失败台 appName + error 仍逐台 toast
-    expect(errSpy).toHaveBeenCalledWith(
-      expect.stringContaining('app-b'),
+    await waitFor(() =>
+      expect(errSpy).toHaveBeenCalledWith(
+        expect.stringContaining('app-b'),
+      ),
     );
   });
 
@@ -143,7 +145,7 @@ describe('执行器批量操作：部分失败收敛选中集到失败台', () =
     await waitFor(() => expect(spy).toHaveBeenCalled());
     await spy.mock.calls[0][0].onOk!();
 
-    expect(onDone).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(onDone.mock.calls[0][0]).toEqual([]);
   });
 });

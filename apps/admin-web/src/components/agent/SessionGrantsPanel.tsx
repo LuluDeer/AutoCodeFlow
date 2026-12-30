@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
 import { showApiError } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 
 const { Text, Paragraph } = Typography;
@@ -214,7 +214,7 @@ export default function SessionGrantsPanel({
 
   const askRevoke = (grant: AgentSessionGrant): void => {
     revokeReasonRef.current = '';
-    Modal.confirm({
+    void confirmDanger({
       title: t('agents.grants.revokeTitle'),
       content: (
         <div>
@@ -222,10 +222,10 @@ export default function SessionGrantsPanel({
           <RevokeReasonField reasonRef={revokeReasonRef} />
         </div>
       ),
-      okText: t('common.confirm'),
+      confirmText: t('common.confirm'),
       cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      onOk: () => handleRevoke(grant, revokeReasonRef.current.trim() || undefined),
+    }).then((ok) => {
+      if (ok) void handleRevoke(grant, revokeReasonRef.current.trim() || undefined);
     });
   };
 
@@ -268,7 +268,7 @@ export default function SessionGrantsPanel({
 
   const askRevokeStale = (): void => {
     revokeStaleReasonRef.current = '';
-    Modal.confirm({
+    void confirmDanger({
       title: t('agents.grants.revokeStaleConfirmTitle'),
       content: (
         <div>
@@ -276,10 +276,10 @@ export default function SessionGrantsPanel({
           <RevokeReasonField reasonRef={revokeStaleReasonRef} />
         </div>
       ),
-      okText: t('agents.grants.revokeStaleOk'),
+      confirmText: t('agents.grants.revokeStaleOk'),
       cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      onOk: () => handleRevokeStale(revokeStaleReasonRef.current.trim() || undefined),
+    }).then((ok) => {
+      if (ok) void handleRevokeStale(revokeStaleReasonRef.current.trim() || undefined);
     });
   };
 
