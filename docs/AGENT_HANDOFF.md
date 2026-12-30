@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 73 探针口径修复 / e2e 补测四分支 / size-caps 首次拆存量）
+
+- **编排**：R86 收口后 lead 立 Round 87（A1 probe 口径 / A2 e2e 补测 / A3 size-caps，三路并行）；A2 首轮只完成只读调研，lead 用 send_message 拉回实现后交付；lead 自跑 ui-audit-selftest、e2e r87-a2、size-caps 与 web 回归后分 3 个提交（85a7f7c7c / a18fcce68 / dcaed689c）。
+- **A1 probe 口径修复**（`scripts/ui-audit/probe.mjs` + `probe.selftest.mjs`）：12a `isEdgeAlignedH` 改集合判定（flex-start|start|flex-end|end|baseline|flow-start|flow-end）；14 flex 子项 `flexShrink===0` 跳过；selftest 补正样本（`#bug-misalign-grid-offset`、`#bug-flex-squeeze-child`）与负样本（`#clean-shrink-zero`、grid align-items:flex-end 4 格底部对齐 0 命中）；关掉任一分支 Negative control 报 1 warn FAIL EXIT=2；`make ui-audit-selftest` PASS 25/25 detectors hit / Negative 0/0/0；desktop EXTENDED+INTERACTIONS 102 例 102 clean 0 err 0 warn（修前 config-sections flex-squeeze ×4）；默认全量 204 例 0 err 0 warn EXIT 0。
+- **A2 e2e 补测**（新 `apps/admin-api/test/r87-a2.e2e-spec.ts`，4 例，级别 3）：onboarding 成功（有效令牌+种子能力 key→201、pendingGrants、employee/employee_version 行）；读游标并发 `Promise.all[POST5,POST7]`→最终 lastReadSeq=7、unread=3、DB 行 7，再 POST3 仍 7；交付可见性（无关系 404 STATUS_NOT_FOUND、employee_grant(OTHER,user,active)→200 sent 群消息+1、from_user_id OWNER→200 duplicated）；群聊唤醒（employee 成员 listen_mode=active → wakeMemberKeys 含 employee:<id>、回帖 reply_to_message_id=原消息、sender_type=employee、content 含离线兜底）；两处 mutation 反证（GREATEST→EXCLUDED、pendingGrants→[]）；1 suite/4 passed/3.504s。
+- **A3 size-caps 盘点与拆分**（11 文件，5 改 + 6 新；未改 source-size-baseline.json、未加 ALLOW）：WorkbenchSessionRail 抽 buildRailOverlayHandles、EmployeeDutyPage 抽 employee-duty-columns.tsx、InboxPage 抽 inbox-page-helpers.ts + inbox/InboxRejectModal.tsx、api/inbox.ts 抽 inbox-helpers.ts（re-export 保持调用方）、PendingApprovalTable 抽 PendingApprovalExpandedRow.tsx + pending-approval-selection.ts；违规 972→967（941 ALLOW + 非豁免 16→11）；剩余 11 条（SopsPage 1096>1001、AppDeploymentPage 1152>919、task.service 3268>3208、task.controller 1514>1491、executor.service 5109>5058、executor.controller 1404>1323、application.service 1392>1309、app-deployment.service 2269>2186、application.controller.spec 1194>1140、app-deployment.service.spec 2776>2762、application.controller 959>900）留给 Round 88。
+- **lead 复核**：`make ui-audit-selftest` PASS；`npm run test:e2e -- r87-a2` → 1 suite / 4 tests / 3.491s；`node scripts/check-size-caps.mjs` 967 条 · EXIT=1（存量基线红）；admin-web tsc 0；`npm run lint:i18n` EXIT 0；vitest（inbox/approval-center/employee-duty/workbench 过滤）122 files / 1170 passed。
+- **未覆盖 / 后续**：未跑真浏览器 / 真 Electron 端到端；size-caps 仍有 11 条非豁免 + 941 ALLOW；A2 未覆盖：真 JWT（x-test-user 桩）、onboarding 仅成功主路径、并发仅两路、grant 只测 from_employee、唤醒只测 active 普通消息、多 employee 同时唤醒。**Round 88 已派发**：B1/B2/B3 size-caps 剩余 11 条分三组清零、B4 参考库对照（工作台信息架构）。leak-check 本轮 11 行命中全是 `colorCache`/`colorCanvasCtx` 含子串 orca 的误报。
+
 ## 本次交接（2026-12-30 · Wave 72 真栈 e2e：真 PG 迁移 / 真 Nest HTTP 四端点 / 极端残留清理）
 
 - **编排**：R85 收口后 lead 立 Round 86（V1 真 PG 迁移 e2e / V2 真 Nest HTTP e2e / V3 极端口径残留，三路并行）；V2 首轮只完成只读调研，lead 用 send_message 拉回实现后交付；lead 自跑 e2e 与定向窄屏 audit 后分 2 个提交（a3ff26060 / e9a6c8f05）。
