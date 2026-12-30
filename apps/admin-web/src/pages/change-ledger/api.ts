@@ -47,6 +47,17 @@ export interface LedgerListParams {
   pageSize?: number;
 }
 
+/** 409 `CHANGE_LEDGER_STATE_DIVERGED` 的安全元数据（仅版本/时间/标识，不含正文）。 */
+export interface ChangeLedgerDriftParams {
+  ledgerId?: string;
+  assetId?: string;
+  currentAssetVersion?: number | null;
+  targetAssetVersion?: number | null;
+  currentLedgerVersion?: number | null;
+  currentUpdatedAt?: string | null;
+  currentRolledBackAt?: string | null;
+}
+
 export const changeLedgerApi = {
   /** 分页列表（非管理员不可见系统配置类条目，后端收口）。 */
   list: (params: LedgerListParams) =>

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Input, Modal, Typography } from 'antd';
-import { changeLedgerApi, type LedgerEntry } from './api';
+import { changeLedgerApi, type ChangeLedgerDriftParams, type LedgerEntry } from './api';
 import { resolveRollbackTarget } from './rollbackTarget';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
@@ -13,6 +13,45 @@ interface RollbackModalProps {
   onSubmitted: () => void;
   /** 冲突后显式重载最新数据的回调；未传时复用生产调用方的列表刷新 onSubmitted。 */
   onReloadLatest?: () => void;
+}
+
+/** 从错误响应读取 409 漂移参数；结构异常时回退 null（不臆造版本）。 */
+function readDriftParams(err: unknown): ChangeLedgerDriftParams | null {
+  const params = (err as { response?: { data?: { params?: unknown } } })?.response?.data?.params;
+  if (!params || typeof params !== 'object') return null;
+  const raw = params as Record<string, unknown>;
+  const num = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const str = (v: unknown): string | null =>
+    typeof v === 'string' && v.trim() ? v : null;
+  return {
+    ledgerId: str(raw.ledgerId) ?? undefined,
+    assetId: str(raw.assetId) ?? undefined,
+    currentAssetVersion: num(raw.currentAssetVersion),
+    targetAssetVersion: num(raw.targetAssetVersion),
+    currentLedgerVersion: num(raw.currentLedgerVersion),
+    currentUpdatedAt: str(raw.currentUpdatedAt),
+    currentRolledBackAt: str(raw.currentRolledBackAt),
+  };
+}
+
+function hasDriftVersion(drift: ChangeLedgerDriftParams | null): boolean {
+  return Boolean(
+    drift &&
+      (typeof drift.currentAssetVersion === 'number' ||
+        typeof drift.targetAssetVersion === 'number' ||
+        typeof drift.currentLedgerVersion === 'number')
+  );
+}
+
+function formatVersion(value: number | null | undefined, unknown: string): string {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? `v${value}`
+    : unknown;
+}
+
+function formatTime(value: string | null | undefined, unknown: string): string {
+  return typeof value === 'string' && value.trim() ? value : unknown;
 }
 
 /**
@@ -28,9 +67,11 @@ export default function RollbackModal({
   onReloadLatest,
 }: RollbackModalProps) {
   const { t } = useTranslation();
+  const unknownText = t('changeLedger.modal.divergedUnknown');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [diverged, setDiverged] = useState(false);
+  const [drift, setDrift] = useState<ChangeLedgerDriftParams | null>(null);
+  const diverged = drift !== null;
   // 单飞锁：同一弹窗一次只允许一个在途回滚（连点/程序化重复触发只发一次请求）。
   const inFlightRef = useRef(false);
   const target = resolveRollbackTarget(entry);
@@ -38,7 +79,7 @@ export default function RollbackModal({
   const handleClose = () => {
     if (submitting) return;
     setReason('');
-    setDiverged(false);
+    setDrift(null);
     onClose();
   };
 
@@ -66,7 +107,8 @@ export default function RollbackModal({
         (err as { response?: { data?: { errorCode?: string } } })?.response?.data
           ?.errorCode;
       if (errorCode === 'CHANGE_LEDGER_STATE_DIVERGED') {
-        setDiverged(true);
+        // 没有 params 的旧后端 / 直接调用方仍进入冲突态，走既有兜底文案。
+        setDrift(readDriftParams(err) ?? {});
       } else {
         showApiError(err);
       }
@@ -113,10 +155,20 @@ export default function RollbackModal({
           role="alert"
           style={{ marginBottom: 12 }}
           title={t('changeLedger.modal.diverged')}
-          description={t('changeLedger.modal.divergedSummary', {
-            id: entry?.id ?? '',
-            assetId: entry?.assetId ?? '',
-          })}
+          description={
+            hasDriftVersion(drift)
+              ? t('changeLedger.modal.divergedDetail', {
+                  currentVersion: formatVersion(drift?.currentAssetVersion, unknownText),
+                  targetVersion: formatVersion(drift?.targetAssetVersion, unknownText),
+                  ledgerVersion: formatVersion(drift?.currentLedgerVersion, unknownText),
+                  updatedAt: formatTime(drift?.currentUpdatedAt, unknownText),
+                  rolledBackAt: formatTime(drift?.currentRolledBackAt, unknownText),
+                })
+              : t('changeLedger.modal.divergedSummary', {
+                  id: entry?.id ?? '',
+                  assetId: entry?.assetId ?? '',
+                })
+          }
           action={(
             <Button
               size="small"

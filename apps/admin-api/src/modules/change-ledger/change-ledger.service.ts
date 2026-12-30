@@ -214,7 +214,14 @@ export class ChangeLedgerService {
     const diverged =
       diffSnapshots(original.afterSnapshot, currentSnapshot).length > 0;
     if (diverged && !dto.allowDiverged) {
-      throw new AppError("CHANGE_LEDGER_STATE_DIVERGED");
+      const latestLedger = await this.repo.findOne({
+        where: { assetType: original.assetType, assetId: original.assetId },
+        order: { assetVersion: "DESC" },
+      });
+      throw new AppError(
+        "CHANGE_LEDGER_STATE_DIVERGED",
+        this.buildDivergedParams(original, currentSnapshot, latestLedger),
+      );
     }
 
     // 原子抢占：事务内条件更新置 `rolledBackAt`；affected=0 说明并发请求已抢先。
@@ -323,6 +330,36 @@ export class ChangeLedgerService {
   }
 
   // ─────────────────────────── 内部工具 ───────────────────────────
+
+  /**
+   * 409 漂移冲突的安全参数：只含元数据（版本/时间/标识），
+   * 绝不含资产正文、配置值、diff 或回滚原因，避免经错误载荷泄露凭据。
+   */
+  private buildDivergedParams(
+    original: ChangeLedgerEntry,
+    currentSnapshot: Record<string, unknown>,
+    latestLedger: ChangeLedgerEntry | null,
+  ): Record<string, unknown> {
+    const finiteNumber = (value: unknown): number | null =>
+      typeof value === "number" && Number.isFinite(value) ? value : null;
+    const isoString = (value: unknown): string | null => {
+      if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value.toISOString();
+      }
+      return typeof value === "string" && value.trim() ? value : null;
+    };
+    return {
+      ledgerId: original.id,
+      assetId: original.assetId,
+      currentAssetVersion: finiteNumber(currentSnapshot.version),
+      targetAssetVersion: finiteNumber(original.beforeSnapshot?.version),
+      currentLedgerVersion: finiteNumber(latestLedger?.assetVersion),
+      currentUpdatedAt:
+        isoString(currentSnapshot.updatedAt) ??
+        isoString(latestLedger?.createdAt),
+      currentRolledBackAt: isoString(latestLedger?.rolledBackAt),
+    };
+  }
 
   private assertConfigReadable(actor: AuthUser, assetType: string): void {
     if (assetType === SYSTEM_CONFIG && actor.role !== UserRole.ADMIN) {

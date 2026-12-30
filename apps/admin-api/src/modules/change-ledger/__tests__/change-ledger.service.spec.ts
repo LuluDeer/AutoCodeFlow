@@ -216,18 +216,78 @@ describe("ChangeLedgerService 回滚守卫分支", () => {
     });
   });
 
-  it("资产已漂移且未显式放行 → state_diverged", async () => {
+  it("资产已漂移且未显式放行 → 409 带安全元数据且不写任何账本条目", async () => {
     const entry = makeEntry();
     const diverged = {
       title: "后续改动标题",
       content: "后续正文",
       folder: "",
       tags: ["z"],
+      version: 6,
     };
-    const { svc } = makeService([entry], diverged);
-    await expect(svc.rollback(admin, entry.id, {})).rejects.toMatchObject({
+    const { svc, repo, ds } = makeService([entry], diverged);
+    let caught: unknown;
+    try {
+      await svc.rollback(admin, entry.id, {});
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      errorCode: "CHANGE_LEDGER_STATE_DIVERGED",
+      params: expect.objectContaining({
+        ledgerId: entry.id,
+        assetId: entry.assetId,
+        currentAssetVersion: 6,
+        targetAssetVersion: null,
+        currentLedgerVersion: 1,
+        currentUpdatedAt: entry.createdAt.toISOString(),
+        currentRolledBackAt: null,
+      }),
+    });
+    // 409 不得泄露任何资产正文 / 配置值 / 原因。
+    const serialized = JSON.stringify((caught as AppError).params);
+    for (const secret of ["后续改动标题", "后续正文", "原标题", "原正文"]) {
+      expect(serialized).not.toContain(secret);
+    }
+    // 漂移拒绝路径没有任何写操作。
+    expect(repo.state).toHaveLength(1);
+    expect(repo.insert).not.toHaveBeenCalled();
+    expect(ds.transaction).not.toHaveBeenCalled();
+  });
+
+  it("系统配置漂移 → 409 只带版本/时间元数据，不含配置值", async () => {
+    const entry = makeEntry({
+      assetType: "system_config",
+      assetId: "ui.featureFlag",
+      beforeSnapshot: { key: "ui.featureFlag", value: "old-value" },
+      afterSnapshot: { key: "ui.featureFlag", value: "stale-value" },
+    });
+    const diverged = { key: "ui.featureFlag", value: "current-secret-value" };
+    const { svc, repo, ds } = makeService([entry], diverged);
+    let caught: unknown;
+    try {
+      await svc.rollback(admin, entry.id, {});
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
       errorCode: "CHANGE_LEDGER_STATE_DIVERGED",
     });
+    const params = (caught as AppError).params ?? {};
+    expect(params).toMatchObject({
+      ledgerId: entry.id,
+      assetId: "ui.featureFlag",
+      currentAssetVersion: null,
+      targetAssetVersion: null,
+      currentLedgerVersion: 1,
+    });
+    const serialized = JSON.stringify(params);
+    for (const secret of ["old-value", "stale-value", "current-secret-value"]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(repo.state).toHaveLength(1);
+    expect(repo.insert).not.toHaveBeenCalled();
+    expect(ds.transaction).not.toHaveBeenCalled();
   });
 
   it("不支持的资产类型 → unsupported_asset", async () => {
@@ -358,18 +418,21 @@ describe("ChangeLedgerService 回滚幂等（R93 钉死）", () => {
   it("回滚执行失败 → 释放抢占标记（补偿）并抛 rollback_failed；随后重试可成功", async () => {
     const entry = makeEntry();
     const { svc, repo, ds } = makeService([entry], entry.afterSnapshot);
-    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder = () => ({
-      update: () => ({
-        set: () => ({
-          where: () => ({
-            execute: async () => {
-              throw new Error("boom");
-            },
+    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder =
+      () => ({
+        update: () => ({
+          set: () => ({
+            where: () => ({
+              execute: async () => {
+                throw new Error("boom");
+              },
+            }),
           }),
         }),
-      }),
-    });
-    const err = await svc.rollback(admin, entry.id, {}).catch((e: unknown) => e);
+      });
+    const err = await svc
+      .rollback(admin, entry.id, {})
+      .catch((e: unknown) => e);
     expect((err as { errorCode?: string }).errorCode).toBe(
       "CHANGE_LEDGER_ROLLBACK_FAILED",
     );
@@ -379,16 +442,16 @@ describe("ChangeLedgerService 回滚幂等（R93 钉死）", () => {
       { rolledBackAt: null },
     );
     // 补偿后重试（同一条目）可成功
-    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder = () => ({
-      update: () => ({
-        set: () => ({
-          where: () => ({ execute: async () => ({ affected: 1 }) }),
+    (ds as unknown as { createQueryBuilder: unknown }).createQueryBuilder =
+      () => ({
+        update: () => ({
+          set: () => ({
+            where: () => ({ execute: async () => ({ affected: 1 }) }),
+          }),
         }),
-      }),
-    });
+      });
     const rb = await svc.rollback(admin, entry.id, { reason: "retry" });
     expect(rb.action).toBe("rollback");
     expect(repo.state).toHaveLength(2);
   });
 });
-

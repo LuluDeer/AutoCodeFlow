@@ -48,6 +48,9 @@ export default {
   'changeLedger.modal.divergedConfirm': '确认覆盖并回滚',
   'changeLedger.modal.divergedSummary':
     '当前账本条目 {{id}}（资产 {{assetId}}）已有后续修改；后端未返回当前版本或差异摘要。',
+  'changeLedger.modal.divergedUnknown': '未知',
+  'changeLedger.modal.divergedDetail':
+    '当前版本 {{currentVersion}}，将回滚到目标版本 {{targetVersion}}（账本版本 {{ledgerVersion}}）；最近变更 {{updatedAt}}，最近回滚 {{rolledBackAt}}。仅展示元数据，不含资产正文。',
   'changeLedger.modal.reloadLatest': '重载最新',
 
   'changeLedger.rollback.success': '回滚成功',

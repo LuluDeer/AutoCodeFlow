@@ -48,6 +48,9 @@ export default {
   'changeLedger.modal.divergedConfirm': 'Overwrite and Roll Back',
   'changeLedger.modal.divergedSummary':
     'Ledger entry {{id}} (asset {{assetId}}) has later modifications; the server did not return a current version or diff summary.',
+  'changeLedger.modal.divergedUnknown': 'unknown',
+  'changeLedger.modal.divergedDetail':
+    'Current version {{currentVersion}}, target rollback version {{targetVersion}} (ledger version {{ledgerVersion}}); last change {{updatedAt}}, last rollback {{rolledBackAt}}. Metadata only; no asset body.',
   'changeLedger.modal.reloadLatest': 'Reload Latest',
 
   'changeLedger.rollback.success': 'Rollback succeeded',
