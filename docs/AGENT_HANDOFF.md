@@ -1,3 +1,23 @@
+## 本次交接（2026-12-30 · Wave 94 · R108 永久删除防误触 / 三态未保存守卫 / 表单校验无障碍 / R107 全量回归）
+
+- **编排**：R107 收口后 lead 立 Round 108（V1–V4 并行）；三批提交 `ff2a0bb6d`（V1）、`2bf34811c`（V2）、`2cf9abd16`（V3）；V4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `2cf9abd16`。
+
+- **V1 永久删除防误触（7 文件，`ff2a0bb6d`，级别 2 jsdom + 真 antd DOM）**：`utils/confirmDanger.ts` 与 `utils/dangerPopconfirm.ts` 增 opt-in `noDefaultButton?: boolean`（默认 false 语义不变；true 时无默认焦点、Enter 不触发确认，须显式点击）。confirmDanger 用 antd `autoFocusButton:null` + 捕获态 Enter 守卫（settle 即摘除）；dangerPopconfirm 用 `data-no-default-button` + ok/cancel `autoFocus:false` + container 捕获态 Enter 守卫（cleanup 摘除）。迁 3 处最高风险永久删除（ApplicationListPage、UserManagementPage 删用户、ApiKeysSettings 永久删 Key）。红（回退两 helper）3 failed/4 passed → 还原 7 passed；相邻 20 files/133 passed；压缩 ApplicationListPage if 块守 size-caps；本片 tsc/eslint/lint:i18n（9576 键）/size-caps/leak-check 全绿。
+
+- **V2 三态未保存离开守卫（10 文件，`2bf34811c`，lead 批准上限 8→10）**：**事实核查纠正 brief 前提**——`TaskFormPage.tsx:194` 已有 `useBlocker(dirtyRef||glueDirtyRef)`（GLUE-DIRTY-01）、`TaskDetailPage.tsx:330` 已有 `TaskDetailUnsavedGuard` + beforeunload，**未重造 useBlocker**。真实缺口是二态弹窗缺「保存并离开」与 `assertUnchanged` → 新 `utils/unsavedDialogGuard.ts`（冻结快照、三态决议、assertUnchanged fail-closed、单飞锁）+ 11 例单测；`TaskDetailUnsavedGuard.tsx` 三态弹窗；`GlueEditor.tsx` 暴露 `saveHandleRef`（`handleSave` 返回 `Promise<boolean>`）；新 `useGlueUnsavedGuard.tsx` 接线（抽自 TaskDetailPage 以守 size-caps 基线）；`taskDetail.{zh,en}.ts` +2 键；新 6 例真 antd DOM 测；既有 `task-detail-glue-unsaved.test.tsx` 选择器锚定 `^离\s*开$` 消歧（断言不变）。保存失败或并发编辑 `assertUnchanged` 失败一律不保存、不离开、刷新快照要求再次确认；保存成功清脏后离开不再拦截。红（回退 TaskDetailUnsavedGuard）5 failed/1 passed → 还原 6 passed；8 files/38 passed；web tsc 0、lint:i18n 0（9576↔12042）、size-caps 非豁免 0、official build EXIT 0。
+
+- **V3 表单校验无障碍契约（3 文件，`2cf9abd16`）**：新 `utils/formValidationA11y.ts` + 4 例真 antd DOM 测 + `TaskFormPage.tsx` +3 行接入。以 antd `.ant-form-item-has-error` + 非空 `.ant-form-item-explain-error` 为权威，绑定 `aria-invalid=true` 与 `aria-describedby`（指错误文本稳定 id），保留控件既有 describedby token，错误清除只撤销本契约写入 id；`MutationObserver` 同步 + 幂等聚焦首错控件；不改 validator 判据。红（回退 TaskFormPage）1 failed/3 passed → 还原 4 passed；自修两处真实问题（观察 aria-describedby 反馈循环→仅观察 class；antd 清除动画期残留空错误节点→has-error+非空文案为准）；回归 4 files/70 passed；web tsc 0、lint:i18n 0、eslint 0、leak-check 0、本片 size-caps 0。
+
+- **V4 R107 全量回归验收（级别 4，0 源码改动）**：web/api build 0、`check-real-e2e-preflight.mjs` OK（3133 inputs ≤ dist/main.js、403/403 迁移编译）；selftest 25/25；默认 216/0/0 info=372、narrow 108/0/0 info=100、extended 482/0/0 info=900、SCROLL_SWEEP 216/0/0 info=372，每口径 diff 新增/上升 0、基线未重签；真栈 Playwright **7 passed (37.5s)**，api=154 pageErrors=0 consoleErrors=1（既有窄豁免 `GET /api/tasks/t-1001→400`）；隔离库 `autoflow_ux_e2e_r108_v4` 已 DROP、3107/5179 无残留。
+
+- **lead 全量 R6**：web tsc 0；vitest r108-v1 + r108-v2 + TaskDetailUnsavedGuard + unsavedDialogGuard + unsaved-guard + r108-v3 **6 files/37 passed**；lint:i18n 0；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；`check-docs` 10/10；ref-leak-check 0；工作树干净。
+
+- **不变量与发布前置**：F-41 HTTP 500 不重试（幂等 GET 仅 429/502/503/504 有界重试 + 顶层 reject 形态）、R100-N4 顶层 reject 形态、R99-M1 first-restore 不弹恢复告警条、确认 helper 单次 settle、`WorkbenchShell` 改动必须跑 `vitest run workbench` 宽口径、滚动锚点/页签持久化查询变化 fail-closed、真栈 e2e 前置 `npm run build` + preflight。Playwright 环境坑：① 必须从 `apps/admin-web` cwd 跑 `npx playwright test`（仓库根会混用两份 @playwright/test）；② 隔离库用 `UX_E2E_DB_NAME` + `node pg` 建/删（本机无 psql/createdb）、`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 INITIAL_ADMIN_PASSWORD。
+
+- **未覆盖 / 下轮候选**：V1/V2/V3 未跑真浏览器/ui-audit/真栈 e2e，noDefaultButton 仅 3 处、formValidationA11y 仅 1 页（另 16 个 useForm 未接）、TaskFormPage 二态弹窗未改；V4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。下轮 R109 W1–W4 见 `artifacts/autonomy/R109/brief.md`。
+
+---
+
 ## 本次交接（2026-12-30 · Wave 93 · R107 滚动锚点扩面 / 行键盘扩面 / Popconfirm 第四批 / 表单校验对照）
 
 - **编排**：R106 收口后 lead 立 Round 107（U1–U4 并行）；三批提交 `053ebd165`（U1）、`4bc7e4009`（U2）、`a2faac8af`（U3）；U4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `a2faac8af`。

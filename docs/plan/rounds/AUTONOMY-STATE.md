@@ -1,6 +1,6 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R107 / Wave 93 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R108 / Wave 94 收口 · 交接版 · ≤50 行）
 
-**基线**：a2faac8af（develop）· 代码工作树干净 · 未 push · R79–R107 累计 126 个提交（自 df5772ebd 起）。
+**基线**：2cf9abd16（develop）· 代码工作树干净 · 未 push · R79–R108 累计 132 个提交（自 df5772ebd 起）。
 
 ## Round 79–107（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
@@ -32,17 +32,18 @@
 - R105 Wave 91：滚动锚点接 EmployeeListPage（查询变化 fail-closed）· `list-selection.ts` Shift/across/混选收窄纯模型 · `WorkbenchTabStrip` aria-orientation+typeahead+焦点来源（workbench 110/986）· 剩余 8 处 Modal.confirm（23→16）。
 - R106 Wave 92：`list-selection.ts` 接 TaskListPage（Shift/additive/across 全选筛选集）· 表格行键盘导航 · 删除后焦点就近回落模型接 EmployeeListPage · 五口径全 0/0 + 真栈 7 passed（39.5s）。
 - R107 Wave 93：滚动锚点接 TaskListPage（+3/−1 行保留 T1/T2）· 行键盘导航扩到 EmployeeListPage（未加 checkbox 保持几何）· Popconfirm 第四批 14 处（116→102，调用点 37→51）· 表单校验/脏态对照（17 范式）。
-- R107 lead R6：web tsc 0；vitest 5 files/41 passed；lint:i18n 0（9574↔12040）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
-- PLAN-CLAIMS 压缩迁移 Wave 92 行（原文逐字归档）并加 Wave 93 后 183904B；AGENT_HANDOFF 新增 Wave 93 段后 136561B / 355 行。
+- R108 Wave 94：confirmDanger/dangerPopconfirm opt-in noDefaultButton（Enter 不删）迁 3 处永久删除 · **V2 纠正 brief 前提（已有 useBlocker，不重造）并补三态「保存并离开」+assertUnchanged fail-closed** · 共享 formValidationA11y 接 TaskFormPage · 五口径全 0/0 + 真栈 7 passed (37.5s)。
+- R108 lead R6：web tsc 0；vitest 6 files/37 passed；lint:i18n 0（9576↔12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
+- PLAN-CLAIMS 压缩迁移 Wave 93 行（2139B→370B，原文逐字归档）并加 Wave 94 后 183292B；AGENT_HANDOFF 新增 Wave 94 段后 142010B / 375 行。
 ## 未结项（如实）
 - **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- U1 仅 TaskListPage、滚动监听未节流、排序表头未接；U2 级别 2 jsdom+定向几何，移动端卡片列表未接、指针来源 onMouseDown；U3 余 102 处 Popconfirm；U4 级别 1 静态；余 16 处 Modal.confirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真机点击/真 Electron/其余 20+ real-stack/CI 复现未做。
-## 下轮第一步（Round 108 · 已立项 V1–V4）
+- V1 仅 3 处永久删除接 noDefaultButton；V2 仅详情页接三态（TaskFormPage 二态未改），级别 2 未跑真浏览器/真栈 e2e；V3 仅接 TaskFormPage 一页（另 16 个 useForm 未接）；V4 真机点击/真 Electron/其余 20+ real-stack/CI 复现未做；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+## 下轮第一步（Round 109 · 已立项 W1–W4）
 | 片 | 目标 |
 |---|---|
-| V1 | 永久删除防误触：`confirmDanger`/`dangerPopconfirm` 增 opt-in `noDefaultButton`（Enter 不触发确认，须显式点击或输入目标名），接 2–3 处最高风险永久删除；不改既有默认语义 |
-| V2 | `useUnsavedDialogGuard` + `useBlocker` 接线：GlueEditor `onDirtyChange` 路由离开拦截，保持 R102-P2 `assertUnchanged` fail-closed 语义 |
-| V3 | 表单校验无障碍契约：共享 helper（`aria-invalid` + `aria-describedby` + 首错聚焦/播报）接 1 个高频表单，不削弱既有校验规则 |
-| V4 | R107 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归，有真缺陷则修或 hand_back |
+| W1 | `noDefaultButton` 扩到 ≥8 处其余「不可撤销/永久删除」确认调用点，红→绿 + 守卫 |
+| W2 | `formValidationA11y` 扩到 ≥3 个高频表单（保留既有 validator 与控件 describedby token），红→绿 + 回归 |
+| W3 | 三态未保存守卫扩到 `TaskFormPage`（保留 GLUE-DIRTY-01 useBlocker 与 `assertUnchanged` fail-closed），红→绿 + 回归 |
+| W4 | 参考库对照（只读，新主题）：后台任务进度/可观测性与用户可见的错误恢复反馈 → `opensource/notes/r109-task-progress-observability.md` + 切片候选 |
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
