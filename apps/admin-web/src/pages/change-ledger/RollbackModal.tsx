@@ -15,9 +15,28 @@ interface RollbackModalProps {
   onReloadLatest?: () => void;
 }
 
+interface DriftErrorBody {
+  errorCode?: unknown;
+  params?: unknown;
+}
+
+/**
+ * 读取 409 错误体：共享 api/client.ts 的响应错误拦截器 reject 的是
+ * `err.response?.data || err`（即顶层 `{code,errorCode,params}`），同时保留
+ * 原始 axios error 的 `err.response.data` 兜底，兼容直接调用 axios 的场景。
+ */
+function readErrorBody(err: unknown): DriftErrorBody | null {
+  const direct = err as DriftErrorBody | null;
+  if (direct && typeof direct === 'object' && ('errorCode' in direct || 'params' in direct)) {
+    return direct;
+  }
+  const nested = (err as { response?: { data?: DriftErrorBody } })?.response?.data;
+  return nested && typeof nested === 'object' ? nested : null;
+}
+
 /** 从错误响应读取 409 漂移参数；结构异常时回退 null（不臆造版本）。 */
 function readDriftParams(err: unknown): ChangeLedgerDriftParams | null {
-  const params = (err as { response?: { data?: { params?: unknown } } })?.response?.data?.params;
+  const params = readErrorBody(err)?.params;
   if (!params || typeof params !== 'object') return null;
   const raw = params as Record<string, unknown>;
   const num = (v: unknown): number | null =>
@@ -103,9 +122,7 @@ export default function RollbackModal({
       onSubmitted();
       handleClose();
     } catch (err) {
-      const errorCode =
-        (err as { response?: { data?: { errorCode?: string } } })?.response?.data
-          ?.errorCode;
+      const errorCode = readErrorBody(err)?.errorCode;
       if (errorCode === 'CHANGE_LEDGER_STATE_DIVERGED') {
         // 没有 params 的旧后端 / 直接调用方仍进入冲突态，走既有兜底文案。
         setDrift(readDriftParams(err) ?? {});

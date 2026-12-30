@@ -365,3 +365,131 @@ test.describe('UX browser-real R96 user paths', () => {
     await page.keyboard.press('Escape');
   });
 });
+
+/**
+ * R100-N4：真栈 409 漂移冲突反馈（级别 4）。
+ * 真 PG 下对同一 KB 文档做 v1 create + v2/v3 patch，使 v2 账本条目与当前实时快照漂移；
+ * 在 UI 对该条目点回滚，断言 409 安全元数据摘要（当前版本 vs 目标版本）与「重载最新」动作，
+ * 且该 409 不写任何账本条目。
+ */
+test.describe('UX browser-real R100 409 drift feedback', () => {
+  test('回滚漂移返回 409 安全元数据摘要且不写账本条目', async ({ page }) => {
+    const docTitle = `ux_e2e_r100_drift_${Date.now()}`;
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const createRes = await page.request.post('/api/kb-docs', {
+      headers,
+      data: { title: docTitle, content: 'r100-v1-content', visibility: 'authenticated' },
+    });
+    expect(createRes.status(), `创建 KB 文档失败: ${await createRes.text()}`).toBeLessThan(400);
+    const created = (await createRes.json()) as { id?: string; data?: { id?: string } };
+    const docId = created.id ?? created.data?.id;
+    expect(docId, '创建响应应含文档 id').toBeTruthy();
+
+    for (const [version, content] of [[1, 'r100-v2-content'], [2, 'r100-v3-content']] as const) {
+      const patchRes = await page.request.patch(`/api/kb-docs/${docId}`, {
+        headers,
+        data: { version, content },
+      });
+      expect(patchRes.status(), `更新到 v${version + 1} 失败: ${await patchRes.text()}`).toBeLessThan(400);
+    }
+
+    const ledgerUrl = `/api/change-ledger?assetId=${encodeURIComponent(docId!)}&page=1&pageSize=100`;
+    // 账本采集由 APP_INTERCEPTOR 在响应后异步落库，轮询到 3 条再断言。
+    let items: Array<{ id: string; assetVersion: number; action: string; rolledBackAt: string | null }> = [];
+    await expect.poll(
+      async () => {
+        const res = await page.request.get(ledgerUrl, { headers });
+        expect(res.status(), '账本列表应成功').toBeLessThan(400);
+        const body = (await res.json()) as { data?: { items?: typeof items }; items?: typeof items };
+        items = body.data?.items ?? body.items ?? [];
+        return items.length;
+      },
+      { timeout: 15_000, intervals: [200, 400, 800] },
+    ).toBe(2);
+    // 创建条目因拦截器未解包响应体落在空 assetId 下；现有两条 update 中
+    // assetVersion=1（v1→v2）与当前 v3 快照漂移，assetVersion=2（v2→v3）与当前一致。
+    const targetIndex = items.findIndex((item) => item.assetVersion === 1 && item.action === 'update');
+    expect(targetIndex, '应存在 assetVersion=1 的 update 账本条目').toBeGreaterThanOrEqual(0);
+    const targetId = items[targetIndex].id;
+
+    const pageErrors: string[] = [];
+    const apiFailures: string[] = [];
+    let drift409 = 0;
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+    page.on('response', (res) => {
+      const path = pathnameOf(res.url());
+      if (!path.startsWith('/api/')) return;
+      if (res.status() < 400) return;
+      if (path === `/api/change-ledger/${targetId}/rollback` && res.status() === 409) drift409 += 1;
+      else apiFailures.push(`${res.request().method()} ${path} -> ${res.status()}`);
+    });
+
+    await page.goto('/change-ledger');
+    await expect(page.getByRole('heading', { name: 'Change Ledger' })).toBeVisible();
+    const assetFilter = page.getByPlaceholder('Asset ID');
+    const listPromise = page.waitForResponse(
+      (res) => pathnameOf(res.url()) === '/api/change-ledger' && res.request().method() === 'GET',
+    );
+    await assetFilter.fill(docId!);
+    const listResponse = await listPromise;
+    expect(listResponse.status(), '筛选后账本列表应成功').toBeLessThan(400);
+
+    const cards = page.locator('.ant-card', { hasText: docId! });
+    await expect(cards, '卡片顺序应与列表接口一致').toHaveCount(items.length, { timeout: 20_000 });
+    await cards
+      .nth(targetIndex)
+      .getByRole('button', { name: 'Roll Back This Change' })
+      .click();
+
+    const modal = page.locator('.ant-modal:visible');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByTestId('change-ledger-rollback-target')).toContainText('v1');
+    const rollbackPromise = page.waitForResponse(
+      (res) =>
+        pathnameOf(res.url()) === `/api/change-ledger/${targetId}/rollback` &&
+        res.request().method() === 'POST',
+      { timeout: 20_000 },
+    );
+    await modal.getByRole('button', { name: 'Confirm Rollback' }).click();
+    const rollbackRes = await rollbackPromise;
+    expect(rollbackRes.status(), '真后端应返回 409 漂移').toBe(409);
+    expect(drift409, '应恰好触发一次 409 漂移').toBe(1);
+    const alert = modal.getByRole('alert');
+    await expect(alert, '409 漂移应展示 role=alert 冲突提示').toBeVisible({ timeout: 5_000 });
+    await expect(alert).toContainText('Current version v3');
+    await expect(alert).toContainText('target rollback version v1');
+    await expect(alert).toContainText('ledger version v2');
+    await expect(alert).toContainText('Metadata only; no asset body.');
+    await expect(alert.getByRole('button', { name: 'Reload Latest' })).toBeVisible();
+    expect(drift409, '应恰好触发一次 409 漂移').toBe(1);
+
+    const afterRes = await page.request.get(ledgerUrl, { headers });
+    expect(afterRes.status()).toBeLessThan(400);
+    const afterBody = (await afterRes.json()) as {
+      data?: { items?: Array<{ action: string; rolledBackAt: string | null }> };
+      items?: Array<{ action: string; rolledBackAt: string | null }>;
+    };
+    const afterItems = afterBody.data?.items ?? afterBody.items ?? [];
+    expect(afterItems.length, '409 不应新增账本条目').toBe(items.length);
+    expect(
+      afterItems.some((i) => i.action === 'rollback' || i.rolledBackAt),
+      '409 不应写入回滚事件或标记已回滚',
+    ).toBe(false);
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(apiFailures, `除目标 409 外不应有其它 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
+
+    await alert.getByRole('button', { name: 'Reload Latest' }).click();
+    await expect(modal).toBeHidden();
+  });
+});

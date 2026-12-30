@@ -44,8 +44,20 @@ function footerButtons(): HTMLButtonElement[] {
   return Array.from(document.body.querySelectorAll('.ant-modal-footer button')) as HTMLButtonElement[];
 }
 
+/** 真实 api/client.ts 响应错误拦截器形态：reject(err.response?.data || err) 顶层错误体。 */
 function divergedError(params: unknown) {
-  return { response: { data: { errorCode: 'CHANGE_LEDGER_STATE_DIVERGED', params } } };
+  return {
+    code: 409,
+    errorCode: 'CHANGE_LEDGER_STATE_DIVERGED',
+    message: '资产已有后续修改，回滚将覆盖后续改动；如确认仍要回滚，请显式允许',
+    params,
+    data: null,
+  };
+}
+
+/** 兼容原始 axios error 形态（未走共享 client 的直接调用方）。 */
+function legacyAxiosError(params: unknown) {
+  return { response: { data: divergedError(params) } };
 }
 
 describe('RollbackModal — 409 safe drift params', () => {
@@ -59,7 +71,7 @@ describe('RollbackModal — 409 safe drift params', () => {
 
   afterEach(() => cleanup());
 
-  it('shows current version vs target version summary from safe params without auto-reload', async () => {
+  it('shows current version vs target version summary from real api/client top-level 409 body', async () => {
     mockedApi.rollback.mockRejectedValueOnce(
       divergedError({
         ledgerId: 'e3333333-3333-4333-8333-333333333333',
@@ -142,6 +154,21 @@ describe('RollbackModal — 409 safe drift params', () => {
     fireEvent.click(footerButtons().slice(-1)[0]);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('后端未返回当前版本或差异摘要');
+    expect(screen.getByTestId('change-ledger-reload-latest')).toBeTruthy();
+  });
+
+  it('still reads legacy nested axios error shape for direct callers', async () => {
+    mockedApi.rollback.mockRejectedValueOnce(
+      legacyAxiosError({ currentAssetVersion: 5, targetAssetVersion: 2, currentLedgerVersion: 6 }),
+    );
+    render(
+      <RollbackModal open entry={makeEntry()} onClose={() => {}} onSubmitted={() => {}} />
+    );
+    fireEvent.click(footerButtons().slice(-1)[0]);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('当前版本 v5');
+    expect(alert.textContent).toContain('目标版本 v2');
+    expect(alert.textContent).toContain('账本版本 v6');
     expect(screen.getByTestId('change-ledger-reload-latest')).toBeTruthy();
   });
 
