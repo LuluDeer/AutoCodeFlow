@@ -101,6 +101,7 @@ export function addComposerToken(
 ): AddComposerTokenResult {
   const mentionMax = options.mentionMax ?? 5;
   const totalMax = options.totalMax ?? MAX_COMPOSER_TOKENS;
+  // constant-time-exempt: composer mention/命令 token 的 UI 对象 id 去重，非凭据
   if (current.some((token) => token.id === incoming.id)) {
     return {
       tokens: [...current],
@@ -140,6 +141,7 @@ export function removeComposerToken(
   tokens: readonly ComposerToken[],
   tokenId: string,
 ): ComposerToken[] {
+  // constant-time-exempt: composer token 的 UI 对象 id 存在性判断，非凭据
   if (!tokens.some((token) => token.id === tokenId)) return [...tokens];
   return tokens.filter((token) => token.id !== tokenId);
 }

@@ -255,6 +255,7 @@ export function createWorkspaceSwitchController(): WorkspaceSwitchController {
 
   const isCurrent = (token: WorkspaceSwitchToken): boolean => {
     if (active === null || active.cancelled) return false;
+    // constant-time-exempt: 单飞控制器内部不透明句柄对象身份比较，非凭据
     if (active.token === token) return true;
     return false;
   };
@@ -300,6 +301,7 @@ export function createWorkspaceSwitchController(): WorkspaceSwitchController {
     acceptResponse(token: WorkspaceSwitchToken, responseContextKey: string): boolean {
       if (!token || typeof token !== 'object') return false;
       if (!isCurrent(token)) return false;
+      // constant-time-exempt: 工作区上下文键比较（路由/状态键），非凭据
       return responseContextKey === token.contextKey;
     },
 

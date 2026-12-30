@@ -149,6 +149,7 @@ export function recordRunModelProgress(
   if (!isValidRetryBudgetState(state)) return state;
   if (typeof progressToken !== 'string' || progressToken.length === 0) return state;
   if (UNSAFE_PROGRESS_TOKENS.has(progressToken)) return state;
+  // constant-time-exempt: 同源模型进度标识去重（继续计数窗口），非凭据
   if (state.lastProgressToken === progressToken) return state;
   return freeze({
     ...state,

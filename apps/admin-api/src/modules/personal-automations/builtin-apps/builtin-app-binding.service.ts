@@ -154,6 +154,7 @@ export class BuiltinAppBindingService {
       where: { operationId: request.operationId, subjectKey },
     });
     if (existing) {
+      // constant-time-exempt: 同源服务端计算的请求内容摘要比对（幂等重放识别），非秘密
       if (existing.requestDigest === digest) {
         return { ...this.asReceipt(existing.receipt), replayed: true };
       }
@@ -255,6 +256,7 @@ export class BuiltinAppBindingService {
       where: { operationId: request.operationId, subjectKey },
     });
     if (raced) {
+      // constant-time-exempt: 同源服务端计算的请求内容摘要比对（并发幂等回读），非秘密
       if (raced.requestDigest === digest) {
         return { ...this.asReceipt(raced.receipt), replayed: true };
       }

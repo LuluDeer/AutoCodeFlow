@@ -123,6 +123,7 @@ export function stepOfflineAlerts(
 
   // showSettled：按 token 判定是否仍为当前投递；过期 token 一律 cancel
   const token = event.token;
+  // constant-time-exempt: 本地通知投递计数器 token（序号），非凭据
   if (token === prev.postingToken) {
     if (event.shown) {
       return {
@@ -136,6 +137,7 @@ export function stepOfflineAlerts(
       commands: [],
     };
   }
+  // constant-time-exempt: 本地通知投递计数器 token（序号），非凭据
   if (token === prev.recoveryToken) {
     return { state: { ...prev, recoveryToken: null }, commands: [] };
   }

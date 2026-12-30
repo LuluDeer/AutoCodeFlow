@@ -92,6 +92,7 @@ export function digestReadFileContent(content: string): string {
 /** 已读条目与当前正文是否一致（摘要 + UTF-8 字节长度）。 */
 export function readFileStateMatches(entry: ReadFileStateEntry, content: string): boolean {
   return (
+    // constant-time-exempt: 本地刚算出的内容 sha256 摘要比对（防重复读），非秘密
     entry.digest === digestReadFileContent(content) &&
     entry.byteLength === Buffer.byteLength(content, 'utf8')
   );
@@ -159,6 +160,7 @@ export function createReadFileStateSession(options: ReadFileStateOptions = {}): 
         trackedBytes += byteLength;
         return snapshot('first_read', key, digest, byteLength, safeTurn);
       }
+      // constant-time-exempt: 本地刚算出的内容 sha256 摘要比对（文件变更检测），非秘密
       if (existing.digest === digest && existing.byteLength === byteLength) {
         existing.turn = safeTurn;
         return snapshot('stable', key, digest, byteLength, safeTurn);

@@ -1207,6 +1207,7 @@ function WorkbenchComposerImpl({
   /** 移除指定 token（引用条 × / 命令 chip × / Backspace 整块删除共用）。 */
   const handleRemoveToken = useCallback((tokenId: string) => {
     const next = removeComposerToken(tokensRef.current, tokenId);
+    // constant-time-exempt: composer token 数组长度比较（删除是否生效），非凭据
     if (next.length === tokensRef.current.length) return;
     tokensRef.current = next;
     setTokens(next);
