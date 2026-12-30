@@ -12,7 +12,6 @@ import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { batchDecide, fetchApprovalItems } from '../api';
-import ApprovalRiskHighlightCard from '../../../components/approvals/ApprovalRiskHighlightCard';
 import StateError from '../../../components/StateError';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useListTableCompact } from '../../task-list/useListTableCompact';
@@ -27,7 +26,11 @@ import {
 } from '../types';
 import { isApprovalExpired } from '../expiry';
 import '../approval-center.css';
-import { buildApprovalRiskInput } from './approval-risk';
+import { PendingApprovalExpandedRow } from './PendingApprovalExpandedRow';
+import {
+  mergePendingApprovalSelection,
+  pendingApprovalCheckboxProps,
+} from './pending-approval-selection';
 import { ApprovalDetailDrawer } from './ApprovalDetailDrawer';
 import { BatchResultModal } from './BatchResultModal';
 import {
@@ -466,20 +469,7 @@ export function PendingApprovalTable({
   );
 
   const onSelectionChange = (keys: React.Key[], rows: ApprovalItem[]) => {
-    const next: Record<string, ApprovalItem> = {};
-    for (const row of rows) {
-      if (isApprovalExpired(row)) continue;
-      next[`${row.source}::${row.id}`] = row;
-    }
-    // 保留跨页已选：未被本次 keys 覆盖的旧条目仍在（已过期的旧条目剔除）。
-    const kept = selectedKeys.filter((k) =>
-      keys.some((kk) => String(kk) === k),
-    );
-    for (const k of kept) {
-      const keptItem = selected[k];
-      if (keptItem && !isApprovalExpired(keptItem)) next[k] = keptItem;
-    }
-    setSelected(next);
+    setSelected(mergePendingApprovalSelection(keys, rows, selectedKeys, selected));
   };
 
   const mobile = useIsMobile();
@@ -532,55 +522,20 @@ export function PendingApprovalTable({
           dataSource={items}
           expandable={{
             columnWidth: 44,
-            expandedRowRender: (row) => {
-              const expired = isApprovalExpired(row);
-              return (
-                <div
-                  title={
-                    expired ? t('approvalCenter.expiry.actionDisabled') : undefined
-                  }
-                >
-                  {expired ? (
-                    <Typography.Text
-                      type="danger"
-                      data-testid="approval-expired-hint"
-                      style={{ display: 'block', marginBottom: 8 }}
-                    >
-                      {t('approvalCenter.expiry.actionDisabled')}
-                    </Typography.Text>
-                  ) : null}
-                  <ApprovalRiskHighlightCard
-                    {...buildApprovalRiskInput(row)}
-                    pending
-                    acting={submitting}
-                    disabled={expired}
-                    confirmMode="auto"
-                    onConfirmApprove={() => {
-                      if (isApprovalExpired(row)) return;
-                      void decideSingleApprove(row);
-                    }}
-                    onReject={() => {
-                      if (isApprovalExpired(row)) return;
-                      openSingleDeny(row);
-                    }}
-                  />
-                </div>
-              );
-            },
+            expandedRowRender: (row) => (
+              <PendingApprovalExpandedRow
+                row={row}
+                t={t}
+                acting={submitting}
+                onApprove={decideSingleApprove}
+                onReject={openSingleDeny}
+              />
+            ),
             rowExpandable: () => true,
           }}
           rowSelection={{
             columnWidth: 44,
-            getCheckboxProps: (row) => {
-              const expired = isApprovalExpired(row);
-              return {
-                'aria-label': row.title || row.id,
-                disabled: expired,
-                ...(expired
-                  ? { title: t('approvalCenter.expiry.selectDisabled') }
-                  : {}),
-              };
-            },
+            getCheckboxProps: (row) => pendingApprovalCheckboxProps(row, t),
             selectedRowKeys: selectedKeys,
             onChange: onSelectionChange,
             preserveSelectedRowKeys: true,

@@ -15,7 +15,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Input,
-  Modal,
   Space,
   Tag,
   Tooltip,
@@ -37,6 +36,8 @@ import { useInboxKeyboardNav } from '../components/inbox/useInboxKeyboardNav';
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
+import { InboxRejectModal } from './inbox/InboxRejectModal';
+import { inboxParamsAfterShowAll, pickInboxDefaultExpandedKey } from './inbox-page-helpers';
 import InboxGroupCard from './inbox/InboxGroupCard';
 import ProactiveReportsPanel from './inbox/ProactiveReportsPanel';
 import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
@@ -71,7 +72,7 @@ import {
 import { formatIncidentCause, incidentCause, incidentTitleWithTaskName } from '../utils/incident';
 import { isModelRouteBlockedError } from '../utils/model-route-error';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 /** 页面渲染顺序（与 api/inbox.ts 的小节键一一对应）。 */
 const SECTION_ORDER: InboxSectionKey[] = [
@@ -648,17 +649,12 @@ export default function InboxPage() {
     ? visibleGroups.flatMap(group => group.sections.filter(canFoldSection)) : [];
   const folded = showEmpty ? [] : emptySections;
   // 优先展开第一个有实际行的分组；队列快照不能抢占主操作的位置。
-  const defaultExpandedGroupKey = visibleGroups.find((group) =>
-    group.sections.some(section => section.key !== 'queueStall' && section.items.length > 0),
-  )?.key ?? visibleGroups.find(group => group.sections.some(section => !folded.includes(section)))?.key;
+  const defaultExpandedGroupKey = pickInboxDefaultExpandedKey(visibleGroups, folded);
 
   const showFullInbox = () => {
     setFilterMode('all');
-    if (sectionFilter) {
-      const remainingParams = new URLSearchParams(searchParams);
-      remainingParams.delete('sections');
-      setSearchParams(remainingParams, { replace: true });
-    }
+    const nextParams = inboxParamsAfterShowAll(searchParams);
+    if (nextParams) setSearchParams(nextParams, { replace: true });
   };
 
   // 行的 JSX 已外提为模块级 `InboxRow`（与 `InboxRowActions` 同理）：这里是
@@ -822,27 +818,16 @@ export default function InboxPage() {
 
       {anyError && <Text type="secondary" style={{ fontSize: 12 }}>{t('inbox.partialErrorHint')}</Text>}
 
-      <Modal
+      <InboxRejectModal
+        t={t}
         open={!!rejectTarget}
-        title={t('inbox.rejectConfirm.title')}
-        okText={t('inbox.rejectConfirm.okText')}
-        okButtonProps={{ danger: true }}
-        cancelText={t('inbox.action.cancel')}
+        title={rejectTarget ? rejectTarget.title : ''}
         confirmLoading={actingId === rejectTarget?.id && actingAction === 'reject'}
+        reason={rejectReason}
+        onReasonChange={setRejectReason}
         onCancel={() => setRejectTarget(null)}
         onOk={() => void confirmReject()}
-      >
-        <Paragraph style={{ marginTop: 8, wordBreak: 'break-word' }}>
-          {rejectTarget ? rejectTarget.title : ''}
-        </Paragraph>
-        <Input.TextArea
-          rows={3}
-          aria-label={t('inbox.rejectConfirm.reasonPlaceholder')}
-          value={rejectReason}
-          onChange={(e) => setRejectReason(e.target.value)}
-          placeholder={t('inbox.rejectConfirm.reasonPlaceholder')}
-        />
-      </Modal>
+      />
     </div>
   );
 }

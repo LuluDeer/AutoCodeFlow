@@ -6,51 +6,27 @@
  */
 import './employee-duty-hardening.css';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Button,
-  Popconfirm,
-  Select,
-  Space,
-  Switch,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
+import { Button, Select, Space, Table } from 'antd';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
-import { formatDateTime } from '../../utils/timeFormat';
 import { employeeDutyApi } from './api';
 import CharterFormModal from './CharterFormModal';
 import DutyEffectivenessBanner from './DutyEffectivenessBanner';
 import RunsDrawer from './RunsDrawer';
-import { SCOPE_LABELS } from './labels';
+import { buildEmployeeDutyColumns } from './employee-duty-columns';
 import { useDutyHardeningCopy } from './duty-hardening-copy';
 import type {
   DutyCharterEffectivenessItem,
-  DutyEffectivenessKpiStatus,
   DutyEffectivenessSummary,
-  DutyScopeType,
   EmployeeDutyCharter,
 } from './types';
 
 type EnabledFilter = 'all' | 'enabled' | 'disabled';
 
-const SCOPE_TAG_COLOR: Record<DutyScopeType, string> = {
-  project: 'blue',
-  skill: 'geekblue',
-  queue: 'purple',
-  global_readonly: 'default',
-};
 
-const KPI_STATUS_COLOR: Record<DutyEffectivenessKpiStatus, string> = {
-  healthy: 'success',
-  noisy: 'warning',
-  stepdown_recommended: 'error',
-  idle: 'default',
-};
 
 export default function EmployeeDutyPage() {
   const { t } = useTranslation();
@@ -238,113 +214,7 @@ export default function EmployeeDutyPage() {
         loading={loading}
         dataSource={charters}
         pagination={false}
-        columns={[
-          {
-            title: t('employeeDuty.column.name'),
-            dataIndex: 'name',
-            render: (value: string) => <Typography.Text strong>{value}</Typography.Text>,
-          },
-          {
-            title: t('employeeDuty.column.employee'),
-            dataIndex: 'employeeId',
-            render: (value: string) => value,
-          },
-          {
-            title: t('employeeDuty.column.scope'),
-            dataIndex: 'scopeType',
-            render: (value: DutyScopeType, row) => (
-              <Space orientation="vertical" size={0}>
-                <Tag color={SCOPE_TAG_COLOR[value]}>{t(SCOPE_LABELS[value])}</Tag>
-                {row.scopeRef ? <Typography.Text type="secondary">{row.scopeRef}</Typography.Text> : null}
-              </Space>
-            ),
-          },
-          {
-            title: t('employeeDuty.column.interval'),
-            dataIndex: 'intervalMinutes',
-            render: (value: number) => `${value} ${t('employeeDuty.unit.minutes')}`,
-          },
-          {
-            title: copy.colHardening,
-            key: 'hardening',
-            render: (_: unknown, row) => {
-              const eff = effectivenessById.get(row.id);
-              const kpi = eff?.kpiStatus ?? row.lastEffectiveness?.kpiStatus;
-              const cap = row.maxWorkItemsPerRound ?? eff?.maxWorkItemsPerRound;
-              const quiet = row.quietReplyEnabled ?? eff?.quietReplyEnabled ?? false;
-              const precheckKind = row.precheckConfig?.kind;
-              const dupRisk = eff?.duplicateRiskCount ?? 0;
-
-              return (
-                <Space size={4} wrap>
-                  {kpi && (
-                    <Tag color={KPI_STATUS_COLOR[kpi]}>
-                      {copy.kpiStatusLabels[kpi]}
-                      {eff && eff.patrolRounds > 0
-                        ? ` · ${Math.round(eff.actionableRate * 100)}%`
-                        : ''}
-                    </Tag>
-                  )}
-                  {typeof cap === 'number' && (
-                    <Tag>
-                      {cap === 0 ? copy.badgeReadonlyCap : copy.badgeWorkItemsCap(cap)}
-                    </Tag>
-                  )}
-                  {quiet && <Tag color="cyan">{copy.badgeQuietReply}</Tag>}
-                  {precheckKind === 'http_health' && (
-                    <Tag color="geekblue">{copy.badgePrecheckHttp}</Tag>
-                  )}
-                  {precheckKind === 'backlog_threshold' && (
-                    <Tag color="purple">{copy.badgePrecheckBacklog}</Tag>
-                  )}
-                  {dupRisk > 0 && <Tag color="warning">{copy.badgeDupRisk(dupRisk)}</Tag>}
-                </Space>
-              );
-            },
-          },
-          {
-            title: t('employeeDuty.column.enabled'),
-            dataIndex: 'enabled',
-            render: (value: boolean, row) => (
-              <Switch checked={value} onChange={(v) => void handleToggle(row, v)} />
-            ),
-          },
-          {
-            title: t('employeeDuty.column.lastRunAt'),
-            dataIndex: 'lastRunAt',
-            render: (value: string | null) => (value ? formatDateTime(value) : '-'),
-          },
-          {
-            title: t('employeeDuty.column.actions'),
-            key: 'actions',
-            render: (_: unknown, row) => (
-              <Space>
-                <Button size="small" onClick={() => openEdit(row)}>
-                  {t('employeeDuty.action.edit')}
-                </Button>
-                <Button
-                  size="small"
-                  loading={runningId === row.id}
-                  onClick={() => void handleRun(row)}
-                >
-                  {t('employeeDuty.action.run')}
-                </Button>
-                <Button size="small" onClick={() => setDrawerCharter(row)}>
-                  {t('employeeDuty.action.runs')}
-                </Button>
-                <Popconfirm
-                  title={t('employeeDuty.action.delete')}
-                  description={t('employeeDuty.action.confirmDelete')}
-                  onConfirm={() => void handleDelete(row)}
-                >
-                  <Button size="small" danger>
-                    {t('employeeDuty.action.delete')}
-                  </Button>
-                </Popconfirm>
-              </Space>
-            ),
-          },
-        ]}
+        columns={buildEmployeeDutyColumns({ t, copy, effectivenessById, runningId, onEdit: openEdit, onToggle: handleToggle, onRun: handleRun, onShowRuns: setDrawerCharter, onDelete: handleDelete })}
         />
       )}
       <CharterFormModal

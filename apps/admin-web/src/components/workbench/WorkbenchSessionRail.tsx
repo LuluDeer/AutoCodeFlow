@@ -53,6 +53,32 @@ import './workbench-session-rail.css';
 
 const NOOP = () => {};
 
+/** R87-A3：把「跨会话检索 / 发现」两个可选回调的闭包与文案收成模块级纯函数，避免主组件函数体超 300 行。 */
+function buildRailOverlayHandles(params: {
+  isEn: boolean;
+  setFilterOpen: (open: boolean) => void;
+  onOpenCrossSessionSearch?: () => void;
+  onOpenDiscover?: () => void;
+}) {
+  const { isEn, setFilterOpen, onOpenCrossSessionSearch, onOpenDiscover } = params;
+  return {
+    crossSearchTitle: isEn ? 'Search across all sessions' : '跨会话全文检索',
+    crossSearchAriaLabel: isEn ? 'Search across all sessions' : '跨会话全文检索',
+    handleCrossSearch: onOpenCrossSessionSearch
+      ? () => {
+          setFilterOpen(false);
+          onOpenCrossSessionSearch();
+        }
+      : undefined,
+    handleDiscoverFromPopover: onOpenDiscover
+      ? () => {
+          setFilterOpen(false);
+          onOpenDiscover();
+        }
+      : undefined,
+  };
+}
+
 type ForwardedEmployeeProps = Partial<
   Pick<
     WorkbenchEmployeeSectionProps,
@@ -294,20 +320,8 @@ function WorkbenchSessionRailImpl({
   );
 
   const showTopNewButton = showHeaderNew ?? !(isEmpty && !filterActive);
-  const crossSearchTitle = isEn ? 'Search across all sessions' : '跨会话全文检索';
-  const crossSearchAriaLabel = isEn ? 'Search across all sessions' : '跨会话全文检索';
-  const handleCrossSearch = onOpenCrossSessionSearch
-    ? () => {
-        setFilterOpen(false);
-        onOpenCrossSessionSearch();
-      }
-    : undefined;
-  const handleDiscoverFromPopover = onOpenDiscover
-    ? () => {
-        setFilterOpen(false);
-        onOpenDiscover();
-      }
-    : undefined;
+  const { crossSearchTitle, crossSearchAriaLabel, handleCrossSearch, handleDiscoverFromPopover } =
+    buildRailOverlayHandles({ isEn, setFilterOpen, onOpenCrossSessionSearch, onOpenDiscover });
 
   return (
     <div
