@@ -855,4 +855,6 @@ source-digest: 71c69e885fe240b9a50af56c3068a4ada6e70edf75e68068d700fb9f0a24fff6
 # 2026-12-30（依赖审计：minimatch 11.0.10 → 11.0.31 / tar 8.1.2 → 8.1.9）：
 #   executor-node 的 package.json（内联 override 串）与生产依赖树变更，source-digest 不变；
 #   本机 macOS arm64 / node 26.15 / ncc 0.45.1 重打实测字节哈希如下。
-d3bb4770f65caadd2cc55ba167d1908bd1a513ce0caa101c4f4fa8bb58e55c27  index.js
+# 2026-12-31：按 CI run 52794710032 desktop-bundle-drift 实测 actual 回填（本机重建值与
+#   CI Ubuntu runner 不一致，既定口径以 CI 产物为权威，source-digest 两边一致）。
+ce99ea063a3e9ccc63feb6fa71ec7bcbfa9698f72e54ca491bb3c0a491fb6741  index.js
