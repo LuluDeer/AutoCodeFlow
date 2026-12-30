@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R100 / Wave 86 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R101 / Wave 87 收口 · 交接版 · ≤50 行）
 
-**基线**：2e5b3e1be（develop）· 代码工作树干净 · 未 push · R79–R100 累计约 118 个提交（自 df5772ebd 起）。
+**基线**：b43ecbd77（develop）· 代码工作树干净 · 未 push · R79–R101 累计约 127 个提交（自 df5772ebd 起）。
 
-## Round 79–99（已提交，摘要）
+## Round 79–101（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -25,17 +25,18 @@
 - R98 Wave 84：DiffFieldsTable 双预算+码点截断 · 回滚 409 冲突摘要 · 审计检查点纯模型 · 五口径+真栈 3 passed 回归全绿。
 - R99 Wave 85：恢复态可见 Alert+显式对账 · PaneTreeView 组件 · 409 安全元数据 params 富化 · 异步状态只读对照。
 - R100 Wave 86：ui-audit 恢复态两夹具（banner 12 OK 12，基线重签 216/0/0）· 瞬态重试延迟模型 · 离线/恢复通知成对替换 · **真栈抓到并修复 409 摘要顶层 reject 缺陷（4 passed）**。
-- R100 lead R6：web tsc 0；vitest 5 files/32 passed；lint:i18n 0；size-caps 非豁免 0；check:e2e-wiring 16 份全接线；check-docs 10/10；leak-check 0。
-- PLAN-CLAIMS 压缩 468/469 行并逐字归档后 184269B；AGENT_HANDOFF 新增 Wave 86 段 133934B / 337 行。
+- R101 Wave 87：幂等 GET 429/502-504 有界重试（保留 F-41 500 不重试）· 工作区可切换两栏 pane 树模式（默认三栏不变）· 参考库「多工作区/上下文切换与隔离」对照（15 范式）· 真栈恢复态 fail-closed 5 passed。
+- R101 lead R6：web tsc 0；vitest 5 files/118 passed；lint:i18n 0；size-caps 非豁免 0；check:e2e-wiring 16 份全接线；check-docs 10/10；leak-check 0。
+- PLAN-CLAIMS 压缩 Wave 86/78 行（原文逐字归档）后 183902B；AGENT_HANDOFF 新增 Wave 87 段 139635B / 349 行。
 ## 未结项（如实）
-- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)` 修复。
-- N2 瞬态重试模型未接生产调用点；N3 静态 notification 未走 ConfigProvider 主题、多实例共享单一 key；余 23 处 Modal.confirm + 154 处 Popconfirm；真机点击/真 Electron/CI 复现未做；size-caps 941 条 ALLOW 存量。
-## 下轮第一步（Round 101 · 待派发）
+- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`。
+- O1 级别 2 未跑真浏览器/ui-audit/真栈 e2e；O2 未跑五口径全量/真机点击/真 Electron（窄屏仍原三栏/抽屉）；O3 级别 1；O4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 23 处 Modal.confirm + 154 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点纯模型未接生产写路径。
+## 下轮第一步（Round 102 · 待派发）
 | 片 | 目标 |
 |---|---|
-| O1 | 把 `transient-retry-delay` 接到真实请求重试/连接恢复路径（含 Retry-After 与安全上限），正/负样本 + 真栈回归 |
-| O2 | `PaneTreeView` 接 WorkbenchShell 三栏（保留默认三栏、树模式可切换），ui-audit 五口径 + 真栈回归 |
-| O3 | 有界收敛 154 处高危 `Popconfirm`（复用/扩展 danger 语义，不削弱既有测试断言） |
-| O4 | 真栈 Playwright 覆盖恢复态提示条与离线/恢复成对通知（级别 4）+ 真 Electron 窗口尝试 |
+| P1 | 稳定上下文键 + 切换单飞令牌 `{earlier,isCurrent,finish}` + `requestId` 陈旧响应丢弃纯函数模型与单测（不接 UI） |
+| P2 | 未保存态护栏 `assertUnchanged` 纯模型 + 接 1 个真实调用点（不削弱既有断言、不改存档语义） |
+| P3 | 新增 `dangerPopconfirm`（Promise<boolean>、单次 settle、danger）统一入口 + 迁 6–10 处高危删除/撤销/停用 Popconfirm |
+| P4 | R101 全量验收：五口径 ui-audit（默认 216 / narrow 108 / extended 482 / scroll 216）+ 真栈 Playwright 5 passed 回归，有真缺陷则修或 hand_back |
 ## 方法学
-- 测试标题一律英文；570 抽组件会搬走源码文本守卫与 i18n 基线 key；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；真栈 e2e 后 DROP 隔离库并清 3107/5179；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致，关键契约升到级别 4 验收。
+- 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；真栈后 DROP 隔离库并清 3107/5179。
