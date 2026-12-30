@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 80 · R94 未接线收口与真栈 e2e 前置保障）
+
+- **编排**：R93 收口后 lead 立 Round 94（H1–H4 并行）；lead 自跑桌面 4 项 tsc/test、web tsc、vitest、lint:i18n、size-caps、preflight、leak-check 后分 3 批提交（431e9697f H1 · 2428a3942 H2 · a2543f353 H3；H4 0 改动）。
+- **H1 桌面 dev-mock 与 selftest 精确指纹（6 文件）**：`renderer/dev-mock/local-agent-channels.ts` 改与 main `approval-facts.ts` 同算法 `sha256(tool.trim()+'\n'+归一化 detail)[:16]` 写/覆盖 `approvalRules`（同 tool 不同参共存、同指纹覆盖），旧按 tool 名规则读取即丢弃；审批单带 `ruleFingerprint`；`approval-scope.selftest.mjs` 增 d7 共存/旧规则被拒、dev-mock↔main 逐例一致与源码锚点；另 4 个 selftest 机械补 `workstation-playbooks` 注入（无断言改动）。红 RED_EXIT=1 → 还原 GREEN_EXIT=0。
+- **H2 真栈 e2e 前置 build 保障（2 文件）**：新 `apps/admin-web/scripts/check-real-e2e-preflight.mjs`（查 `dist/main.js`+`dist/migration-lock-cli.js` 存在、**3132 构建输入 mtime ≤ dist/main.js**、**403 源迁移 ↔ dist 编译产物一一对应**；失败打印 `Fix: cd apps/admin-api && npm run build` 并 exit 1；可选 `REAL_E2E_AUTO_BUILD=1`/`REAL_E2E_CHECK_DB_MIGRATIONS=1`）；`playwright.ux-real.config.ts` webServer 接 `preflight &&`。红旧 dist mtime→3132 newer、缺编译迁移→403 vs 402，还原→0。**前置仍成立**：真栈 e2e 前必须 `npm run build`，否则旧 dist 造成 404/42P01 假失败（R93-G4 实证）。
+- **H3 G3 未接线收口（6 文件）**：`UserManagementPage` 禁用用户确认接 `preferenceKey='users.disable'` + `dontAskAgainLabel`/`preferenceWriteFailedLabel`（未知按问、完整快照才给勾选、写失败 toast）；删除 `components/agent/PermissionGrantCard.tsx`（`ApprovalActions` 已有等价三档，避免两套入口）+ 移除其 describe；users 语言组 +2 key；新 `r94-h3-wired-confirm-preference.test.tsx` 3 例（红 2 failed/1 passed → 绿 3）。全仓引用 0。
+- **H4 工具风险三档事实核查（0 改动，正确不重造）**：已有更丰富四级风险+策略面——`approval-auto-policy/evaluator.util.ts:699` `inferApprovalRiskLevel`（low|medium|high|critical，未知工具默认 medium 不自动放行、只读 fail-closed、显式标注只抬不降）、`:480` `assertAutoApproveSafetyInvariant`（auto_approve 禁配 high/critical）、`:937` `evaluateAutoPolicy`、`approval-escalation.engine.ts:450`、`tool-replay-sandbox.util.ts:973/1109`、`gate-inventory.ts:159`。与 R11 三档映射 auto≈只读 low+策略、session≈medium、confirm≈high/critical；另建静态表会与既有安全不变量分裂。
+- **lead 复核**：desktop main tsc / renderer typecheck / test:main / test:renderer 全 0；web tsc 0；vitest 4 files/31 + user-management-page 1/29；`lint:i18n` 0（9555 键）；size-caps 非豁免 0；preflight 0（3132 inputs ≤、403/403 compiled）；leak-check 0；工作树干净。基线 `a2543f353`。
+- **未覆盖 / 后续**：H4 无新增测试（事实核查不重造）；H3 仅接 1 个 `confirmDanger` 调用点（RuleManagement 删 SLA 规则、settings 生成 Token 仍每次询问）；R94 未跑真浏览器/ui-audit/真栈 e2e（preflight 仅静态新鲜度）；H2 可选 env 分支未实测；H1 未起真 Electron；约 690 处 `Modal.confirm`/`Popconfirm` 未迁；EmployeeGrantsPanel 未迁（既有测试同一次 confirm 先 onCancel 再 onOk，与单次 settle 冲突）；size-caps 941 条 ALLOW 存量。**Round 95 已派发**：I1 OpenAPI/api-types/附录/响应基线刷新、I2 ui-audit 四口径回归、I3 高危 confirmDanger 有界迁移、I4 参考库对照（多窗格布局树/工作区持久化/启动恢复）。
 ## 本次交接（2026-12-30 · Wave 79 审批权限收紧与真后端 e2e：桌面精确指纹 / 回滚目标版本 / GrantScope / Playwright 真栈）
 
 - **编排**：R92 收口后 lead 立 Round 93（G1–G4 四路并行，范式源 `opensource/notes/r91-approval-ux-patterns.md`）；lead 自跑三端 tsc、定向 vitest/jest、lint:i18n、size-caps 后分 3 个提交（fc1364d00 G1 · 585bbd6a3 G2 · 56b6865a9 G3；G4 仅落 artifacts 证据，未改仓库文件）。
