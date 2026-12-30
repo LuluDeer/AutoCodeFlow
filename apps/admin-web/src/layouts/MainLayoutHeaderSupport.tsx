@@ -19,6 +19,7 @@ import {
 import { Link } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 import { authApi } from '../api/auth';
+import { takePrefetchedBootstrap } from '../lib/bootstrap-prefetch';
 import type { AuthUser } from '../store/auth';
 import { projectsApi, type ProjectViewRow } from '../api/projects';
 import { getVisibleGoToHotkeys, type GoToHotkeyId } from '../hooks/useGlobalHotkeys';
@@ -113,8 +114,9 @@ export function useShellProfileSync(
   useEffect(() => {
     if (userRole || profileInflight.current) return;
     profileInflight.current = true;
-    authApi
-      .me()
+    // R90-D1：若启动时已预取 profile（一次消费即清），直接用预取结果；未命中回退正常请求
+    const profileRequest = takePrefetchedBootstrap() ?? authApi.me();
+    profileRequest
       .then((me) => setUser(me))
       .catch((err: unknown) => {
         setProfileError(getErrMsg(err, t('requireAdmin.profileFail')));

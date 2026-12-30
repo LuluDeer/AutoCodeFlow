@@ -16,6 +16,7 @@ import { wireAppearanceSync } from './utils/appearance-prefs';
 // F-32（DEEP_REVIEW 0ef3bbe）：QueryClient 默认配置（含重试职责归一）抽到
 // api/queryClient.ts，便于单测断言默认值；main.tsx 只负责挂载。
 import { queryClient } from './api/queryClient';
+import { prefetchBootstrap } from './lib/bootstrap-prefetch';
 // Global CSS: one cascade chain — tokens -> base -> components -> motion ->
 // responsive -> page-overrides. index.css keeps only guarded shell rules.
 import './index.css';
@@ -40,6 +41,8 @@ import './components/settings/appearance-wave58.css';
 // UI-02：data-theme 属性 + system 态 matchMedia 订阅（模块加载期接线一次）
 wireThemeSync();
 wireAppearanceSync();
+// R90-D1（R4 范式）：启动预取首屏 profile，不阻塞渲染；未登录/角色已知时不发请求
+prefetchBootstrap();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
