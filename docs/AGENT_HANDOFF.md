@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 76 工作台信息架构续：启动预取 / 搜索快捷筛选 / fresh-keep / 主题预览卡）
+
+- **编排**：R89 收口后 lead 立 Round 90（D1–D4 四路并行，范式来源 `opensource/notes/r88-workbench-ia-patterns.md`）；lead 自跑 admin-web tsc、vitest 8 files/78 passed + 扩面 41 files/337 passed、lint:i18n、size-caps 后分 4 个提交（558d92077 / 1c5f3832c / 5b6a31600 / 40754f769）。
+- **D1 启动预取**：新 `lib/bootstrap-prefetch.ts`（createBootstrapPrefetch → prefetch()/take()：take 一次消费即清、TTL 过期 null、in-flight 复用、失败不缓存）+ `main.tsx` 在 render 前 prefetchBootstrap()（仅已登录且 user.role 未知时发）+ `useShellProfileSync` 改用 `takePrefetchedBootstrap() ?? authApi.me()`；新 bootstrap-prefetch.test.ts 11 例。
+- **D2 搜索快捷筛选 + 分组上限常量**：新 `pages/search/searchQuickFilter.ts`（SEARCH_QUICK_FILTERS / quickFilterFromTypes / typesForQuickFilter / applySearchQuickFilter）+ 新 `components/palette-limits.ts`（PALETTE_MAX_PER_GROUP=5 / ENTRY_LIMIT=120 / RECENT_ITEMS=6 / EMPLOYEE_CAPABILITY_SUMMARY_LIMIT=3）；SearchPage 加 Segmented `search-quick-filter`（写回 URL types=）+ visibleGroups + 空态；palette-sections.ts / palette-highlight.tsx 改引用常量；globalSearch 语言组 +2 key；新 search-quick-filter.test.tsx 6 例。
+- **D3 命令面板 fresh/keep + 快捷打开上下文**：新 `components/command-palette-freshness.ts`（shouldRequery→fresh|requery|discard、nextQuickOpenAction→open|close|ignore、canOpenQuickOpen；PALETTE_FRESH_MS / KEEP_MS = 5000）；usePaletteEntitySearch 加 per-hook cache（Map≤20，requery 保留旧结果，retryToken 强制重查）；CommandPalette 与 MainLayout 的 ⌘K 监听都改用 nextQuickOpenAction（isOpen→close 优先；输入框/弹层→ignore）；新 command-palette-freshness.test.tsx 11 例。
+- **D4 主题预览卡 + 侧栏固定**：新 `components/settings/theme-preview-model.ts` + `ThemePreviewCard.tsx`（WorkspaceAppearancePopover 挂载；settings 语言组 +8 key）；新 `components/workbench/session-pin-action.ts`（derivePinAction：pin / unpin / 不可固定（已归档·已删除）；workbenchPrefs +2 key；SessionRowMoreMenu 接入）；新 r90-theme-preview-pin.test.tsx 12 例。
+- **lead 复核**：admin-web tsc 0；vitest（bootstrap-prefetch / search-quick-filter / command-palette / r90-theme-preview-pin / CommandPalette / pages/search）8 files / 78 passed；扩面（notification-center / shortcut-search-r89 / components/workbench / pages/workbench / theme-preview）41 files / 337 passed；`npm run lint:i18n` EXIT 0（静态键 9538 ↔ zh/en 12004）；`check-size-caps` 非豁免 0；leak-check 0 命中。
+- **未覆盖 / 后续**：未跑真浏览器 / ui-audit 几何探针（R89–R90 的改动未过探针）；C4 pruneNotifications 未接运行路径；D1 只预取 /auth/profile；D2 快捷筛选单选；D4 设置页无独立「外观」tab（挂在 WorkspaceAppearancePopover）。**Round 91 已派发**：E1 ui-audit 三口径回归、E2 pruneNotifications 接运行路径、E3 参考库对照（权限/审批/破坏性确认交互）、E4 真浏览器 e2e 尝试。
 ## 本次交接（2026-12-30 · Wave 75 工作台信息架构四片：命令面板 > 模式 / 快捷键搜索 / 页签三档与持久化契约 / 通知中心单一事实源）
 
 - **编排**：R88 收口后 lead 立 Round 89（C1–C4 四路并行，范式来源 `opensource/notes/r88-workbench-ia-patterns.md`）；lead 自跑 admin-web tsc、vitest 44 files/363 passed、lint:i18n、size-caps 后分 4 个提交（a65856472 / d0a316644 / 47e62d78e / f459e7722）。

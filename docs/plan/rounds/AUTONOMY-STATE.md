@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R89 / Wave 75 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R90 / Wave 76 收口 · 交接版 · ≤50 行）
 
-**基线**：f459e7722（develop）· 代码工作树干净（未提交的 docs 即本台账）· 未 push · R79–R89 累计约 55 个提交（自 df5772ebd 起）。
+**基线**：40754f769（develop）· 代码工作树干净（未提交的 docs 即本台账）· 未 push · R79–R90 累计约 59 个提交（自 df5772ebd 起）。
 
-## Round 79–88（已提交，摘要）
+## Round 79–89（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(迁移 463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -12,30 +12,33 @@
 - R85 Wave 71：四口径 0 err（warn 18→0）· openapi/api-types + 英文映射 + api-reference 附录。
 - R86 Wave 72 真栈 e2e：真 PG 463/464 迁移 · 真 Nest HTTP 四端点 · 极端残留清理。
 - R87 Wave 73：probe 口径（grid flow-*、flexShrink===0）· r87-a2 e2e 四分支 · size-caps 972→967。
-- R88 Wave 74：size-caps 非豁免清零（B1 A 组 / B2 B 组 / B3 C 组）→ 941 全 ALLOW；B4 参考库信息架构对照（notes/r88-workbench-ia-patterns.md）。
+- R88 Wave 74：size-caps 非豁免清零（A/B/C 三组）→ 941 全 ALLOW；B4 参考库信息架构对照。
+- R89 Wave 75：命令面板 `>` 模式 · 快捷键速查键位搜索 · 页签三档+持久化契约 · 通知中心单一事实源。
 
-## Round 89（Wave 75，已提交）
+## Round 90（Wave 76，已提交）
 | 片 | 改了什么 | 证据 |
 |---|---|---|
-| C1 | 命令面板 `>` 前缀切命令模式（保留输入词、删 `>` 回搜索）；新 command-palette-mode.ts + shell 语言组 +2 key | command-palette-mode.test.tsx 8 例；套件 4 files/38 passed |
-| C2 | 快捷键速查按操作名/别名/键位搜索（mod+/≡Ctrl+/≡⌘/）+ Mod+/ 单实例 | 新 shortcutSearch.ts；7 例；相邻 4 files/40 passed |
-| C3 | 页签宽度三档 full/compact/icon + 持久化契约 load(fallback)/start→disposer（useWorkbenchTabs + WorkbenchShell） | 新 tab-density.ts / tab-persistence.ts + 3 测试文件 11 例；38 files/308 passed |
-| C4 | 通知中心单一事实源：不可变 / read 单向 / 7 天·已读 100 条 / 源不可读不画 | 新 notification-center.ts + 10 例 |
+| D1 | 启动预取 bootstrap：createBootstrapPrefetch（take 一次消费即清 / TTL / in-flight / 失败不缓存）；main.tsx prefetchBootstrap；useShellProfileSync take ?? authApi.me | bootstrap-prefetch.test.ts 11 例 |
+| D2 | 全局搜索快捷筛选枚举（Segmented，写回 URL types=）+ 分组上限命名常量 palette-limits | search-quick-filter.test.tsx 6 例 |
+| D3 | 命令面板 fresh/keep 5s（shouldRequery）+ 快捷打开上下文可用性（nextQuickOpenAction，⌘K 两处同改） | command-palette-freshness.test.tsx 11 例 |
+| D4 | 主题/密度预览卡（ThemePreviewCard）+ 侧栏固定纯函数 derivePinAction | r90-theme-preview-pin.test.tsx 12 例 |
 
 ## 验收（lead 自跑）
-- admin-web tsc 0；vitest（command-palette / CommandPalette / notification-center / shortcut-search-r89 / components/workbench / pages/workbench）**44 files / 363 passed**；`npm run lint:i18n` EXIT 0（静态键 9526 ↔ zh/en 11992）；`check-size-caps` 非豁免 0。
-- 提交：a65856472（C1）· d0a316644（C2）· 47e62d78e（C3）· f459e7722（C4）。PLAN-CLAIMS 183516B 余 804B，未需压缩。
+- admin-web tsc 0；vitest 8 files / 78 passed；扩面 41 files / 337 passed；`npm run lint:i18n` EXIT 0（静态键 9538 ↔ zh/en 12004）；`check-size-caps` 非豁免 0。
+- 提交：558d92077（D1）· 1c5f3832c（D2）· 5b6a31600（D3）· 40754f769（D4）。PLAN-CLAIMS 183913B 余 407B（压缩 1790000000205 并归档原文）。
 
 ## 未结项（如实）
-- 未跑真浏览器 / ui-audit 几何探针（C3 三档实际几何未看）；C2 未做自定义录制/恢复快捷键与模糊匹配；C4 pruneNotifications 未接运行路径（既有夹具 createdAt=2026-12-10 会被 7 天窗口裁掉，待定）、后端仍单来源；size-caps 941 条 ALLOW 存量；Round 87 A2 未覆盖项照旧。
+- 未跑真浏览器 / ui-audit 几何探针（R89–R90 改动未过探针）→ E1；C4 pruneNotifications 未接运行路径 → E2；D1 只预取 /auth/profile；D2 快捷筛选单选；D4 设置页无独立「外观」tab（挂 WorkspaceAppearancePopover）；size-caps 941 条 ALLOW 存量。
 
-## 下轮第一步（Round 90 · 已派发）
-1. D1 启动预取（R4 prefetchInitialBootstrap + takePrefetchedBootstrap）
-2. D2 全局搜索快捷筛选固定枚举 + 分组上限命名常量（R16/R9）
-3. D3 命令面板 fresh/keep 新鲜窗口 + 快捷打开上下文可用性（R16/R15）
-4. D4 设置页主题预览卡 + 侧栏固定纯函数推导（R12/R16）
+## 下轮第一步（Round 91 · 已派发）
+1. E1 ui-audit 三口径回归
+2. E2 pruneNotifications 接运行路径
+3. E3 参考库对照（权限/审批/破坏性确认交互）
+4. E4 真浏览器 e2e 尝试
 
 ## 方法学
-- 569 中文测试标题会被 i18n-scan 判「新增硬编码中文」——测试标题一律英文（本轮 C3 踩到并改）。
-- 570 抽组件到新文件会搬走源码文本守卫（read src 断言）与 i18n 基线 key（按文件+串计）；要么更新守卫/基线引用，要么把含基线串的函数留在原文件。
-- 571 新 i18n key 缺一端（zh 或 en）会让 lint:i18n 报 `[zh+en 都缺]`，并行片互测时先核对是不是自己的。
+- 569 中文测试标题会被 i18n-scan 判「新增硬编码中文」——测试标题一律英文。
+- 570 抽组件到新文件会搬走源码文本守卫与 i18n 基线 key；要么更新守卫/基线引用，要么把含基线串的函数留在原文件。
+- 571 新 i18n key 缺一端会让 lint:i18n 报 `[zh+en 都缺]`，并行片互测先核对是不是自己的。
+- 572 动态翻译键 t(variable) 会被 i18n-key-check 报「动态键未登记」——改静态 t('...') 映射即可，不要动基线。
+- 573 PLAN-CLAIMS 180KB 预算下每次加行前先量余量；压缩历史行必须把原文逐字归档到 archive。
