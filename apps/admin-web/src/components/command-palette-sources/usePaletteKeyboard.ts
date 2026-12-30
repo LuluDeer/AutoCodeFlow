@@ -12,6 +12,7 @@ import { applicationsApi } from '../../api/applications';
 import { IDLE_RESULTS, LOADING_RESULTS, type EntityKind, type PaletteItem, type SearchResults, type StaticAction } from '../palette-sections';
 import { dispatchWorkspaceSearch } from '../palette-workspace-sources';
 import { hasFacetToken, type FacetedSearchItem } from '../CommandPaletteFacetBar';
+import { shouldRequery } from '../command-palette-freshness';
 import { computeNextGroupIndex, type PaletteRecentEntry } from './palette-highlight';
 import type { FlatEntry, WorkspaceCommand } from './PaletteSpecialBlocks';
 
@@ -23,6 +24,15 @@ export interface PaletteEntitySearchOptions {
   sessionTitlesRef: MutableRefObject<Promise<Map<string, string>> | null>;
 }
 
+interface PaletteSearchCacheEntry {
+  at: number;
+  results: SearchResults;
+  totals: { task: number; execution: number };
+}
+
+/** 面板搜索缓存条目上限（超出按插入顺序淘汰最旧的关键词）。 */
+const PALETTE_SEARCH_CACHE_MAX_ENTRIES = 20;
+
 export function usePaletteEntitySearch({
   debouncedKeyword,
   retryToken,
@@ -33,6 +43,12 @@ export function usePaletteEntitySearch({
   const [totals, setTotals] = useState<{ task: number; execution: number }>({ task: 0, execution: 0 });
   const [results, setResults] = useState<SearchResults>(IDLE_RESULTS);
   const seqRef = useRef(0);
+  const cacheRef = useRef(new Map<string, PaletteSearchCacheEntry>());
+  const lastRetryRef = useRef(retryToken);
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
+  const totalsRef = useRef(totals);
+  totalsRef.current = totals;
 
   const resetEntitySearch = useCallback(() => {
     seqRef.current += 1;
@@ -46,54 +62,100 @@ export function usePaletteEntitySearch({
       setResults(IDLE_RESULTS);
       return;
     }
+
+    // R90-D3：fresh/keep 新鲜窗口（R16 范式）。retryToken 变化 = 强制重查，绕过 fresh 复用。
+    const force = lastRetryRef.current !== retryToken;
+    lastRetryRef.current = retryToken;
+    const hit = cacheRef.current.get(kw);
+    const verdict = shouldRequery(hit ? hit.at : null, Date.now());
+    if (verdict === 'fresh' && !force && hit) {
+      seqRef.current += 1;
+      setResults(hit.results);
+      setTotals(hit.totals);
+      return;
+    }
+
     const seq = ++seqRef.current;
-    setResults(LOADING_RESULTS);
+    const keepStale = verdict === 'requery' && !force;
+    const run = {
+      results: keepStale ? resultsRef.current : LOADING_RESULTS,
+      totals: keepStale ? totalsRef.current : { task: 0, execution: 0 },
+    };
+    const entry: PaletteSearchCacheEntry = { at: Date.now(), results: run.results, totals: run.totals };
+    cacheRef.current.delete(kw);
+    cacheRef.current.set(kw, entry);
+    while (cacheRef.current.size > PALETTE_SEARCH_CACHE_MAX_ENTRIES) {
+      const oldest = cacheRef.current.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      cacheRef.current.delete(oldest);
+    }
+    if (!keepStale) setResults(LOADING_RESULTS);
+
     const alive = () => seqRef.current === seq;
-    const controller = new AbortController();
+    const applyResults = (next: SearchResults) => {
+      run.results = next;
+      entry.results = next;
+      entry.at = Date.now();
+      setResults(next);
+    };
+    const applyTotals = (next: { task: number; execution: number }) => {
+      run.totals = next;
+      entry.totals = next;
+      entry.at = Date.now();
+      setTotals(next);
+    };
+    const setResultsForDispatch: Dispatch<SetStateAction<SearchResults>> = (action) => {
+      const next =
+        typeof action === 'function'
+          ? (action as (prev: SearchResults) => SearchResults)(run.results)
+          : action;
+      applyResults(next);
+    };
     const runIfAlive = (fn: () => void) => {
       if (alive()) fn();
     };
+    const controller = new AbortController();
 
-    dispatchWorkspaceSearch({ kw, signal: controller.signal, alive, sessionTitlesRef, setResults });
+    dispatchWorkspaceSearch({ kw, signal: controller.signal, alive, sessionTitlesRef, setResults: setResultsForDispatch });
 
     tasksApi
       .list({ page: 1, pageSize: taskPageSize, q: kw })
       .then((page) => runIfAlive(() => {
         const items = page.items ?? [];
-        setTotals((prev) => ({ ...prev, task: page.total ?? items.length }));
-        setResults((prev) => ({ ...prev, task: { status: 'ok', items } }));
+        applyTotals({ ...run.totals, task: page.total ?? items.length });
+        applyResults({ ...run.results, task: { status: 'ok', items } });
       }))
       .catch(() => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, task: { status: 'error', items: [] } }));
+        applyResults({ ...run.results, task: { status: 'error', items: [] } });
       }));
 
     executorsApi
       .list()
       .then((items) => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, executor: { status: 'ok', items: items ?? [] } }));
+        applyResults({ ...run.results, executor: { status: 'ok', items: items ?? [] } });
       }))
       .catch(() => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, executor: { status: 'error', items: [] } }));
+        applyResults({ ...run.results, executor: { status: 'error', items: [] } });
       }));
 
     applicationsApi
       .list()
       .then((items) => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, application: { status: 'ok', items: items ?? [] } }));
+        applyResults({ ...run.results, application: { status: 'ok', items: items ?? [] } });
       }))
       .catch(() => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, application: { status: 'error', items: [] } }));
+        applyResults({ ...run.results, application: { status: 'error', items: [] } });
       }));
 
     tasksApi
       .allExecutions({ page: 1, pageSize: executionPageSize, taskName: kw })
       .then((page) => runIfAlive(() => {
         const items = page.items ?? [];
-        setTotals((prev) => ({ ...prev, execution: page.total ?? items.length }));
-        setResults((prev) => ({ ...prev, execution: { status: 'ok', items } }));
+        applyTotals({ ...run.totals, execution: page.total ?? items.length });
+        applyResults({ ...run.results, execution: { status: 'ok', items } });
       }))
       .catch(() => runIfAlive(() => {
-        setResults((prev) => ({ ...prev, execution: { status: 'error', items: [] } }));
+        applyResults({ ...run.results, execution: { status: 'error', items: [] } });
       }));
 
     return () => controller.abort();

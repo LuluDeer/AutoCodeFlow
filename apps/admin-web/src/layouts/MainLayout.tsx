@@ -61,6 +61,8 @@ import { SiderNavFilter } from './SiderNavFilter';
 const CommandPalette = lazy(() => import('../components/CommandPalette'));
 // HOTKEY-01：全站快捷键（g 前缀跳转 + ? 速查 Modal）——在本壳层挂载一次
 import useGlobalHotkeys from '../hooks/useGlobalHotkeys';
+import { isEditableTarget, isInsideOverlay } from '../hooks/useGlobalHotkeys';
+import { nextQuickOpenAction } from '../components/command-palette-freshness';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useLazyMount } from '../hooks/useLazyMount';
 const GlobalShortcutsCheatSheetModal = lazy(
@@ -155,6 +157,10 @@ export default function MainLayout() {
   const paletteMounted = useLazyMount(paletteOpen);
   // HOTKEY-01：快捷键速查 Modal（? / Shift+/ 唤起，Esc 关闭）
   const [helpOpen, setHelpOpen] = useState(false);
+  const paletteOpenRef = useRef(paletteOpen);
+  paletteOpenRef.current = paletteOpen;
+  const helpOpenRef = useRef(helpOpen);
+  helpOpenRef.current = helpOpen;
   const helpMounted = useLazyMount(helpOpen);
   const handleToggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   // ⌘K 面板 / 速查 Modal 任一打开中：g 序列与 ? 一律忽略（hook 内另有输入态/弹层护栏）
@@ -211,8 +217,16 @@ export default function MainLayout() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+        // R90-D3 · R15 范式：快捷打开是状态机——已开则关；关闭态只在上下文可用时打开
+        // （输入框聚焦 / 其它弹层打开时让路，不抢占输入、不叠弹层）。
+        const decision = nextQuickOpenAction({
+          isOpen: paletteOpenRef.current,
+          editableTarget: isEditableTarget(e.target),
+          overlayOpen: isInsideOverlay(e.target) || helpOpenRef.current,
+        });
+        if (decision === 'ignore') return;
         e.preventDefault();
-        setPaletteOpen((v) => !v);
+        setPaletteOpen(decision === 'open');
       }
     };
     window.addEventListener("keydown", onKeyDown);

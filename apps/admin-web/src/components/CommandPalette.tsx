@@ -92,6 +92,8 @@ import {
   WORKSPACE_ENTITY_KINDS,
 } from './palette-sections';
 import { resolvePaletteInput } from './command-palette-mode';
+import { nextQuickOpenAction } from './command-palette-freshness';
+import { isEditableTarget, isInsideOverlay } from '../hooks/useGlobalHotkeys';
 import {
   getWorkspacePaletteLabels,
   PALETTE_GROUP_ICON,
@@ -701,8 +703,16 @@ export default function CommandPalette({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        // R90-D3 · R15 范式：快捷打开是状态机——已开则关；关闭态只在上下文可用时打开
+        // （输入框聚焦 / 其它弹层打开时让路，不抢占输入、不叠弹层）。
+        const decision = nextQuickOpenAction({
+          isOpen: openRef.current,
+          editableTarget: isEditableTarget(e.target),
+          overlayOpen: isInsideOverlay(e.target),
+        });
+        if (decision === 'ignore') return;
         e.preventDefault();
-        onOpenChange(!openRef.current);
+        onOpenChange(decision === 'open');
       }
     };
     window.addEventListener('keydown', onKeyDown);
