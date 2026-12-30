@@ -23,7 +23,7 @@ import {
 import StateError from '../../components/StateError';
 import PageSkeleton from '../../components/PageSkeleton';
 import { showApiError } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
@@ -311,43 +311,48 @@ function useTriggerActions(
     }
   };
 
-  /** 二次确认统一走主题化 Modal 出口（utils/modal）；停用为危险动作。 */
+  /** 二次确认走统一 confirmDanger 入口；停用为危险动作，失败保留弹窗供重试。 */
   const confirmDisable = (trigger: EmployeeTrigger) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('empDetail.triggers.actions.disableTitle'),
       content: t('empDetail.triggers.actions.disableDesc'),
-      okText: t('empDetail.triggers.actions.disable'),
+      confirmText: t('empDetail.triggers.actions.disable'),
       cancelText: t('empDetail.triggers.actions.cancel'),
       okButtonProps: {
         danger: true,
         id: `employee-trigger-confirm-ok-${trigger.id}`,
       },
+      keepOpenOnRejection: true,
       onOk: () => runAction('disable', trigger),
     });
   };
 
   const confirmEnable = (trigger: EmployeeTrigger) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('empDetail.triggers.actions.enableTitle'),
       content: t('empDetail.triggers.actions.enableDesc'),
-      okText: t('empDetail.triggers.actions.enable'),
+      confirmText: t('empDetail.triggers.actions.enable'),
       cancelText: t('empDetail.triggers.actions.cancel'),
+      danger: false,
       okButtonProps: {
         id: `employee-trigger-confirm-ok-${trigger.id}`,
       },
+      keepOpenOnRejection: true,
       onOk: () => runAction('enable', trigger),
     });
   };
 
   const confirmRunNow = (trigger: EmployeeTrigger) => {
-    Modal.confirm({
+    void confirmDanger({
       title: t('empDetail.triggers.actions.runTitle'),
       content: t('empDetail.triggers.actions.runDesc'),
-      okText: t('empDetail.triggers.actions.runNow'),
+      confirmText: t('empDetail.triggers.actions.runNow'),
       cancelText: t('empDetail.triggers.actions.cancel'),
+      danger: false,
       okButtonProps: {
         id: `employee-trigger-confirm-ok-${trigger.id}`,
       },
+      keepOpenOnRejection: true,
       onOk: () => runAction('run', trigger),
     });
   };

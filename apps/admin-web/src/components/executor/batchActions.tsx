@@ -12,7 +12,6 @@
  * onSettle）、rotate 结果弹窗回调（onTokenSummary）与完成回调（onDone）。
  */
 import { Alert, Tag, Typography } from 'antd';
-import { Modal as confirmModal } from '../../utils/modal';
 import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import type { Executor } from '../../api/executors';
@@ -215,7 +214,7 @@ export function confirmBatchReloadConfig(params: BatchConfirmParams): void {
 export function confirmBatchRotateToken(params: BatchConfirmParams): void {
   const { executors, t, onStart, onSettle, onTokenSummary, onDone } = params;
   if (executors.length === 0) return;
-  confirmModal.confirm({
+  void confirmDanger({
     title: t('batchAction.rotateConfirmTitle', { count: executors.length }),
     width: 560,
     content: (
@@ -238,7 +237,7 @@ export function confirmBatchRotateToken(params: BatchConfirmParams): void {
         </div>
       </div>
     ),
-    okText: t('batchAction.confirmRotate'),
+    confirmText: t('batchAction.confirmRotate'),
     okButtonProps: { danger: true },
     cancelText: t('batchAction.cancel'),
     onOk: async () => {

@@ -13,7 +13,7 @@ import type { MutableRefObject } from 'react';
 import { Button, Input, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { AgentGrantInventoryItem } from '../../api/agent';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 
 const { Text } = Typography;
 
@@ -81,7 +81,7 @@ export default function GrantRevokeButton({
     confirmingRef.current = true;
     setConfirming(true);
     reasonRef.current = '';
-    Modal.confirm({
+    void confirmDanger({
       title: t('agents.grantInventory.revokeTitle'),
       content: (
         <div>
@@ -89,7 +89,7 @@ export default function GrantRevokeButton({
           <RevokeReasonField reasonRef={reasonRef} />
         </div>
       ),
-      okText: t('agents.grantInventory.revokeConfirmOk'),
+      confirmText: t('agents.grantInventory.revokeConfirmOk'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {

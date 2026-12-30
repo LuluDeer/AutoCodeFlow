@@ -15,7 +15,7 @@ import {
 import type { Capability } from '../../api/capabilities';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { useIsMobile } from '../../hooks/useIsMobile';
 // R30：<1440 收掉到期/授予时间/父授权 ID（1024 保住授权身份/能力/配额/状态/操作）。
 import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
@@ -404,11 +404,11 @@ export default function EmployeeGrantsPanel({
   }
 
   function handleRevokeClick(grant: EmployeeGrant) {
-    // 二次确认走主题化 Modal 出口（utils/modal），danger 强调不可逆。
-    confirmModal.confirm({
+    // 二次确认走统一 confirmDanger 入口，单次 settle + danger 强调不可逆。
+    void confirmDanger({
       title: t('empDetail.grants.revokeConfirmTitle'),
       content: t('empDetail.grants.revokeConfirmDesc'),
-      okText: t('empDetail.grants.revokeOk'),
+      confirmText: t('empDetail.grants.revokeOk'),
       okButtonProps: { danger: true },
       cancelText: t('empDetail.grants.revokeCancel'),
       onOk: () => doRevoke(grant),

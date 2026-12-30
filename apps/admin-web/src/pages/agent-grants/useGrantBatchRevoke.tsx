@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import { agentApi, type AgentGrantInventoryItem } from '../../api/agent';
 import { getErrMsg } from '../../utils/error';
-import { Modal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import GrantBatchConfirmContent from './GrantBatchConfirm';
 import type { GrantBatchBarProps } from './GrantBatchBar';
@@ -181,12 +181,12 @@ export function useGrantBatchRevoke({
     confirmingRef.current = true;
     const reasonRef = { current: '' };
     const count = targets.length;
-    Modal.confirm({
+    void confirmDanger({
       title: retry
         ? t('agents.grantBatch.retryTitle', { count })
         : t('agents.grantBatch.confirmTitle', { count }),
       content: <GrantBatchConfirmContent count={count} retry={retry} reasonRef={reasonRef} />,
-      okText: retry
+      confirmText: retry
         ? t('agents.grantBatch.retryOk', { count })
         : t('agents.grantBatch.confirmOk', { count }),
       cancelText: t('common.cancel'),

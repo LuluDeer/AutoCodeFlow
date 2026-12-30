@@ -46,6 +46,17 @@ export interface ConfirmDangerOptions {
   preferenceStorage?: ConfirmPreferenceStorage | null;
   /** R108-V1：opt-in 永久删除防误触——确认按钮无默认焦点，Enter 不触发确认，须显式点击。 */
   noDefaultButton?: boolean;
+  /** R117-E2：opt-in 透传 antd Modal.confirm 展示属性（不恢复双 settle）。 */
+  width?: number;
+  afterClose?: () => void;
+  /** opt-in 透传 ok 按钮属性；与 danger 默认值合并（显式 danger 优先）。 */
+  okButtonProps?: { danger?: boolean; id?: string };
+  /** opt-in：取消/关闭时的同步清理回调（在 settle(false) 之前调用）。 */
+  onCancel?: () => void;
+  /** opt-in：在弹窗内执行确认动作；配合 keepOpenOnRejection 保留失败重试弹窗。 */
+  onOk?: () => void | Promise<void>;
+  /** opt-in：onOk 抛错时不 settle（弹窗保持打开供重试/取消），单次 settle 语义不变。 */
+  keepOpenOnRejection?: boolean;
 }
 
 export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
@@ -109,10 +120,22 @@ export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
       content: body,
       okText: opts.confirmText,
       cancelText: opts.cancelText,
-      okButtonProps: opts.danger === false ? undefined : { danger: true },
+      width: opts.width,
+      afterClose: opts.afterClose,
+      okButtonProps: {
+        ...(opts.danger === false ? {} : { danger: true }),
+        ...opts.okButtonProps,
+      },
       // antd 6：autoFocusButton:null 使 OK/Cancel 均不自动获焦；上面的捕获态 Enter 守卫兜底。
       autoFocusButton: opts.noDefaultButton ? null : undefined,
-      onOk: () => {
+      onOk: async () => {
+        try {
+          if (opts.onOk) await opts.onOk();
+        } catch (err) {
+          if (opts.keepOpenOnRejection) throw err;
+          settle(false);
+          return;
+        }
         if (offerDontAsk && dontAsk && prefKey) {
           const result = rememberDontAskAgain(storage, prefKey);
           if (!result.ok) {
@@ -124,6 +147,7 @@ export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
         settle(true);
       },
       onCancel: () => {
+        opts.onCancel?.();
         settle(false);
       },
     });

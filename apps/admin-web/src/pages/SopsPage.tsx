@@ -618,7 +618,7 @@ export default function SopsPage() {
           // 或直接取消并归档。只有「取消」一条路等于逼用户盲签：他不知道
           // 这些工单是谁的、跑到哪一步、取消会不会丢掉正在跑的结果。
           let openDetailAfterClose = false;
-          confirmModal.confirm({
+          void confirmDanger({
             title: t('sops.archive.cancelAssignmentsTitle', { slug: record.slug }),
             content: (
               <>
@@ -636,7 +636,7 @@ export default function SopsPage() {
                 </Button>
               </>
             ),
-            okText: t('sops.archive.cancelAssignmentsOk'),
+            confirmText: t('sops.archive.cancelAssignmentsOk'),
             okButtonProps: { danger: true },
             cancelText: t('sops.cancel'),
             // 「先查看」不依赖 afterClose：antd 的关闭动画时机在 jsdom 下不可靠
