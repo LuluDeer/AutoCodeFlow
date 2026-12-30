@@ -2,11 +2,21 @@
  * R80-U2 · 中台统一连接指示器（三态：online 不显示 / degraded 原因 + 倒计时 / offline 显式 + 手动重试）。
  * 与旧的 reconnect-reason chip 整合为同一出口，保证会话头至多一条连接提示。
  */
-import { memo } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReloadOutlined } from '@ant-design/icons';
+import { notification } from 'antd';
 import type { ConnectionReason, ConnectionState } from './connection-status';
+import {
+  createOfflineAlertsState,
+  stepOfflineAlerts,
+  type OfflineAlertsEvent,
+  type OfflineAlertsState,
+} from './offline-alerts';
 import './connection-indicator.css';
+
+/** 离线/恢复通知共用单一 key：成对替换，绝不堆叠。 */
+const OFFLINE_ALERT_KEY = 'acf-connection-offline-alert';
 
 export interface ConnectionIndicatorProps {
   state: ConnectionState;
@@ -42,6 +52,55 @@ export const ConnectionIndicator = memo(function ConnectionIndicator({
   recoveredReasonText = null,
 }: ConnectionIndicatorProps) {
   const { t } = useTranslation();
+  const alertStateRef = useRef<OfflineAlertsState>(createOfflineAlertsState());
+  const alertTextRef = useRef({ offlineText: '', recoveryText: '' });
+  alertTextRef.current = {
+    offlineText: `${t('workbench.connection.offline')} · ${reasonTextOf(t, reason)}`,
+    recoveryText: t('workbench.stream.reconnected', { reason: reasonTextOf(t, reason) }),
+  };
+
+  const dispatchAlert = useCallback((event: OfflineAlertsEvent) => {
+    const { state: next, commands } = stepOfflineAlerts(alertStateRef.current, event, Date.now());
+    alertStateRef.current = next;
+    for (const cmd of commands) {
+      if (cmd.type === 'cancel') {
+        notification.destroy(OFFLINE_ALERT_KEY);
+        continue;
+      }
+      const message =
+        cmd.kind === 'offline' ? alertTextRef.current.offlineText : alertTextRef.current.recoveryText;
+      const instance = notification.open({
+        key: OFFLINE_ALERT_KEY,
+        message,
+        type: cmd.kind === 'offline' ? 'warning' : 'success',
+        duration: 0,
+      });
+      void Promise.resolve(instance).then((shown) => {
+        const settled = stepOfflineAlerts(
+          alertStateRef.current,
+          { type: 'showSettled', token: cmd.token, shown: Boolean(shown) },
+          Date.now(),
+        );
+        alertStateRef.current = settled.state;
+        for (const cancel of settled.commands) {
+          if (cancel.type === 'cancel') notification.destroy(OFFLINE_ALERT_KEY);
+        }
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (state === 'offline') {
+      dispatchAlert({ type: 'disconnected' });
+      dispatchAlert({ type: 'check' });
+      const id = window.setInterval(() => dispatchAlert({ type: 'check' }), 1000);
+      return () => window.clearInterval(id);
+    }
+    if (state === 'online') dispatchAlert({ type: 'connected' });
+    return undefined;
+  }, [state, dispatchAlert]);
+
+  useEffect(() => () => { notification.destroy(OFFLINE_ALERT_KEY); }, []);
 
   if (state === 'online') {
     if (!recoveredReasonText) return null;
