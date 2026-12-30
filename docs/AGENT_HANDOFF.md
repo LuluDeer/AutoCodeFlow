@@ -1,5 +1,12 @@
 # AutoCodeFlow 代理交接记录
 
+## 本次交接（2026-12-31 · 桌面客户端交互与工作台侧栏）
+
+- **工作台侧栏**：待办从工作区标题和会话树之间迁出，放到新任务下方作为全局入口；默认是一行、只显示优先计数，展开可滚动，显式已读与待确认仍独立。筛选合入单个弹层，默认不展示五个筛选胶囊，生效范围可见且可清除。工作区、会话、待办和新任务的主文字实测 13px；工作区区段标题 12px；主要图标盒 14px，待办及项目图文间距 6px。仅对本机默认密度实测，未声明所有显示缩放视觉一致。
+- **其他交互**：新任务在可见固定侧栏或打开的抽屉中只有一个入口，侧栏不可用时切到主区；模式切换保持键盘焦点，执行器设置返回原页，状态页的在线摘要不再是空操作按钮。连接向导忽略旧 URL 的过期回复；跳过说明以中英文明确首次开任务需配置模型。
+- **验收级别**：macOS 真实 Electron（隔离 profile、缓存运行时 45.6.1）目标 9 例通过；页面数据按用例使用隔离夹具，向导连接测试用实际 IPC 与 loopback HTTP。最终侧栏英文压力/亮暗/三尺寸几何用例 18 例无错误或警告；在本轮中间的全桌面矩阵中文、英文各 120 例通过。已复看无网格宽窗和 800×560 抽屉截图；新增场景测待办、筛选、向导连接，未放宽几何规则。定向 `make check` 和渲染器构建通过。
+- **复跑**：先 `npm --prefix apps/executor-desktop run build:main`、`npm --prefix apps/executor-desktop run build:renderer`，再从桌面包运行 `npm run test:e2e -- navigation-continuity.spec.js needs-you-hierarchy.spec.js wizard-connection-feedback.spec.js`。标准探针用 `make ui-audit TARGET=desktop EXTENDED=1 INTERACTIONS=1`；人工对照及度量见 `artifacts/verification/desktop-experience/`。未打包或安装，也未改服务器和用户实际配置。
+
 ## 本次交接（2026-12-30 · Wave 107 · R121 · 最终交接）
 
 - **最终基线**：commit `f2b590a11`（Wave 107 两批代码提交：`c4db901e9` I1 恢复决议接工作台、`f2b590a11` I2 数字格式扩页；另 `a4eb4a660` 为 Wave 106 台账）；代码工作树干净、未 push；R79–R121 累计约 189 个提交（不含随后 Wave 107 台账提交）。用户已要求本会话收口，新会话依据本交接段与 `docs/plan/rounds/AUTONOMY-STATE.md` 直接续做 R122。
