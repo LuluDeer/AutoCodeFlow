@@ -12,7 +12,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import AppDeploymentPage, { deploymentFailureHint } from '../pages/AppDeploymentPage';
+import AppDeploymentPage from '../pages/AppDeploymentPage';
+import { deploymentFailureHint } from '../pages/app-deployments/deploymentFailureHint';
 import { deploymentsApi, applicationsApi } from '../api/applications';
 import { executorsApi } from '../api/executors';
 import { useAuthStore } from '../store/auth';

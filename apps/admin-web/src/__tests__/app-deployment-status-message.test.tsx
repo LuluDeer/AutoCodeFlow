@@ -143,12 +143,16 @@ describe('P1-8 部署失败详情可展开 + 复制', () => {
   it('源码守卫：executor 列真的挂载了 DeployStatusMessage（不是又退回单行 ellipsis）', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
-    const src = await fs.readFile(
-      path.resolve(process.cwd(), 'src/pages/AppDeploymentPage.tsx'),
+    const cellParts = await fs.readFile(
+      path.resolve(process.cwd(), 'src/pages/app-deployments/deploymentCellParts.tsx'),
       'utf-8',
     );
-    expect(src).toMatch(/function DeployStatusMessage/);
-    expect(src).toMatch(/statusMessage && <DeployStatusMessage/);
+    const columns = await fs.readFile(
+      path.resolve(process.cwd(), 'src/pages/app-deployments/deploymentColumns.tsx'),
+      'utf-8',
+    );
+    expect(cellParts).toMatch(/function DeployStatusMessage/);
+    expect(columns).toMatch(/statusMessage && <DeployStatusMessage/);
   });
 
   it('R258 歧义文案：后端原样下发的短消息完整可见，复制载荷逐字等于它', async () => {

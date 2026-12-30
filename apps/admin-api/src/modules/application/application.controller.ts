@@ -92,7 +92,7 @@ import { UpgradeAllDto } from "./dto/rollout.dto";
 import * as fs from "fs";
 import * as path from "path";
 // R5a：上传包内容寻址——对暂存字节流式计算 sha256，作为落盘路径成分。
-import { createHash, createHmac } from "crypto";
+import { createHmac } from "crypto";
 // FEAT-21: HMAC 校验收敛到共享纯函数（与 alerts / 任务 webhook 同源）
 import { verifyWebhookSignature } from "../../common/utils/webhook-hmac.util";
 // LOG-INJ：webhook 是 @Public 端点，dto.* / delivery 头全由调用方控制；把它们
@@ -118,7 +118,6 @@ import {
   resolveZipGuardLimits,
 } from "../../common/utils/zip-guard.util";
 // P1-11：从上传 zip 中读取 manifest（JSON / YAML，按需读中央目录 + 单个条目）
-import { readManifestFromZip } from "../../common/utils/zip-manifest.util";
 import {
   ClamdInfectionError,
   ClamdUnavailableError,
@@ -131,34 +130,17 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
-
-/**
- * Same-volume staging dir for the /applications/upload multer diskStorage.
- * Keeping it inside `uploads/` (the final landing dir is `uploads/packages`)
- * makes the final move an atomic rename on one filesystem instead of buffering
- * up to 200 MB in the Node heap. Mirrors executor-package's PACKAGE_UPLOAD_TMP_DIR.
- */
-const APP_UPLOAD_STAGING_DIR = path.join(
-  process.cwd(),
-  "uploads",
-  ".app-upload-tmp",
-);
-
-/**
- * 应用包体积上限：`/applications/upload` 与「候选包 → 应用」同一口径
- * （multer FileInterceptor 的 limits 与转换路径的 stat.size 闸共用此值）。
- */
-const APP_PACKAGE_MAX_BYTES = 200 * 1024 * 1024;
-
-/** ZIP 魔数（`PK\x03\x04`）——内容闸，与扩展名闸并列。 */
-const APP_ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
-
-/**
- * 候选包 manifest.runtime 只认这些运行时（其余回落 python）。
- * 白名单而非透传：runtime 会进部署启动命令的分支选择，透传任意字符串等于
- * 把「用哪种解释器起进程」交给包内文本决定。
- */
-const CANDIDATE_RUNTIMES = new Set(["node", "python", "shell"]);
+import {
+  APP_PACKAGE_MAX_BYTES,
+  APP_UPLOAD_STAGING_DIR,
+  APP_ZIP_MAGIC,
+  CANDIDATE_RUNTIMES,
+  deriveApplicationName,
+  readHeadBytes,
+  readManifestFields,
+  sanitizePackageFilename,
+  sha256File,
+} from "./application-controller-helpers";
 
 @ApiTags("Application Management")
 @ApiBearerAuth()
@@ -206,119 +188,6 @@ export class ApplicationController {
     } catch {
       // best-effort; multer will surface a real error at upload time
     }
-  }
-
-  /** Read the first `count` bytes of the staged file without loading it all. */
-  private async readHeadBytes(
-    filePath: string,
-    count: number,
-  ): Promise<Buffer> {
-    const handle = await fs.promises.open(filePath, "r");
-    try {
-      const buf = Buffer.alloc(count);
-      const { bytesRead } = await handle.read(buf, 0, count, 0);
-      return buf.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-  }
-
-  /**
-   * R5a: streaming SHA-256 of the staged package（内容寻址键）。与
-   * readHeadBytes 同款句柄分块读——最大 200 MB 的包逐 1 MB 喂给哈希，
-   * 从不整段进 Node 堆。
-   */
-  private async sha256File(filePath: string): Promise<string> {
-    const hash = createHash("sha256");
-    const handle = await fs.promises.open(filePath, "r");
-    try {
-      const chunk = Buffer.alloc(1024 * 1024);
-      for (;;) {
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
-        if (bytesRead === 0) break;
-        hash.update(chunk.subarray(0, bytesRead));
-      }
-    } finally {
-      await handle.close();
-    }
-    return hash.digest("hex");
-  }
-
-  /**
-   * R5a: 把用户提供的原始文件名收敛成单个安全路径段：剥目录分量（两种分隔符
-   * 都剥——旧版浏览器会上报完整 Windows 路径），只保留 [A-Za-z0-9._-]
-   * （与旧扁平命名对表单 name 的清洗同一字符类），拆掉 `..` 连写，去掉前导
-   * 点（express.static 默认 ignore dotfiles，点文件名会 404），超长截断且保住
-   * 已通过上游校验的 `.zip` 后缀。产物直接进 URL 与磁盘路径。
-   */
-  private sanitizePackageFilename(originalname: string): string {
-    const base = path.basename(originalname.replace(/\\/g, "/"));
-    let cleaned = base.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/\.\.+/g, ".");
-    cleaned = cleaned.replace(/^\.+/, "");
-    if (!cleaned.toLowerCase().endsWith(".zip")) {
-      cleaned = `${cleaned || "package"}.zip`;
-    }
-    if (cleaned.length > 120) cleaned = `${cleaned.slice(0, 116)}.zip`;
-    return cleaned;
-  }
-
-  /**
-   * P1-11 / R5a：从 zip 中读 manifest 并抽出回填字段（`/applications/upload`
-   * 与「候选包 → 应用」共用同一份解析口径）。
-   *
-   * 容错语义：找不到 / 损坏 / 非法 JSON / 复杂 YAML 一律只 warn 并返回空对象
-   * ——manifest 是增强不是闸门。`label` 只进日志，调用方须先经 `firstLineOf`
-   * 归一（用户可控文本不得原样插值进日志）。
-   */
-  private readManifestFields(
-    zipPath: string,
-    label: string,
-  ): {
-    manifest?: Record<string, unknown>;
-    entrypoint?: string;
-    runtime?: string;
-  } {
-    try {
-      const manifestText = readManifestFromZip(zipPath);
-      if (!manifestText) return {};
-      const parsed: unknown = JSON.parse(manifestText);
-      if (!parsed || typeof parsed !== "object") return {};
-      const manifest = parsed as Record<string, unknown>;
-      const entrypoint =
-        typeof manifest.entrypoint === "string" && manifest.entrypoint
-          ? manifest.entrypoint
-          : undefined;
-      const runtime =
-        typeof manifest.runtime === "string" && manifest.runtime
-          ? manifest.runtime
-          : undefined;
-      this.logger.log(
-        `Parsed manifest from ${label}: runtime=${firstLineOf(runtime ?? "-")} entrypoint=${firstLineOf(entrypoint ?? "-")}`,
-      );
-      return { manifest, entrypoint, runtime };
-    } catch (err: unknown) {
-      this.logger.warn(
-        `zip manifest 解析失败（忽略，继续）: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return {};
-    }
-  }
-
-  /**
-   * P7d：候选包名 → 目标应用名。`sop-<slug>` 去前导 `sop-`，只留
-   * `[A-Za-z0-9._-]`（与 `sanitizePackageFilename` 同一字符类，避免把
-   * 包名里的路径/控制字符带进应用名），空则 `candidate-app`，并按
-   * `applications.name` 的 100 字符上限截断。
-   */
-  private deriveApplicationName(
-    packageName: string | null | undefined,
-  ): string {
-    const raw = typeof packageName === "string" ? packageName.trim() : "";
-    const withoutPrefix = raw.toLowerCase().startsWith("sop-")
-      ? raw.slice(4)
-      : raw;
-    const cleaned = withoutPrefix.replace(/[^A-Za-z0-9._-]/g, "");
-    return (cleaned || "candidate-app").slice(0, 100);
   }
 
   @Get()
@@ -557,7 +426,7 @@ export class ApplicationController {
         throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP);
       }
       // Read only the first 4 bytes from the staged temp file.
-      const head = await this.readHeadBytes(tmpPath, 4);
+      const head = await readHeadBytes(tmpPath, 4);
       if (head.length < 4 || !head.equals(APP_ZIP_MAGIC)) {
         throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP_ARCHIVE);
       }
@@ -663,7 +532,7 @@ export class ApplicationController {
       // R5a（内容寻址，评审 §4.5/§九 5a）：对暂存字节流式计算 sha256——同字节
       // 重复上传得到同一路径/同一 URL（执行器按 URL 键控的 zip 字节缓存天然
       // 去重命中），URL 与字节内容绑定，天然可校验。
-      const sha = await this.sha256File(tmpPath);
+      const sha = await sha256File(tmpPath);
 
       // P1-11：解析 zip 内 manifest（manifest.json / manifest.yaml / manifest.yml），
       // 回填 manifest/entrypoint/runtime；YAML 分支由 readManifestFromZip 归一为
@@ -681,9 +550,10 @@ export class ApplicationController {
         manifest: manifestParsed,
         entrypoint: manifestEntrypoint,
         runtime: manifestRuntime,
-      } = this.readManifestFields(
+      } = readManifestFields(
         tmpPath,
         `uploaded package for ${firstLineOf(name)}`,
+        this.logger,
       );
 
       // R5a：内容寻址路径嵌 <appId>，应用行必须先于文件落地存在。已有应用直接
@@ -721,7 +591,7 @@ export class ApplicationController {
       const targetDir = path.join(uploadsDir, app.id, sha);
       if (!fs.existsSync(targetDir))
         fs.mkdirSync(targetDir, { recursive: true });
-      const origName = this.sanitizePackageFilename(file.originalname);
+      const origName = sanitizePackageFilename(file.originalname);
       const zipPath = path.join(targetDir, origName);
       let landedFresh = false;
       if (!fs.existsSync(zipPath)) {
@@ -886,7 +756,7 @@ export class ApplicationController {
         violation: "oversize-candidate-package",
       });
     }
-    const head = await this.readHeadBytes(sourceFile, 4);
+    const head = await readHeadBytes(sourceFile, 4);
     if (head.length < 4 || !head.equals(APP_ZIP_MAGIC)) {
       throw new AppError(ErrorCode.APP_UPLOAD_NOT_ZIP_ARCHIVE);
     }
@@ -896,7 +766,11 @@ export class ApplicationController {
       manifest: manifestParsed,
       entrypoint: manifestEntrypoint,
       runtime: manifestRuntime,
-    } = this.readManifestFields(sourceFile, `candidate package ${pkg.id}`);
+    } = readManifestFields(
+      sourceFile,
+      `candidate package ${pkg.id}`,
+      this.logger,
+    );
 
     // 与 upload 同口径：缺 API_BASE_URL 时 fail-fast，且在任何落盘之前。
     const apiBase = this.configService.get<string>("app.apiBaseUrl");
@@ -910,7 +784,7 @@ export class ApplicationController {
     // 缺省值派生：候选包版本带 `+agent.<ts>` 构建元数据（且可能 64 字符），
     // 直接沿用会把每次交付都变成新版本，故默认 1.0.0 由调用方显式抬版本。
     const explicitName = typeof dto.name === "string" ? dto.name.trim() : "";
-    const name = explicitName || this.deriveApplicationName(pkg.name);
+    const name = explicitName || deriveApplicationName(pkg.name);
     const explicitVersion =
       typeof dto.version === "string" ? dto.version.trim() : "";
     const version = explicitVersion || "1.0.0";
@@ -929,7 +803,7 @@ export class ApplicationController {
       (pkg.type === "node" || pkg.type === "python" ? pkg.type : undefined);
     const runtime = derivedRuntime ?? app?.runtime ?? "python";
 
-    const sha = await this.sha256File(sourceFile);
+    const sha = await sha256File(sourceFile);
 
     if (!app) {
       app = await this.svc.create(
@@ -950,7 +824,7 @@ export class ApplicationController {
     const uploadsDir = path.join(process.cwd(), "uploads", "packages");
     const targetDir = path.join(uploadsDir, app.id, sha);
     if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-    const origName = this.sanitizePackageFilename(
+    const origName = sanitizePackageFilename(
       pkg.originalFilename || pkg.filename || `${pkg.name}.zip`,
     );
     const zipPath = path.join(targetDir, origName);

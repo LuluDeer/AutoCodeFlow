@@ -240,7 +240,7 @@ describe('UX-06 SopsPage：SOP 域枚举收敛到 utils/sop-label', () => {
   // 按旧路径只读 SopsPage.tsx 会读不到那些调用（R151 同类坑：测试路径过期，功能并未回退）。
   // 读两个文件拼接，断言一字不改。
   const SOPS = stripComments(
-    read('pages/SopsPage.tsx') + '\n' + read('pages/sops/AssignmentClarificationsList.tsx'),
+    read('pages/SopsPage.tsx') + '\n' + read('pages/sops/SopsPageParts.tsx') + '\n' + read('pages/sops/AssignmentClarificationsList.tsx'),
   );
 
   it('三个已知 SOP 状态都映射到 i18n key（sop.entity.ts SOP_STATUSES）', () => {
@@ -301,7 +301,7 @@ describe('UX-06 SopsPage：SOP 域枚举收敛到 utils/sop-label', () => {
   });
 
   it('状态/工单状态 Tag 不再裸渲染，澄清处置与附件类型走词表', () => {
-    expect(SOPS, 'SopsPage 未从 utils/sop-label 导入').toContain("from '../utils/sop-label'");
+    expect(SOPS, 'SopsPage 未从 utils/sop-label 导入').toContain("utils/sop-label");
     expect(SOPS).toContain('sopStatusLabel(status, t)');
     expect(SOPS).toContain('sopAssignmentStatusLabel(status, t)');
     // 旧形态钉住不回来：两个渲染器直接 `>{status}<` 输出后端 token
