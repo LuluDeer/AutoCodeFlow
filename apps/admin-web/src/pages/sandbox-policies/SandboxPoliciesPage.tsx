@@ -8,7 +8,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ColumnsType } from 'antd/es/table';
 import {
   Alert, Badge, Button, Card, Col, Collapse, DatePicker, Descriptions, Divider,
-  Drawer, Empty, Form, Input, InputNumber, Popconfirm, Row, Segmented, Select,
+  Drawer, Empty, Form, Input, InputNumber, Row, Segmented, Select,
   Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography, theme,
 } from 'antd';
 import {
@@ -30,6 +30,7 @@ import { copyText } from '../../utils/clipboard';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   SANDBOX_AUDIT_ACTIONS, SANDBOX_AUDIT_EVENT_KINDS, SANDBOX_MODES,
   SANDBOX_NETWORK_MODES, SANDBOX_SCOPE_TYPES,
@@ -413,9 +414,23 @@ function PoliciesTab({ bi, onSimulatePolicy, onCatalogMutated }: {
         <Space size={4}>
           <Button type="link" size="small" icon={<ExperimentOutlined />} onClick={() => onSimulatePolicy(r)}>{bi('预演', 'Simulate')}</Button>
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => { setEditing(r); setDrawerOpen(true); }}>{bi('编辑', 'Edit')}</Button>
-          <Popconfirm title={bi('确认删除该沙箱策略？', 'Delete this policy?')} description={bi('删除后立即生效，不影响历史审计证据。', 'Immediate effect; audit logs are preserved.')} okType="danger" okText={bi('删除', 'Delete')} cancelText={bi('取消', 'Cancel')} onConfirm={() => void handleDelete(r)}>
-            <Button type="link" size="small" danger icon={<DeleteOutlined />} />
-          </Popconfirm>
+          <Button
+            type="link"
+            size="small"
+            danger
+            icon={<DeleteOutlined />}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: bi('确认删除该沙箱策略？', 'Delete this policy?'),
+                description: bi('删除后立即生效，不影响历史审计证据。', 'Immediate effect; audit logs are preserved.'),
+                okText: bi('删除', 'Delete'),
+                cancelText: bi('取消', 'Cancel'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) void handleDelete(r);
+              });
+            }}
+          />
         </Space>
       ),
     },

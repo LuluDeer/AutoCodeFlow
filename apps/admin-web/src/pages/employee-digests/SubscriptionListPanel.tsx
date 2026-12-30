@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import {
   Button,
   Empty,
-  Popconfirm,
   Space,
   Switch,
   Table,
@@ -18,6 +17,7 @@ import type { Subscription } from './types';
 import { periodTypeLabel, weekdayLabel } from './labels';
 import LoadingState from '../../components/LoadingState';
 import StateError from '../../components/StateError';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 
 const { Text } = Typography;
 
@@ -113,14 +113,21 @@ export function SubscriptionListPanel({
           <Button type="link" size="small" onClick={() => onOpenModal(row)}>
             {t('employeeDigests.action.edit')}
           </Button>
-          <Popconfirm
-            title={t('employeeDigests.subscription.deleteConfirm')}
-            onConfirm={() => onRemove(row)}
+          <Button
+            type="link"
+            size="small"
+            danger
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('employeeDigests.subscription.deleteConfirm'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) onRemove(row);
+              });
+            }}
           >
-            <Button type="link" size="small" danger>
-              {t('employeeDigests.action.delete')}
-            </Button>
-          </Popconfirm>
+            {t('employeeDigests.action.delete')}
+          </Button>
         </Space>
       ),
     },

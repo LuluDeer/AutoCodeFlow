@@ -11,12 +11,12 @@ import {
   Space,
   Button,
   Empty,
-  Popconfirm,
   Tooltip,
   Input,
   theme,
 } from 'antd';
 import { message } from '../utils/toast';
+import { dangerPopconfirm } from '../utils/dangerPopconfirm';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -499,28 +499,30 @@ export default function TaskTemplatesPage() {
                       {t('templates.edit')}
                     </Button>
                   )}
+                  {/* UI-09 图标按钮 a11y：删除按钮是 icon-only——antd 不会把
+                    Tooltip 转成 aria-label，必须显式补 aria-label（可访问名
+                    不再依赖图标的 aria-label="delete"）；图标本身纯装饰。 */}
                   {canManageTemplate(tpl, user) && (
-                    <Popconfirm
-                      title={t('templates.deleteConfirm')}
-                      okText={t('templates.deleteOk')}
-                      cancelText={t('templates.cancel')}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => handleDelete(tpl.id)}
-                    >
-                      {/* UI-09 图标按钮 a11y：删除按钮是 icon-only——antd 不会把
-                        Tooltip 转成 aria-label，必须显式补 aria-label（可访问名
-                        不再依赖图标的 aria-label="delete"）；图标本身纯装饰。 */}
-                      <Tooltip title={t('templates.delete')}>
-                        <Button
-                          type="text"
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined aria-hidden />}
-                          aria-label={t('templates.delete')}
-                          loading={deletingId === tpl.id}
-                        />
-                      </Tooltip>
-                    </Popconfirm>
+                    <Tooltip title={t('templates.delete')}>
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined aria-hidden />}
+                        aria-label={t('templates.delete')}
+                        loading={deletingId === tpl.id}
+                        onClick={(event) => {
+                          void dangerPopconfirm({
+                            title: t('templates.deleteConfirm'),
+                            okText: t('templates.deleteOk'),
+                            cancelText: t('templates.cancel'),
+                            event,
+                          }).then((confirmed) => {
+                            if (confirmed) handleDelete(tpl.id);
+                          });
+                        }}
+                      />
+                    </Tooltip>
                   )}
                 </div>
               </Card>

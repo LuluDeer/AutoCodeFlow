@@ -98,7 +98,7 @@ const norm = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g,
 
 /** 移除确认气泡的确认/取消键（antd 两个汉字按钮会在文字间插空格，按 class 定位）。 */
 const popButtons = (): HTMLButtonElement[] =>
-  Array.from(document.querySelectorAll('.ant-popconfirm-buttons button')) as HTMLButtonElement[];
+  Array.from(document.querySelectorAll('[data-danger-popconfirm] .ant-popconfirm-buttons button')) as HTMLButtonElement[];
 const popOk = (): HTMLButtonElement => {
   const btns = popButtons();
   expect(btns.length).toBe(2);
@@ -111,7 +111,7 @@ const popCancel = (): HTMLButtonElement => {
 };
 /** 关闭后的气泡会留 DOM（jsdom 动画不结束）→ 用 class 过滤出仍活跃的那只。 */
 const activePopconfirm = (): Element | null =>
-  Array.from(document.querySelectorAll('.ant-popconfirm')).find(
+  Array.from(document.querySelectorAll('[data-danger-popconfirm] .ant-popconfirm')).find(
     (el) => !/leave|hidden/.test(el.className),
   ) ?? null;
 
@@ -146,7 +146,7 @@ async function openRemoveConfirm(): Promise<HTMLButtonElement> {
     expect(btns.length).toBe(1);
     return btns[0] as HTMLButtonElement;
   });
-  fireEvent.click(removeBtn);
+  await act(async () => { fireEvent.click(removeBtn); });
   await waitFor(() => expect(activePopconfirm()).not.toBeNull());
   return popOk();
 }
@@ -182,7 +182,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  document.querySelectorAll('.ant-popconfirm, .ant-popover, .ant-select-dropdown, .ant-message').forEach((n) => n.remove());
+  document.querySelectorAll('[data-danger-popconfirm], .ant-popconfirm, .ant-popover, .ant-select-dropdown, .ant-message').forEach((n) => n.remove());
   vi.restoreAllMocks();
 });
 
@@ -232,16 +232,17 @@ describe('R32 MembersDrawer 移除二次确认', () => {
     fireEvent.click(ok);
     await waitFor(() => expect(projectsApi.removeMember).toHaveBeenCalledTimes(1));
 
-    // 在途：确认键进入 loading（antd 会同时 disabled）；行内移除按钮也 disabled。
-    await waitFor(() => expect(popOk().className).toContain('ant-btn-loading'));
+    // 统一 dangerPopconfirm：确认即单次 settle 并关闭弹窗；在途防重由行内按钮 loading/disabled 承担。
+    await waitFor(() => expect(activePopconfirm()).toBeNull());
     const rowBtn = Array.from(document.querySelectorAll('.ant-table button')).find(
       (b) => norm(b.textContent) === '移除',
     ) as HTMLButtonElement;
     expect(rowBtn.className).toContain('ant-btn-loading');
+    expect(rowBtn.disabled).toBe(true);
 
-    // 同帧再点确认键也不得再发请求（同步 Set 锁 + ActionButton 自身 clickedRef）。
-    fireEvent.click(popOk());
-    fireEvent.click(popOk());
+    // 同帧再点行内移除按钮也不得再发请求（busy 锁 + disabled）。
+    fireEvent.click(rowBtn);
+    fireEvent.click(rowBtn);
     expect(projectsApi.removeMember).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -267,8 +268,14 @@ describe('R32 MembersDrawer 失败可见 / 409 最后管理员', () => {
       (await screen.findAllByText('不能移除或降级项目最后一个管理员')).length,
     ).toBeGreaterThan(0);
     expect(projectsApi.removeMember).toHaveBeenCalledTimes(1);
-    // 失败后气泡已关闭（ActionButton 收到 resolve），但移除按钮可用 → 可重试。
+    // 失败后气泡已关闭（单次 settle），等待行内 busy 解除后按钮可用 → 可重试。
     await waitFor(() => expect(activePopconfirm()).toBeNull());
+    await waitFor(() => {
+      const retryBtn = Array.from(document.querySelectorAll('.ant-table button')).find(
+        (b) => norm(b.textContent) === '移除',
+      ) as HTMLButtonElement;
+      expect(retryBtn.disabled).toBe(false);
+    });
     const ok2 = await openRemoveConfirm();
     fireEvent.click(ok2);
     await waitFor(() => expect(projectsApi.removeMember).toHaveBeenCalledTimes(2));

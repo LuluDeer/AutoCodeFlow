@@ -15,7 +15,6 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Row,
   Space,
   Statistic,
@@ -37,6 +36,7 @@ import { copyText } from '../../utils/clipboard';
 import { showApiError } from '../../utils/error';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import type {
   ScimSyncStatus,
   ScimTokenCreated,
@@ -215,22 +215,25 @@ export default function ScimPanel() {
               >
                 {t('scim.tokens.rotate')}
               </Button>
-              <Popconfirm
-                title={t('scim.tokens.revokeConfirm')}
-                onConfirm={() => void handleRevoke(record)}
-                okText={t('scim.tokens.revoke')}
-                cancelText={t('scim.tokens.revokeCancel')}
+              <Button
+                size="small"
+                danger
+                disabled={busyId !== null}
+                loading={busyId === record.id}
+                data-testid={`scim-token-revoke-${record.id}`}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: t('scim.tokens.revokeConfirm'),
+                    okText: t('scim.tokens.revoke'),
+                    cancelText: t('scim.tokens.revokeCancel'),
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleRevoke(record);
+                  });
+                }}
               >
-                <Button
-                  size="small"
-                  danger
-                  disabled={busyId !== null}
-                  loading={busyId === record.id}
-                  data-testid={`scim-token-revoke-${record.id}`}
-                >
-                  {t('scim.tokens.revoke')}
-                </Button>
-              </Popconfirm>
+                {t('scim.tokens.revoke')}
+              </Button>
             </Space>
           ) : null,
       },

@@ -15,7 +15,6 @@ import {
   Empty,
   InputNumber,
   Modal,
-  Popconfirm,
   Space,
   Switch,
   Table,
@@ -28,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../utils/timeFormat';
 import { kbIngestApi } from '../../api/kbIngest';
 import {
@@ -366,16 +366,23 @@ export default function KbIngestSchedulesPanel() {
             <Button size="small" onClick={() => openRuns(record)}>
               {t('kbIngestSchedules.runsLabel')}
             </Button>
-            <Popconfirm
-              title={t('kbIngestSchedules.deleteConfirm')}
-              okText={t('kbIngestSchedules.deleteLabel')}
-              cancelText={t('kbIngestSchedules.cancelLabel')}
-              onConfirm={() => void handleDelete(record)}
+            <Button
+              size="small"
+              danger
+              loading={busyId === record.id}
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('kbIngestSchedules.deleteConfirm'),
+                  okText: t('kbIngestSchedules.deleteLabel'),
+                  cancelText: t('kbIngestSchedules.cancelLabel'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void handleDelete(record);
+                });
+              }}
             >
-              <Button size="small" danger loading={busyId === record.id}>
-                {t('kbIngestSchedules.deleteLabel')}
-              </Button>
-            </Popconfirm>
+              {t('kbIngestSchedules.deleteLabel')}
+            </Button>
           </Space>
         ),
       },

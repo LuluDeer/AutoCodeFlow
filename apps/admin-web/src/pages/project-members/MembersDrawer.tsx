@@ -14,7 +14,7 @@
  */
 import { useRef } from 'react';
 import {
-  Button, Drawer, Form, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography,
+  Button, Drawer, Form, Select, Space, Table, Tag, Tooltip, Typography,
   message as antdMessage,
   type TableProps,
 } from 'antd';
@@ -31,6 +31,7 @@ import { queryKeys } from '../../api/queries';
 import { usersApi } from '../../api/users';
 import { useAuthStore } from '../../store/auth';
 import { getErrMsg } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import StateError from '../../components/StateError';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useDrawerA11y } from '../../hooks/useDrawerA11y';
@@ -145,28 +146,30 @@ function memberColumns(deps: MemberColumnsDeps): NonNullable<TableProps<ProjectM
                     render: (_: unknown, row: ProjectMemberRow) => {
                       const busy = removePending && removeUserId === row.userId;
                       return (
-                        <Popconfirm
-                          title={t('projects.members.removeConfirmTitle', { name: memberName(row) })}
-                          description={
-                            row.userId === currentUserId
-                              ? t('projects.members.removeConfirmSelf')
-                              : t('projects.members.removeConfirmBody')
-                          }
-                          okText={t('projects.members.remove')}
-                          cancelText={t('common.cancel')}
-                          okButtonProps={{ danger: true, loading: busy }}
-                          onConfirm={() => onRemove(row.userId)}
+                        <Button
+                          danger
+                          size="small"
+                          icon={<DeleteOutlined aria-hidden />}
+                          loading={busy}
+                          disabled={busy}
+                          onClick={(event) => {
+                            void dangerPopconfirm({
+                              title: t('projects.members.removeConfirmTitle', { name: memberName(row) }),
+                              description:
+                                row.userId === currentUserId
+                                  ? t('projects.members.removeConfirmSelf')
+                                  : t('projects.members.removeConfirmBody'),
+                              okText: t('projects.members.remove'),
+                              cancelText: t('common.cancel'),
+                              okButtonProps: { loading: busy },
+                              event,
+                            }).then((confirmed) => {
+                              if (confirmed) onRemove(row.userId);
+                            });
+                          }}
                         >
-                          <Button
-                            danger
-                            size="small"
-                            icon={<DeleteOutlined aria-hidden />}
-                            loading={busy}
-                            disabled={busy}
-                          >
-                            {t('projects.members.remove')}
-                          </Button>
-                        </Popconfirm>
+                          {t('projects.members.remove')}
+                        </Button>
                       );
                     },
                   },

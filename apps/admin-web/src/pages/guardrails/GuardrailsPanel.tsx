@@ -10,7 +10,6 @@ import type { ColumnsType } from 'antd/es/table';
 import {
   Button,
   Empty,
-  Popconfirm,
   Select,
   Space,
   Switch,
@@ -26,6 +25,7 @@ import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import {
   deleteGuardrailPolicy,
   listGuardrailPolicies,
@@ -216,16 +216,22 @@ export default function GuardrailsPanel() {
                 {t('guardrails.action.delete')}
               </Button>
             ) : (
-              <Popconfirm
-                title={t('guardrails.deleteConfirm')}
-                okText={t('guardrails.action.delete')}
-                cancelText={t('guardrails.action.cancel')}
-                onConfirm={() => void handleDelete(record)}
+              <Button
+                size="small"
+                danger
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: t('guardrails.deleteConfirm'),
+                    okText: t('guardrails.action.delete'),
+                    cancelText: t('guardrails.action.cancel'),
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleDelete(record);
+                  });
+                }}
               >
-                <Button size="small" danger>
-                  {t('guardrails.action.delete')}
-                </Button>
-              </Popconfirm>
+                {t('guardrails.action.delete')}
+              </Button>
             )}
           </Space>
         ),

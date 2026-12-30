@@ -10,7 +10,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Empty,
-  Popconfirm,
   Space,
   Table,
   Tabs,
@@ -24,6 +23,7 @@ import PageHeader from '../../components/PageHeader';
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../utils/timeFormat';
 import {
   deleteDelegation,
@@ -235,16 +235,23 @@ export default function ApprovalDelegationsPage() {
         >
           {t('approvalDelegations.notifyAction')}
         </Button>
-        <Popconfirm
-          title={t('approvalDelegations.deleteConfirm')}
-          okText={t('approvalDelegations.deleteAction')}
-          cancelText={t('approvalDelegations.cancel')}
-          onConfirm={() => void handleDelete(row)}
+        <Button
+          size="small"
+          danger
+          loading={busyId === row.id}
+          onClick={(event) => {
+            void dangerPopconfirm({
+              title: t('approvalDelegations.deleteConfirm'),
+              okText: t('approvalDelegations.deleteAction'),
+              cancelText: t('approvalDelegations.cancel'),
+              event,
+            }).then((confirmed) => {
+              if (confirmed) void handleDelete(row);
+            });
+          }}
         >
-          <Button size="small" danger loading={busyId === row.id}>
-            {t('approvalDelegations.deleteAction')}
-          </Button>
-        </Popconfirm>
+          {t('approvalDelegations.deleteAction')}
+        </Button>
       </Space>
     ),
   };

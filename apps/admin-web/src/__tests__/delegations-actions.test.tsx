@@ -20,6 +20,7 @@ vi.mock('../store/auth', async (importOriginal) => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  document.querySelectorAll('[data-danger-popconfirm]').forEach((n) => n.remove());
   if (!window.ResizeObserver) {
     window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   }
@@ -147,7 +148,7 @@ describe('审批外出委托', () => {
       await clickWhenReady('删除');
       const popup = await screen.findByRole('tooltip');
       expect(http.delete).toHaveBeenCalledTimes(previousAttempts);
-      await act(async () => { fireEvent.click(within(popup).getByRole('button', { name: '删除' })); });
+      await act(async () => { fireEvent.click(within(popup).getByRole('button', { name: /删\s*除/ })); });
     };
     await confirm(0);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('删除被拒绝'));

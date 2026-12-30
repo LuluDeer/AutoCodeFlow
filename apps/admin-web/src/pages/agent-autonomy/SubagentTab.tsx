@@ -11,7 +11,6 @@ import {
   Button,
   Input,
   Modal,
-  Popconfirm,
   Space,
   Table,
   Tag,
@@ -29,6 +28,7 @@ import {
 import SpawnSubagentModal from './SpawnSubagentModal';
 import SubagentWaitAllModal from './SubagentWaitAllModal';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../utils/timeFormat';
 import { AGENT_SESSION_STATUS_COLOR } from '../../utils/status-color';
 import { agentKindLabel, agentStatusLabel } from '../../utils/agent-label';
@@ -209,14 +209,16 @@ export default function SubagentTab({ sessionId }: SubagentTabProps) {
           <Button size="small" onClick={() => void openResult(row)}>
             {t('agentAutonomy.subagent.actionResult')}
           </Button>
-          <Popconfirm
-            title={t('agentAutonomy.subagent.stopConfirm')}
-            onConfirm={() => stopMutation.mutate(row.id)}
+          <Button
+            size="small"
+            danger
+            onClick={(event) => {
+              void dangerPopconfirm({ title: t('agentAutonomy.subagent.stopConfirm'), event })
+                .then((confirmed) => { if (confirmed) stopMutation.mutate(row.id); });
+            }}
           >
-            <Button size="small" danger>
-              {t('agentAutonomy.subagent.actionStop')}
-            </Button>
-          </Popconfirm>
+            {t('agentAutonomy.subagent.actionStop')}
+          </Button>
         </Space>
       ),
     },

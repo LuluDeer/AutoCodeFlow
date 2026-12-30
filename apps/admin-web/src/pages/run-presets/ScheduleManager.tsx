@@ -11,7 +11,6 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Spin,
@@ -22,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { runPresetsApi } from './api';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import type { RunPreset, RunPresetSchedule, ScheduleLastStatus } from './types';
 
 interface ScheduleManagerProps {
@@ -178,14 +178,20 @@ export default function ScheduleManager({ open, preset, onClose }: ScheduleManag
                 <span>{t('runPresets.schedule.nextRunAt')}: {formatTime(schedule.nextRunAt)}</span>
                 <span>{t('runPresets.schedule.lastRunAt')}: {formatTime(schedule.lastRunAt)}</span>
                 <Switch checked={schedule.enabled} onChange={() => handleToggle(schedule)} />
-                <Popconfirm
-                  title={t('runPresets.schedule.deleteConfirm')}
-                  onConfirm={() => handleRemove(schedule)}
+                <Button
+                  size="small"
+                  danger
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: t('runPresets.schedule.deleteConfirm'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) handleRemove(schedule);
+                    });
+                  }}
                 >
-                  <Button size="small" danger>
-                    {t('runPresets.common.delete')}
-                  </Button>
-                </Popconfirm>
+                  {t('runPresets.common.delete')}
+                </Button>
               </Space>
             ))}
           </Space>

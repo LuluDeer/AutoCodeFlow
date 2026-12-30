@@ -212,7 +212,7 @@ describe('采集定时同步计划', () => {
     await click(trigger);
     expect(screen.getByText(/历史运行记录也会一并删除/)).toBeTruthy();
     expect(api.deleteKbIngestSchedule).not.toHaveBeenCalled();
-    const confirm = screen.getAllByRole('button', { name: '删除' }).find((b) => b !== trigger);
+    const confirm = screen.getAllByRole('button', { name: /删\s*除/ }).find((b) => b !== trigger);
     if (!confirm) throw new Error('未显示二次确认按钮');
     await click(confirm);
     expect(api.deleteKbIngestSchedule).toHaveBeenCalledWith(schedule.id);

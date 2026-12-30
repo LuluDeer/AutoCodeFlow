@@ -5,9 +5,10 @@
  * 状态、活力值、supersededById 与相似度/置信度元信息，并支持在详情头部触发原子回滚。
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Empty, Popconfirm, Skeleton, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Empty, Skeleton, Space, Tabs, Tag, Typography } from 'antd';
 import { RollbackOutlined } from '@ant-design/icons';
 import { formatDateTime } from '../../../utils/timeFormat';
+import { dangerPopconfirm } from '../../../utils/dangerPopconfirm';
 import { statusColor } from './labels';
 import { useConsolidationCopy } from './consolidation-copy';
 import type {
@@ -184,24 +185,26 @@ export default function MemoryConsolidationDiffViewer({
           </div>
         </div>
         {!diff.rolledBackAt && (
-          <Popconfirm
-            title={copy.rollbackConfirmTitle(diff.revisionSeq)}
-            description={copy.rollbackConfirmDesc(diff.affectedCount)}
-            okText={copy.rollbackOk}
-            cancelText={copy.rollbackCancel}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => onRollback(diff.id, diff.revisionSeq)}
+          <Button
+            danger
+            size="small"
+            icon={<RollbackOutlined />}
+            loading={rollingBack}
+            data-testid="mcrev-diff-rollback-btn"
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: copy.rollbackConfirmTitle(diff.revisionSeq),
+                description: copy.rollbackConfirmDesc(diff.affectedCount),
+                okText: copy.rollbackOk,
+                cancelText: copy.rollbackCancel,
+                event,
+              }).then((confirmed) => {
+                if (confirmed) onRollback(diff.id, diff.revisionSeq);
+              });
+            }}
           >
-            <Button
-              danger
-              size="small"
-              icon={<RollbackOutlined />}
-              loading={rollingBack}
-              data-testid="mcrev-diff-rollback-btn"
-            >
-              {copy.rollbackBtn}
-            </Button>
-          </Popconfirm>
+            {copy.rollbackBtn}
+          </Button>
         )}
       </div>
 

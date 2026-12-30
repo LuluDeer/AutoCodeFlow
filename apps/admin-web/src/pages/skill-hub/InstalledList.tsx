@@ -4,10 +4,11 @@
  * 展示当前版本、注册表最新版本与服务端判定的 `updateAvailable` 提示；升级复用
  * 同一个安装端点（后端就地升级同一行）；卸载走软删端点，带二次确认。
  */
-import { Button, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { Button, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import type { InstallationItem } from './types';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 
 const { Text } = Typography;
 
@@ -85,20 +86,23 @@ export function InstalledList({
               {t('skillHub.card.upgrade')}
             </Button>
           ) : null}
-          <Popconfirm
-            title={t('skillHub.installed.uninstallConfirm')}
-            onConfirm={() => onUninstall(row)}
+          <Button
+            type="link"
+            size="small"
+            danger
+            loading={uninstallingId === row.id}
+            data-testid={`skill-hub-uninstall-${row.capabilityKey}`}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('skillHub.installed.uninstallConfirm'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) onUninstall(row);
+              });
+            }}
           >
-            <Button
-              type="link"
-              size="small"
-              danger
-              loading={uninstallingId === row.id}
-              data-testid={`skill-hub-uninstall-${row.capabilityKey}`}
-            >
-              {t('skillHub.installed.uninstall')}
-            </Button>
-          </Popconfirm>
+            {t('skillHub.installed.uninstall')}
+          </Button>
         </Space>
       ),
     },

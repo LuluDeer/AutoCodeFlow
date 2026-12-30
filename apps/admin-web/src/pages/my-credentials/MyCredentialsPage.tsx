@@ -15,7 +15,6 @@ import {
   Button,
   Card,
   Empty,
-  Popconfirm,
   Result,
   Select,
   Space,
@@ -34,6 +33,7 @@ import { CredentialRotateModal } from './CredentialRotateModal';
 import { GrantsDrawer } from './GrantsDrawer';
 import { getErrMsg, showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../utils/timeFormat';
 import LoadingState from '../../components/LoadingState';
 import PageHeader from '../../components/PageHeader';
@@ -238,25 +238,26 @@ export function MyCredentialsPage() {
             {revoked ? (
               <Text type="secondary">—</Text>
             ) : (
-              <Popconfirm
-                title={t('myCredentials.revokeConfirmTitle', {
-                  label: row.label,
-                })}
-                description={t('myCredentials.revokeConfirmBody')}
-                okText={t('myCredentials.actionRevoke')}
-                cancelText={t('common.cancel')}
-                okButtonProps={{ danger: true, loading: revokingId === row.id }}
-                onConfirm={() => handleRevoke(row)}
+              <Button
+                size="small"
+                danger
+                loading={revokingId === row.id}
+                disabled={revokingId !== null}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: t('myCredentials.revokeConfirmTitle', { label: row.label }),
+                    description: t('myCredentials.revokeConfirmBody'),
+                    okText: t('myCredentials.actionRevoke'),
+                    cancelText: t('common.cancel'),
+                    okButtonProps: { loading: revokingId === row.id },
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) handleRevoke(row);
+                  });
+                }}
               >
-                <Button
-                  size="small"
-                  danger
-                  loading={revokingId === row.id}
-                  disabled={revokingId !== null}
-                >
-                  {t('myCredentials.actionRevoke')}
-                </Button>
-              </Popconfirm>
+                {t('myCredentials.actionRevoke')}
+              </Button>
             )}
           </Space>
         );

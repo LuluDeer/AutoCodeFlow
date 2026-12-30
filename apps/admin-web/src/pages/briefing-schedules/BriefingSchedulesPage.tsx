@@ -15,7 +15,6 @@ import {
   Col,
   Empty,
   Input,
-  Popconfirm,
   Row,
   Segmented,
   Select,
@@ -70,6 +69,7 @@ const CronGovernanceDrawer = lazy(
   () => import('../../components/scheduler/CronGovernanceDrawer'),
 );
 import { message } from '../../utils/toast';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import BriefingPreviewDrawer from './BriefingPreviewDrawer';
 import BriefingScheduleModal from './BriefingScheduleModal';
 import {
@@ -569,22 +569,24 @@ export function BriefingSchedulesPage() {
                     aria-label={bi(`编辑 ${record.name}`, `Edit ${record.name}`)}
                   />
                 </Tooltip>
-                <Popconfirm
-                  title={bi('确认删除该简报计划？', 'Delete this briefing schedule?')}
-                  okText={bi('删除', 'Delete')}
-                  cancelText={bi('取消', 'Cancel')}
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => void handleDelete(record)}
-                >
-                  <Button
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    loading={Boolean(deletingIds[record.id])}
-                    data-testid={`briefing-delete-btn-${record.id}`}
-                    aria-label={bi(`删除 ${record.name}`, `Delete ${record.name}`)}
-                  />
-                </Popconfirm>
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  loading={Boolean(deletingIds[record.id])}
+                  data-testid={`briefing-delete-btn-${record.id}`}
+                  aria-label={bi(`删除 ${record.name}`, `Delete ${record.name}`)}
+                  onClick={(event) => {
+                    void dangerPopconfirm({
+                      title: bi('确认删除该简报计划？', 'Delete this briefing schedule?'),
+                      okText: bi('删除', 'Delete'),
+                      cancelText: bi('取消', 'Cancel'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) void handleDelete(record);
+                    });
+                  }}
+                />
               </>
             )}
           </Space>
