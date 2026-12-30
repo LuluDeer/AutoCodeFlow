@@ -125,6 +125,7 @@ const DependencyDagBlastModal = lazy(
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { copyText } from '../../utils/clipboard';
 import { getErrMsg, showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
 
@@ -1671,24 +1672,26 @@ export function InboundTriggersPage() {
                 onClick={() => openEditModal(record)}
               />
             </Tooltip>
-            <Popconfirm
-              title={L.deleteConfirmTitle}
-              description={L.deleteConfirmDesc}
-              okText={L.deleteBtn}
-              cancelText={L.cancel}
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDelete(record)}
-            >
-              <Tooltip title={L.deleteBtn}>
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label={L.deleteBtn}
-                  loading={deletingId === record.id}
-                />
-              </Tooltip>
-            </Popconfirm>
+            <Tooltip title={L.deleteBtn}>
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={L.deleteBtn}
+                loading={deletingId === record.id}
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: L.deleteConfirmTitle,
+                    description: L.deleteConfirmDesc,
+                    okText: L.deleteBtn,
+                    cancelText: L.cancel,
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleDelete(record);
+                  });
+                }}
+              />
+            </Tooltip>
           </Space>
         ),
       },

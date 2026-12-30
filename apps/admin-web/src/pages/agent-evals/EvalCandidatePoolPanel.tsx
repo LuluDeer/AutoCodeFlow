@@ -34,6 +34,7 @@ import { client } from '../../api/client';
 import StateError from '../../components/StateError';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 
@@ -296,14 +297,20 @@ export default function EvalCandidatePoolPanel() {
                 {t('evalCandidatePool.action.accept')}
               </Button>
             </Popconfirm>
-            <Popconfirm
-              title={t('evalCandidatePool.action.rejectConfirm')}
-              onConfirm={() => void handleReject(row.id)}
+            <Button
+              danger
+              size="small"
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('evalCandidatePool.action.rejectConfirm'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void handleReject(row.id);
+                });
+              }}
             >
-              <Button danger size="small">
-                {t('evalCandidatePool.action.reject')}
-              </Button>
-            </Popconfirm>
+              {t('evalCandidatePool.action.reject')}
+            </Button>
           </Space>
         ) : (
           '—'

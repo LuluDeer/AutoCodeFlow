@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import type { AppDeployment } from '../../api/applications';
 import { shortExecutorRowId } from '../../utils/executorRowId';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
 import type { TFunction } from 'i18next';
 import { DeployStatusMessage, DeploymentFailureDiagnosis, ROLLOUT_CONFIG } from './deploymentCellParts';
@@ -239,22 +240,33 @@ export function buildDeploymentColumns({
             </Tooltip>
           )}
           {(r.status === 'running' || r.status === 'deploying') && (
-            <Popconfirm
-              title={t('appDeploy.op.stopConfirm')}
-              // R171（P2-4）：确认框必须写**后果**，而不是「确认停止？」——停的是什么、
-              // 什么会被中断、怎么才能恢复（重新部署）。正文见 zh/en 的
-              // appDeploy.op.stopConsequence（成对，禁硬编码）。
-              description={<span style={{ fontSize: 12 }}>{t('appDeploy.op.stopConsequence')}</span>}
-              onConfirm={() => void handleStop(r.id)}
-              okText={t('appDeploy.action.stop')} okButtonProps={{ danger: true }}
-              disabled={!canOperateRow(r) || actingId !== null}
-            >
-              <Tooltip title={canOperateRow(r) ? undefined : t('appDeploy.op.ownerOrAdminOnlyStop')}>
-                <span>
-                  <Button size="small" danger icon={<StopOutlined />} loading={actingId === r.id} disabled={!canOperateRow(r) || actingId !== null}>{t('appDeploy.action.stop')}</Button>
-                </span>
-              </Tooltip>
-            </Popconfirm>
+            <Tooltip title={canOperateRow(r) ? undefined : t('appDeploy.op.ownerOrAdminOnlyStop')}>
+              <span>
+                <Button
+                  size="small"
+                  danger
+                  icon={<StopOutlined />}
+                  loading={actingId === r.id}
+                  disabled={!canOperateRow(r) || actingId !== null}
+                  onClick={(event) => {
+                    if (!canOperateRow(r) || actingId !== null) return;
+                    void dangerPopconfirm({
+                      title: t('appDeploy.op.stopConfirm'),
+                      // R171（P2-4）：确认框必须写**后果**，而不是「确认停止？」——停的是什么、
+                      // 什么会被中断、怎么才能恢复（重新部署）。正文见 zh/en 的
+                      // appDeploy.op.stopConsequence（成对，禁硬编码）。
+                      description: <span style={{ fontSize: 12 }}>{t('appDeploy.op.stopConsequence')}</span>,
+                      okText: t('appDeploy.action.stop'),
+                      event,
+                    }).then((confirmed) => {
+                      if (confirmed) void handleStop(r.id);
+                    });
+                  }}
+                >
+                  {t('appDeploy.action.stop')}
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {(r.status === 'stopped' || r.status === 'failed') && (
             <>
@@ -279,22 +291,30 @@ export function buildDeploymentColumns({
               </Tooltip>
               {/* 用户报障：终态记录此前无任何删除出口，重试几次就叠几行。
                   仅终态行渲染（在途/运行中的行后端也会 409）。 */}
-              <Popconfirm
-                title={t('appDeploy.op.deleteConfirm')}
-                description={t('appDeploy.op.deleteHint')}
-                onConfirm={() => void handleDelete(r.id)}
-                okText={t('appDeploy.action.delete')}
-                okButtonProps={{ danger: true }}
-                disabled={!canOperateRow(r) || actingId !== null}
-              >
-                <Tooltip title={canOperateRow(r) ? t('appDeploy.op.deleteHint') : t('appDeploy.op.ownerOrAdminOnlyDelete')}>
-                  <span>
-                    <Button size="small" danger icon={<DeleteOutlined />} loading={actingId === r.id} disabled={!canOperateRow(r) || actingId !== null}>
-                      {t('appDeploy.action.delete')}
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Popconfirm>
+              <Tooltip title={canOperateRow(r) ? t('appDeploy.op.deleteHint') : t('appDeploy.op.ownerOrAdminOnlyDelete')}>
+                <span>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    loading={actingId === r.id}
+                    disabled={!canOperateRow(r) || actingId !== null}
+                    onClick={(event) => {
+                      if (!canOperateRow(r) || actingId !== null) return;
+                      void dangerPopconfirm({
+                        title: t('appDeploy.op.deleteConfirm'),
+                        description: t('appDeploy.op.deleteHint'),
+                        okText: t('appDeploy.action.delete'),
+                        event,
+                      }).then((confirmed) => {
+                        if (confirmed) void handleDelete(r.id);
+                      });
+                    }}
+                  >
+                    {t('appDeploy.action.delete')}
+                  </Button>
+                </span>
+              </Tooltip>
             </>
           )}
         </Space>

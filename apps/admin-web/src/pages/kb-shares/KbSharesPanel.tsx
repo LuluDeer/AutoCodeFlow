@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
-import { Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { Button, Empty, Space, Table, Tag, Typography } from 'antd';
 import { EyeOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 import { deleteKbShare, listKbShares, restoreKbShare, revokeKbShare } from '../../api/kbShares';
@@ -93,15 +94,23 @@ export default function KbSharesPanel() {
         </Button>,
       );
       items.push(
-        <Popconfirm
+        <Button
           key="revoke"
-          title={t('kbShares.revokeConfirm')}
-          onConfirm={() => void runAction(record, 'revoke')}
+          size="small"
+          danger
+          loading={busy}
+          data-testid={`kb-share-revoke-${record.id}`}
+          onClick={(event) => {
+            void dangerPopconfirm({
+              title: t('kbShares.revokeConfirm'),
+              event,
+            }).then((confirmed) => {
+              if (confirmed) void runAction(record, 'revoke');
+            });
+          }}
         >
-          <Button size="small" danger loading={busy} data-testid={`kb-share-revoke-${record.id}`}>
-            {t('kbShares.action.revoke')}
-          </Button>
-        </Popconfirm>,
+          {t('kbShares.action.revoke')}
+        </Button>,
       );
     }
     if (record.status === 'revoked') {
@@ -120,15 +129,23 @@ export default function KbSharesPanel() {
       );
     }
     items.push(
-      <Popconfirm
+      <Button
         key="delete"
-        title={t('kbShares.deleteConfirm')}
-        onConfirm={() => void runAction(record, 'delete')}
+        size="small"
+        danger
+        type="link"
+        loading={busy}
+        onClick={(event) => {
+          void dangerPopconfirm({
+            title: t('kbShares.deleteConfirm'),
+            event,
+          }).then((confirmed) => {
+            if (confirmed) void runAction(record, 'delete');
+          });
+        }}
       >
-        <Button size="small" danger type="link" loading={busy}>
-          {t('kbShares.action.delete')}
-        </Button>
-      </Popconfirm>,
+        {t('kbShares.action.delete')}
+      </Button>,
     );
     return <Space size={4} wrap>{items}</Space>;
   };

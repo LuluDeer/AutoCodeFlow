@@ -268,7 +268,9 @@ describe('数据保留', () => {
     fireEvent.click(screen.getByText('解除'));
     await screen.findByRole('button', { name: '确认解除' });
     expect(retention.releaseLegalHold).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    // R103-Q3：dangerPopconfirm 自带 ConfigProvider（默认 autoInsertSpace=true），
+    // 两字中文按钮渲染为「取 消」；用 \s* 兼容，断言意图不变。
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '确认解除' })).toBeNull());
     expect(retention.releaseLegalHold).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('解除'));

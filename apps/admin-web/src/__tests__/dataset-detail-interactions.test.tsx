@@ -105,7 +105,9 @@ it('删除最后一条用例需确认，删除后列表为空且不能运行', a
   fireEvent.click(button('删除'));
   const prompt = within(await screen.findByRole('tooltip'));
   expect(api.deleteEvalCase).not.toHaveBeenCalled();
-  fireEvent.click(prompt.getByRole('button', { name: '删除' }));
+  // R103-Q3：dangerPopconfirm 自带 ConfigProvider（默认 autoInsertSpace=true），
+  // 两字中文按钮文案渲染为「删 除」；用 \s* 同时兼容两种形态，断言意图不变。
+  fireEvent.click(prompt.getByRole('button', { name: /删\s*除/ }));
   await screen.findByText('暂无评测用例');
   expect(api.deleteEvalCase).toHaveBeenCalledWith(item.id);
   expect(button('发起运行')).toHaveProperty('disabled', true);
@@ -175,7 +177,7 @@ it.each([
   openTab(tab);
   fireEvent.click(button(action));
   const prompt = within(await screen.findByRole('tooltip'));
-  fireEvent.click(prompt.getByRole('button', { name: action }));
+  fireEvent.click(prompt.getByRole('button', { name: action === '删除' ? /删\s*除/ : action }));
   await waitFor(() => expect(message.error).toHaveBeenCalledWith(`${action}失败`));
   expect(within(screen.getByRole('tabpanel')).getByText(retained)).toBeTruthy();
   expect(message.success).not.toHaveBeenCalled();

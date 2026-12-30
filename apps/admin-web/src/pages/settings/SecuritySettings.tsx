@@ -8,7 +8,6 @@ import { Card,
   Alert,
   Form,
   Typography,
-  Popconfirm,
   Descriptions,
   Tooltip,
   theme } from 'antd';
@@ -22,6 +21,7 @@ import { authApi, AuthSession } from '../../api/auth';
 // A-13: 自助改密走既有自改端点（PATCH /users/:id，载荷 password + currentPassword）
 import { usersApi } from '../../api/users';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 // 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
@@ -166,20 +166,31 @@ export function TotpCard() {
             style={{ width: 320, maxWidth: '100%' }}
             aria-label={t('security.totp.passwordLabel')}
           />
-          <Popconfirm
-            title={t('security.totp.disableConfirm')}
-            description={t('security.totp.disableConfirmDesc')}
-            okText={t('security.totp.disableOk')}
-            okButtonProps={{ danger: true }}
-            disabled={!disablePassword}
-            onConfirm={() => doDisable()}
-          >
-            <Tooltip title={disablePassword ? undefined : t('security.totp.disableTooltip')}>
-              <Button danger loading={disabling} disabled={!disablePassword}>
-                {t('security.totp.disable')}
-              </Button>
-            </Tooltip>
-          </Popconfirm>
+          <Tooltip title={disablePassword ? undefined : t('security.totp.disableTooltip')}>
+            <Button
+              danger
+              loading={disabling}
+              disabled={!disablePassword}
+              onClick={(event) => {
+                if (!disablePassword) return;
+                void dangerPopconfirm({
+                  title: t('security.totp.disableConfirm'),
+                  description: t('security.totp.disableConfirmDesc'),
+                  okText: t('security.totp.disableOk'),
+                  event,
+                }).then(async (confirmed) => {
+                  if (!confirmed) return;
+                  try {
+                    await doDisable();
+                  } catch {
+                    // UI-15：密码校验失败等反馈已由 onError toast 呈现，防 unhandled rejection。
+                  }
+                });
+              }}
+            >
+              {t('security.totp.disable')}
+            </Button>
+          </Tooltip>
         </Space>
       </Card>
     );
@@ -443,21 +454,28 @@ export function SessionsCard() {
         row.current ? (
           <Text type="secondary" style={{ fontSize: 12 }}>{t('security.session.local')}</Text>
         ) : (
-          <Popconfirm
-            title={t('security.session.revokeConfirm')}
-            description={t('security.session.revokeConfirmDesc')}
-            okText={t('security.session.revokeOk')}
-            okButtonProps={{ danger: true }}
-            onConfirm={async () => {
-              try {
-                await revokeOne(row.id);
-              } catch {
-                // UI-15：同 revokeOthers——rejection 已由 onError toast 呈现，防 unhandled rejection。
-              }
+          <Button
+            size="small"
+            danger
+            aria-label={t('security.session.revokeAria', { id: row.id })}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('security.session.revokeConfirm'),
+                description: t('security.session.revokeConfirmDesc'),
+                okText: t('security.session.revokeOk'),
+                event,
+              }).then(async (confirmed) => {
+                if (!confirmed) return;
+                try {
+                  await revokeOne(row.id);
+                } catch {
+                  // UI-15：同 revokeOthers——rejection 已由 onError toast 呈现，防 unhandled rejection。
+                }
+              });
             }}
           >
-            <Button size="small" danger aria-label={t('security.session.revokeAria', { id: row.id })}>{t('security.session.revoke')}</Button>
-          </Popconfirm>
+            {t('security.session.revoke')}
+          </Button>
         ),
     },
   ];
@@ -482,25 +500,30 @@ export function SessionsCard() {
         // UI-09 第三轮：窄屏下刷新/批量吊销两按钮换行，不与卡头标题挤压
         <Space wrap>
           <Button icon={<ReloadOutlined aria-hidden />} size="small" loading={isFetching} onClick={() => refetch()}>{t('security.session.refresh')}</Button>
-          <Popconfirm
-            title={t('security.session.revokeOthersConfirm')}
-            description={t('security.session.revokeOthersConfirmDesc')}
-            okText={t('security.session.revokeOthersOk')}
-            okButtonProps={{ danger: true }}
+          <Button
+            size="small"
+            danger
             disabled={revokeOthersDisabled}
-            onConfirm={async () => {
-              try {
-                await revokeOthers();
-              } catch {
-                // UI-15：Popconfirm onConfirm 返回 Promise 会被 rc 确认弹层 await，
-                // rejection 已由上方 onError toast 呈现，这里吞掉防 unhandled rejection。
-              }
+            loading={revokingOthers}
+            onClick={(event) => {
+              if (revokeOthersDisabled) return;
+              void dangerPopconfirm({
+                title: t('security.session.revokeOthersConfirm'),
+                description: t('security.session.revokeOthersConfirmDesc'),
+                okText: t('security.session.revokeOthersOk'),
+                event,
+              }).then(async (confirmed) => {
+                if (!confirmed) return;
+                try {
+                  await revokeOthers();
+                } catch {
+                  // UI-15：rejection 已由上方 onError toast 呈现，这里吞掉防 unhandled rejection。
+                }
+              });
             }}
           >
-            <Button size="small" danger disabled={revokeOthersDisabled} loading={revokingOthers}>
-              {revokeOthersLabel}
-            </Button>
-          </Popconfirm>
+            {revokeOthersLabel}
+          </Button>
         </Space>
       }
     >

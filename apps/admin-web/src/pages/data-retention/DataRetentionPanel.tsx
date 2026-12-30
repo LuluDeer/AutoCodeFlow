@@ -16,7 +16,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Popconfirm,
   Select,
   Space,
   Statistic,
@@ -30,6 +29,7 @@ import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 import {
@@ -306,22 +306,24 @@ export default function DataRetentionPanel() {
       key: 'actions',
       render: (_, record: LegalHold) =>
         record.status === 'active' ? (
-          <Popconfirm
-            title={t('dataRetention.holds.releaseConfirm')}
-            okText={t('dataRetention.holds.releaseConfirmOk')}
-            cancelText={t('dataRetention.policies.cancel')}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => releaseHold(record.id)}
+          <Button
+            size="small"
+            danger
+            loading={releasingId === record.id}
+            data-testid={`legal-hold-release-${record.id}`}
+            onClick={(event) => {
+              void dangerPopconfirm({
+                title: t('dataRetention.holds.releaseConfirm'),
+                okText: t('dataRetention.holds.releaseConfirmOk'),
+                cancelText: t('dataRetention.policies.cancel'),
+                event,
+              }).then((confirmed) => {
+                if (confirmed) releaseHold(record.id);
+              });
+            }}
           >
-            <Button
-              size="small"
-              danger
-              loading={releasingId === record.id}
-              data-testid={`legal-hold-release-${record.id}`}
-            >
-              {t('dataRetention.holds.release')}
-            </Button>
-          </Popconfirm>
+            {t('dataRetention.holds.release')}
+          </Button>
         ) : null,
     },
   ];
@@ -429,26 +431,28 @@ export default function DataRetentionPanel() {
             >
               {t('dataRetention.sweep.dryRun')}
             </Checkbox>
-            <Popconfirm
-              title={t('dataRetention.sweep.realConfirm')}
-              okText={t('dataRetention.sweep.realConfirmOk')}
-              cancelText={t('dataRetention.policies.cancel')}
-              okButtonProps={{ danger: true }}
-              disabled={dryRun}
-              onConfirm={() => runSweep()}
+            <Button
+              type="primary"
+              danger={!dryRun}
+              loading={sweeping}
+              onClick={(event) => {
+                if (dryRun) {
+                  void runSweep();
+                  return;
+                }
+                void dangerPopconfirm({
+                  title: t('dataRetention.sweep.realConfirm'),
+                  okText: t('dataRetention.sweep.realConfirmOk'),
+                  cancelText: t('dataRetention.policies.cancel'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void runSweep();
+                });
+              }}
+              data-testid="retention-sweep-run"
             >
-              <Button
-                type="primary"
-                danger={!dryRun}
-                loading={sweeping}
-                onClick={() => {
-                  if (dryRun) void runSweep();
-                }}
-                data-testid="retention-sweep-run"
-              >
-                {sweeping ? t('dataRetention.sweep.running') : t('dataRetention.sweep.run')}
-              </Button>
-            </Popconfirm>
+              {sweeping ? t('dataRetention.sweep.running') : t('dataRetention.sweep.run')}
+            </Button>
           </Space>
           {dryRun ? (
             <Alert type="info" showIcon title={t('dataRetention.sweep.dryRunHint')} />

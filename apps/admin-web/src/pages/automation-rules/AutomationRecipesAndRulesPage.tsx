@@ -23,7 +23,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Row,
   Select,
   Space,
@@ -116,6 +115,7 @@ import {
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { copyText } from '../../utils/clipboard';
 import { isCanceledRequest, showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { useRaceGuard } from '../../utils/raceGuard';
 import {
   formatDateTime,
@@ -1850,22 +1850,25 @@ export function AutomationRecipesAndRulesPage({
                       </Button>
                     ) : null}
                     {canDeleteCustom ? (
-                      <Popconfirm
-                        title={bi(
-                          '确认删除此自定义配方？',
-                          'Delete this custom recipe?',
-                        )}
-                        onConfirm={() => void handleDeleteRecipe(recipe)}
+                      <Button
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        data-testid={`delete-recipe-btn-${recipe.slug}`}
+                        onClick={(event) => {
+                          void dangerPopconfirm({
+                            title: bi(
+                              '确认删除此自定义配方？',
+                              'Delete this custom recipe?',
+                            ),
+                            event,
+                          }).then((confirmed) => {
+                            if (confirmed) void handleDeleteRecipe(recipe);
+                          });
+                        }}
                       >
-                        <Button
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined />}
-                          data-testid={`delete-recipe-btn-${recipe.slug}`}
-                        >
-                          {bi('删除', 'Delete')}
-                        </Button>
-                      </Popconfirm>
+                        {bi('删除', 'Delete')}
+                      </Button>
                     ) : null}
                   </Space>
                   <Button
@@ -2135,24 +2138,27 @@ export function AutomationRecipesAndRulesPage({
                       }
                     >
                       <span>
-                        <Popconfirm
-                          title={bi(
-                            '确认删除此事件规则及其历史评估记录？',
-                            'Delete this event rule and its evaluation history?',
-                          )}
+                        <Button
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined />}
                           disabled={!isAdmin}
-                          onConfirm={() => void handleDeleteRule(rule)}
+                          data-testid={`delete-rule-btn-${rule.id}`}
+                          onClick={(event) => {
+                            if (!isAdmin) return;
+                            void dangerPopconfirm({
+                              title: bi(
+                                '确认删除此事件规则及其历史评估记录？',
+                                'Delete this event rule and its evaluation history?',
+                              ),
+                              event,
+                            }).then((confirmed) => {
+                              if (confirmed) void handleDeleteRule(rule);
+                            });
+                          }}
                         >
-                          <Button
-                            size="small"
-                            danger
-                            icon={<DeleteOutlined />}
-                            disabled={!isAdmin}
-                            data-testid={`delete-rule-btn-${rule.id}`}
-                          >
-                            {bi('删除', 'Delete')}
-                          </Button>
-                        </Popconfirm>
+                          {bi('删除', 'Delete')}
+                        </Button>
                       </span>
                     </Tooltip>
                   </div>

@@ -19,6 +19,7 @@ import {
 } from '@ant-design/icons';
 import { message } from '../../../utils/toast';
 import { showApiError } from '../../../utils/error';
+import { dangerPopconfirm } from '../../../utils/dangerPopconfirm';
 import { formatDateTime } from '../../../utils/timeFormat';
 import { memoryGovApi } from './api';
 import { useConsolidationCopy, type ConsolidationCopy } from './consolidation-copy';
@@ -125,26 +126,28 @@ function buildRevisionColumns({
             >
               {copy.viewDiffBtn}
             </Button>
-            <Popconfirm
-              title={copy.rollbackConfirmTitle(row.revisionSeq)}
-              description={copy.rollbackConfirmDesc(row.affectedCount)}
-              okText={copy.rollbackOk}
-              cancelText={copy.rollbackCancel}
-              okButtonProps={{ danger: true }}
+            <Button
+              size="small"
+              danger
+              icon={<RollbackOutlined />}
               disabled={isRolledBack}
-              onConfirm={() => onRollback(row.id, row.revisionSeq)}
+              loading={rollingBackId === row.id}
+              data-testid={`mcrev-rollback-${row.id}`}
+              onClick={(event) => {
+                if (isRolledBack) return;
+                void dangerPopconfirm({
+                  title: copy.rollbackConfirmTitle(row.revisionSeq),
+                  description: copy.rollbackConfirmDesc(row.affectedCount),
+                  okText: copy.rollbackOk,
+                  cancelText: copy.rollbackCancel,
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) onRollback(row.id, row.revisionSeq);
+                });
+              }}
             >
-              <Button
-                size="small"
-                danger
-                icon={<RollbackOutlined />}
-                disabled={isRolledBack}
-                loading={rollingBackId === row.id}
-                data-testid={`mcrev-rollback-${row.id}`}
-              >
-                {copy.rollbackBtn}
-              </Button>
-            </Popconfirm>
+              {copy.rollbackBtn}
+            </Button>
           </Space>
         );
       },

@@ -12,7 +12,6 @@ import {
   Button,
   Card,
   Empty,
-  Popconfirm,
   Select,
   Space,
   Spin,
@@ -28,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import StateError from '../../components/StateError';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import { showApiError } from '../../utils/error';
+import { dangerPopconfirm } from '../../utils/dangerPopconfirm';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
 import {
@@ -315,16 +315,22 @@ export default function DatasetDetailPanel({
             >
               {t('agentEvals.case.edit')}
             </Button>
-            <Popconfirm
-              title={t('agentEvals.case.deleteConfirm')}
-              okText={t('agentEvals.case.delete')}
-              cancelText={t('agentEvals.closeLabel')}
-              onConfirm={() => void handleDeleteCase(record)}
+            <Button
+              size="small"
+              danger
+              onClick={(event) => {
+                void dangerPopconfirm({
+                  title: t('agentEvals.case.deleteConfirm'),
+                  okText: t('agentEvals.case.delete'),
+                  cancelText: t('agentEvals.closeLabel'),
+                  event,
+                }).then((confirmed) => {
+                  if (confirmed) void handleDeleteCase(record);
+                });
+              }}
             >
-              <Button size="small" danger>
-                {t('agentEvals.case.delete')}
-              </Button>
-            </Popconfirm>
+              {t('agentEvals.case.delete')}
+            </Button>
           </Space>
         ),
       });
@@ -397,16 +403,22 @@ export default function DatasetDetailPanel({
               {t('agentEvals.run.view')}
             </Button>
             {record.status === 'running' && canManageRun(record) ? (
-              <Popconfirm
-                title={t('agentEvals.run.cancelConfirm')}
-                okText={t('agentEvals.run.cancel')}
-                cancelText={t('agentEvals.closeLabel')}
-                onConfirm={() => void handleCancelRun(record)}
+              <Button
+                size="small"
+                danger
+                onClick={(event) => {
+                  void dangerPopconfirm({
+                    title: t('agentEvals.run.cancelConfirm'),
+                    okText: t('agentEvals.run.cancel'),
+                    cancelText: t('agentEvals.closeLabel'),
+                    event,
+                  }).then((confirmed) => {
+                    if (confirmed) void handleCancelRun(record);
+                  });
+                }}
               >
-                <Button size="small" danger>
-                  {t('agentEvals.run.cancel')}
-                </Button>
-              </Popconfirm>
+                {t('agentEvals.run.cancel')}
+              </Button>
             ) : null}
           </Space>
         ),
