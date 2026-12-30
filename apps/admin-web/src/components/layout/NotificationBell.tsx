@@ -21,6 +21,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { formatDateTime } from "../../utils/timeFormat";
+import { markItemRead, selectRenderableItems, NOTIFICATION_SOURCE_USER } from "./notification-center";
 
 import {
   getUnreadCount,
@@ -400,7 +401,7 @@ export default function NotificationBell() {
                   status: "ready",
                   items: prev.items.map((n) =>
                     n.id === item.id
-                      ? (updated ?? { ...n, readAt: new Date().toISOString() })
+                      ? markItemRead(n, updated, new Date().toISOString())
                       : n,
                   ),
                 }
@@ -428,10 +429,9 @@ export default function NotificationBell() {
           prev.status === "ready"
             ? {
                 status: "ready",
-                items: prev.items.map((n) => ({
-                  ...n,
-                  readAt: n.readAt ?? new Date().toISOString(),
-                })),
+                items: prev.items.map((n) =>
+                  markItemRead(n, null, new Date().toISOString()),
+                ),
               }
             : prev,
         );
@@ -448,6 +448,18 @@ export default function NotificationBell() {
     (unread ?? 0) > 0 ||
     (listState.status === "ready" && listState.items.some((n) => !n.readAt));
 
+  const readableSources =
+    listState.status === "ready"
+      ? new Set<string>([NOTIFICATION_SOURCE_USER])
+      : new Set<string>();
+  const visibleListState =
+    listState.status === "ready"
+      ? {
+          status: "ready" as const,
+          items: selectRenderableItems(listState.items, readableSources),
+        }
+      : listState;
+
   const handleOpenInbox = () => {
     setOpen(false);
     nav("/inbox");
@@ -461,7 +473,7 @@ export default function NotificationBell() {
       placement="bottomRight"
       popupRender={() => (
         <NotificationPanel
-          listState={listState}
+          listState={visibleListState}
           t={t}
           busy={busy}
           hasUnread={hasUnread}
