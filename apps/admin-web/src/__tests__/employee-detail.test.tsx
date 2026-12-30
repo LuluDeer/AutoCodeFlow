@@ -184,9 +184,13 @@ describe('发布二次确认', () => {
     spy.mock.calls[0][0].onCancel?.();
     expect(employeesApi.publishVersion).not.toHaveBeenCalled();
 
+    // 真实弹窗只 settle 一次：重新点「发布」打开第二个独立确认实例。
+    fireEvent.click(publishButton);
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+
     // 确认：才发 publish 请求，参数为员工 id + 选中草稿版本 id
     await act(async () => {
-      await spy.mock.calls[0][0].onOk?.();
+      await spy.mock.calls[1][0].onOk?.();
     });
     await waitFor(() => {
       expect(employeesApi.publishVersion).toHaveBeenCalledTimes(1);

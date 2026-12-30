@@ -3,7 +3,7 @@ import { Button } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { auditApi } from '../../api/audit';
 import { getErrMsg } from '../../utils/error';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 
 /** consume 前失败才可重试；consume 后失败的 publish_failed 不渲染按钮。 */
@@ -81,13 +81,15 @@ export function RetryReleaseButton({
     }
   };
 
-  const askRetry = (): void => {
-    confirmModal.confirm({
+  const askRetry = async (): Promise<void> => {
+    const ok = await confirmDanger({
       title: t('audit.retryRelease.confirm', { approvalKey, reason }),
-      okText: t('common.confirm'),
+      confirmText: t('common.confirm'),
       cancelText: t('common.cancel'),
-      onOk: () => handleRetry(),
+      danger: false,
     });
+    if (!ok) return;
+    await handleRetry();
   };
 
   return (
@@ -97,7 +99,7 @@ export function RetryReleaseButton({
       loading={loading}
       disabled={loading}
       data-testid="retry-release-button"
-      onClick={askRetry}
+      onClick={() => void askRetry()}
     >
       {t('audit.retryRelease.button')}
     </Button>

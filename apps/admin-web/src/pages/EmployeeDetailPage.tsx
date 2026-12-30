@@ -18,7 +18,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import {
   employeesApi,
   type Employee,
@@ -296,16 +296,17 @@ export default function EmployeeDetailPage() {
     }
   };
 
-  const handlePublishClick = (version: EmployeeVersion) => {
+  const handlePublishClick = async (version: EmployeeVersion) => {
     // 二次确认：点「发布」只弹窗，不发请求；确认后才调 publish 端点。
-    confirmModal.confirm({
+    const ok = await confirmDanger({
       title: t('empDetail.publish.confirmTitle'),
       content: t('empDetail.publish.confirmDesc'),
-      okText: t('empDetail.publish.ok'),
-      okButtonProps: { danger: true },
+      confirmText: t('empDetail.publish.ok'),
       cancelText: t('empDetail.publish.cancel'),
-      onOk: () => doPublish(version),
+      danger: true,
     });
+    if (!ok) return;
+    await doPublish(version);
   };
 
   /** S4：Tab 切换只改 `tab` 键，保留 project 等全局查询参数。 */

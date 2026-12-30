@@ -97,8 +97,11 @@ describe('ReinitApprovalButton 点击路径', () => {
     spy.mock.calls[0][0].onCancel?.();
     expect(mockedAudit.requestReleaseRetry).not.toHaveBeenCalled();
 
+    // 真实弹窗只 settle 一次；再次点击是新的 confirm 实例（confirmDanger 单次 settle 契约）。
+    fireEvent.click(button()!);
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await act(async () => {
-      await spy.mock.calls[0][0].onOk?.();
+      await spy.mock.calls[1][0].onOk?.();
     });
     await waitFor(() => {
       expect(mockedAudit.requestReleaseRetry).toHaveBeenCalledTimes(1);

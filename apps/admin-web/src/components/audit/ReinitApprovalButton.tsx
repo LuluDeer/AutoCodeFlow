@@ -3,7 +3,7 @@ import { Button } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { auditApi } from '../../api/audit';
 import { getErrMsg } from '../../utils/error';
-import { Modal as confirmModal } from '../../utils/modal';
+import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 
 export interface ReinitApprovalButtonProps {
@@ -98,13 +98,15 @@ export default function ReinitApprovalButton({
     }
   };
 
-  const askReinit = (): void => {
-    confirmModal.confirm({
+  const askReinit = async (): Promise<void> => {
+    const ok = await confirmDanger({
       title: t('audit.reinitApproval.confirm', { sopId }),
-      okText: t('common.confirm'),
+      confirmText: t('common.confirm'),
       cancelText: t('common.cancel'),
-      onOk: () => handleReinit(),
+      danger: false,
     });
+    if (!ok) return;
+    await handleReinit();
   };
 
   return (
@@ -114,7 +116,7 @@ export default function ReinitApprovalButton({
       loading={loading}
       disabled={loading}
       data-testid="reinit-approval-button"
-      onClick={askReinit}
+      onClick={() => void askReinit()}
     >
       {t('audit.reinitApproval.button')}
     </Button>

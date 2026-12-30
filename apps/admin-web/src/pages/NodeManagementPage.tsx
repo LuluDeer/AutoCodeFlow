@@ -30,7 +30,7 @@ import NodePairingGovernanceCard from './node/NodePairingGovernanceCard';
 import { extractNodeSurfaceFields } from './node/nodePairingTypes';
 import { showApiError } from '../utils/error';
 import { message } from '../utils/toast';
-import { Modal as confirmModal } from '../utils/modal';
+import { confirmDanger } from '../utils/confirmDanger';
 import { formatDateTime } from '../utils/timeFormat';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useRaceGuard } from '../utils/raceGuard';
@@ -282,8 +282,8 @@ export default function NodeManagementPage({
     }
   };
 
-  const confirmOrphan = (node: NodeItem) => {
-    confirmModal.confirm({
+  const confirmOrphan = async (node: NodeItem) => {
+    const ok = await confirmDanger({
       title: t('nodes.orphanConfirmTitle'),
       content: (
         <Space orientation="vertical" size={8}>
@@ -293,15 +293,16 @@ export default function NodeManagementPage({
           </Text>
         </Space>
       ),
-      okText: t('nodes.orphanOk'),
-      okButtonProps: { danger: true },
+      confirmText: t('nodes.orphanOk'),
       cancelText: t('nodes.orphanCancel'),
-      onOk: () => runOrphan(node),
+      danger: true,
     });
+    if (!ok) return;
+    await runOrphan(node);
   };
 
-  const confirmRevoke = (node: NodeItem) => {
-    confirmModal.confirm({
+  const confirmRevoke = async (node: NodeItem) => {
+    const ok = await confirmDanger({
       title: t('nodes.revokeConfirmTitle'),
       content: (
         <Space orientation="vertical" size={8}>
@@ -316,11 +317,12 @@ export default function NodeManagementPage({
           )}
         </Space>
       ),
-      okText: t('nodes.revokeOk'),
-      okButtonProps: { danger: true },
+      confirmText: t('nodes.revokeOk'),
       cancelText: t('nodes.revokeCancel'),
-      onOk: () => runRevoke(node),
+      danger: true,
     });
+    if (!ok) return;
+    await runRevoke(node);
   };
 
   const actionButtons = (node: NodeItem, block = false) => {
@@ -333,7 +335,7 @@ export default function NodeManagementPage({
           block={block}
           icon={<StopOutlined />}
           loading={actingId === node.id}
-          onClick={() => confirmOrphan(node)}
+          onClick={() => void confirmOrphan(node)}
         >
           {t('nodes.orphan')}
         </Button>
@@ -348,7 +350,7 @@ export default function NodeManagementPage({
           block={block}
           icon={<DeleteOutlined />}
           loading={actingId === node.id}
-          onClick={() => confirmRevoke(node)}
+          onClick={() => void confirmRevoke(node)}
         >
           {t('nodes.revoke')}
         </Button>

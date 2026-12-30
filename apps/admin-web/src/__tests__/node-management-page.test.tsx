@@ -157,8 +157,11 @@ describe('NodeManagementPage', () => {
     spy.mock.calls[0][0].onCancel?.();
     expect(mockedApi.markOrphaned).not.toHaveBeenCalled();
 
+    // 真实弹窗只会 settle 一次；再次点击是新的确认实例（confirmDanger 单次 settle 契约）。
+    fireEvent.click(within(row).getByRole('button', { name: /标记\s*orphaned/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await act(async () => {
-      await spy.mock.calls[0][0].onOk?.();
+      await spy.mock.calls[1][0].onOk?.();
     });
     await waitFor(() => expect(mockedApi.markOrphaned).toHaveBeenCalledWith('n1'));
 
@@ -191,8 +194,11 @@ describe('NodeManagementPage', () => {
     spy.mock.calls[0][0].onCancel?.();
     expect(mockedApi.revoke).not.toHaveBeenCalled();
 
+    // 取消与确认分属两个独立 confirm 实例，不复用已 settle 的弹窗。
+    fireEvent.click(within(row).getByRole('button', { name: /吊\s*销/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await act(async () => {
-      await spy.mock.calls[0][0].onOk?.();
+      await spy.mock.calls[1][0].onOk?.();
     });
     await waitFor(() => expect(mockedApi.revoke).toHaveBeenCalledWith('n2'));
 
