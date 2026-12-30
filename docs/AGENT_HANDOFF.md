@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 72 真栈 e2e：真 PG 迁移 / 真 Nest HTTP 四端点 / 极端残留清理）
+
+- **编排**：R85 收口后 lead 立 Round 86（V1 真 PG 迁移 e2e / V2 真 Nest HTTP e2e / V3 极端口径残留，三路并行）；V2 首轮只完成只读调研，lead 用 send_message 拉回实现后交付；lead 自跑 e2e 与定向窄屏 audit 后分 2 个提交（a3ff26060 / e9a6c8f05）。
+- **V1 真 PG 迁移 463/464**（新 `app/admin-api/test/r86-migration-463-464-real-pg.e2e-spec.ts`，2 例，级别 3）：autoflow_test @ 127.0.0.1:5432（硬门禁 /_test$/）+ 每例随机 schema r86mig_<hex> 事务内隔离；463 断言 client_message_id varchar(64) NULL + 非空 CHECK + 部分唯一索引（indexdef 含 WHERE、indisvalid=true）、同 (group, sender, key) 第二次插入 → 23505、NULL 键可多行、空白键 → 23514、down 后消失且可再 up；464 断言回填三分支（t-A→sent attempted=updated_at / t-B→sent attempted NULL / t-C→pending）、列形状（varchar16 NOT NULL default pending / text / timestamptz）、bogus → 23514、down 可再 up。反证：破坏迁移 → 2 failed → 还原 2 passed；`npm run test:e2e -- r86-migration-463-464-real-pg` 1 suite / 2 tests / 2.399s。
+- **V2 真 Nest HTTP e2e**（新 `app/admin-api/test/r86-new-endpoints-http.e2e-spec.ts`，552 行，4 例，级别 3）：schema r86v2w2_* 跑完 DROP；真跑迁移 457/461/462/463/464 + 补 employee_delegations / agent_sessions 两列 / agent_events；断言 ① 群消息同 clientMessageId 两次 → 表 1 行 + 第二次 duplicated:true，新建 app 实例走 DB 回读有回帖 replies 回填 / 无回帖 repliesOmitted:true；② 回执 replay failed→sent、reply_message_id=新消息、群消息 +1，再 replay duplicated:true 且不增；③ 过期草稿令牌 → 400 errorCode=VALIDATION_FAILED params.reason=DRAFT_EXPIRED（篡改签名 DRAFT_INVALID）；④ read-cursor POST seq=5 → {lastReadSeq:5, unread:3}、GET 一致、POST 3 仍 5（GREATEST）、非属主 404 AGENT_SESSION_NOT_FOUND。两处 mutation（GREATEST→EXCLUDED、duplicated→false）反假绿后还原复绿；结果 4 passed / 2.881s。
+- **V3 极端口径残留清理（5 文件）**：knowledge-base 新 `knowledge-base.css`（@media ≤768 分页 wrap + li 与内层触控目标）+ 页面根类；`roundtables.css` `.ant-empty-image{height:auto}` + svg 自适应（修 media-distorted）；desktop `history-parts.tsx` 行 flex-wrap；`models-section-model-list.tsx` 两 label 等高。数字：窄屏全量 104 例 warn 8→0；extended+interactions 458 例 warn 6→4；默认 204 例 0 err 0 warn。剩余 4 warn = config-sections flex-squeeze（probe 规则 14 不看 computed flex-shrink:0，口径缺口）；mcp-servers@320 500 = fixtures stress 模式刻意 500（非缺陷）。
+- **lead 复核**：`npm run test:e2e -- r86-` → 2 suites / 6 tests passed / 3.266s / exit 0；admin-web tsc 0；lint:i18n exit 0；vitest knowledge-base+roundtables 3 files/22 passed；build web exit 0；定向窄屏 audit（knowledge-base,roundtables）err=0 warn=0 exit 0。提交：a3ff26060（e2e 两条）、e9a6c8f05（残留清理）。
+- **未覆盖 / 后续**：未跑真浏览器 / 真 Electron 端到端；size-caps 存量；onboarding 成功路径 e2e、read-cursor 并发 upsert、delivery 非 admin 分支、群聊唤醒回帖路径（V2 自报）；probe 两处口径缺口（flex-shrink:0、grid flow-end）。**Round 87 已派发**：A1 probe 口径缺口、A2 e2e 补测、A3 size-caps 盘点与清理。
+
 ## 本次交接（2026-12-30 · Wave 71 极端口径全绿 + 契约刷新：四口径 0 err / desktop 18 warn 清零 / openapi+api-types）
 
 - **编排**：R84 收口后 lead 立 Round 85（W1 三口径全量回归 / W2 desktop 18 warn / W3 openapi 刷新，三路并行）；lead 自跑全量 ui-audit 与守卫复核后分 2 个提交（96efcd8e4 / d7e963e9f）。
