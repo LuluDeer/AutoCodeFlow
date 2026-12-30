@@ -38,4 +38,16 @@ export default {
   'workbenchPrefs.composer.charBudgetTitle': '已输入 {{current}} / {{max}} 字符',
   'workbenchPrefs.session.pinUnavailableArchived': '已归档的会话不可置顶',
   'workbenchPrefs.session.pinUnavailableDeleted': '已删除的会话不可置顶',
+
+  'workbenchPrefs.restore.bannerTitle': '工作台布局已按安全策略回退',
+  'workbenchPrefs.restore.confirmLayout': '确认当前布局',
+  'workbenchPrefs.restore.dismiss': '忽略',
+  'workbenchPrefs.restore.unresolvedHint': '仍有窗格引用不可用会话，已保持未验证，不会静默放行；请先恢复相关会话后再确认。',
+  'workbenchPrefs.restore.reason.valid': '已载入已保存布局，正在与当前会话对账。',
+  'workbenchPrefs.restore.reason.first-restore': '首次使用或未能读取已保存布局，已载入默认单窗格布局（原数据未被覆盖）。',
+  'workbenchPrefs.restore.reason.corrupt-json': '已保存布局无法解析，已回退默认单窗格布局（原数据未被覆盖）。',
+  'workbenchPrefs.restore.reason.stale-version': '已保存布局版本过旧，已回退默认单窗格布局（原数据未被覆盖）。',
+  'workbenchPrefs.restore.reason.invalid-ratio': '已保存布局含非法分栏比例，已回退默认单窗格布局（原数据未被覆盖）。',
+  'workbenchPrefs.restore.reason.too-many-panes': '已保存布局窗格数超出上限，已回退默认单窗格布局（原数据未被覆盖）。',
+  'workbenchPrefs.restore.reason.invalid-tree': '已保存布局结构无效，已回退默认单窗格布局（原数据未被覆盖）。',
 };

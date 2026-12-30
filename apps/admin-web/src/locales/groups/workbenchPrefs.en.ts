@@ -39,4 +39,16 @@ export default {
   'workbenchPrefs.composer.charBudgetTitle': '{{current}} / {{max}} characters',
   'workbenchPrefs.session.pinUnavailableArchived': 'Archived sessions cannot be pinned',
   'workbenchPrefs.session.pinUnavailableDeleted': 'Deleted sessions cannot be pinned',
+
+  'workbenchPrefs.restore.bannerTitle': 'Workspace layout was safely restored',
+  'workbenchPrefs.restore.confirmLayout': 'Confirm current layout',
+  'workbenchPrefs.restore.dismiss': 'Dismiss',
+  'workbenchPrefs.restore.unresolvedHint': 'Some panes still reference unavailable sessions and remain unverified; restore those sessions before confirming.',
+  'workbenchPrefs.restore.reason.valid': 'Saved layout loaded; reconciling with current sessions.',
+  'workbenchPrefs.restore.reason.first-restore': 'First visit or saved layout unavailable; the default single-pane layout was loaded (saved data preserved).',
+  'workbenchPrefs.restore.reason.corrupt-json': 'Saved layout could not be parsed; fell back to the default single-pane layout (saved data preserved).',
+  'workbenchPrefs.restore.reason.stale-version': 'Saved layout version is outdated; fell back to the default single-pane layout (saved data preserved).',
+  'workbenchPrefs.restore.reason.invalid-ratio': 'Saved layout had an invalid split ratio; fell back to the default single-pane layout (saved data preserved).',
+  'workbenchPrefs.restore.reason.too-many-panes': 'Saved layout exceeded the pane limit; fell back to the default single-pane layout (saved data preserved).',
+  'workbenchPrefs.restore.reason.invalid-tree': 'Saved layout structure was invalid; fell back to the default single-pane layout (saved data preserved).',
 };

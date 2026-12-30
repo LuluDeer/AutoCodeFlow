@@ -267,6 +267,13 @@ function usePaneLayout(args: {
       return next === prev ? prev : next;
     });
   }, [livePaneSessionIds]);
+  // 用户点「确认当前布局」时再走一次同一对账路径；未知 sessionRef 仍保持 flagged，不静默放行。
+  const confirmPaneRestore = useCallback((): void => {
+    setPaneTreeRestore((prev) => {
+      const next = confirmPaneTreeSessions(prev, livePaneSessionIds ?? []);
+      return next === prev ? prev : next;
+    });
+  }, [livePaneSessionIds]);
   const layout = resolvePaneLayout({
     containerWidth,
     railWidth: args.railWidth,
@@ -278,7 +285,7 @@ function usePaneLayout(args: {
   useEffect(() => {
     dockedRef.current = layout.docked;
   }, [layout.docked]);
-  return { ...layout, paneTreeRestore };
+  return { ...layout, paneTreeRestore, confirmPaneRestore };
 }
 
 /** 把让位后的生效宽写进 CSS 令牌（data-layout 栅格规则消费）。 */
@@ -339,6 +346,8 @@ export default function WorkbenchShell({
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const [restoreBannerDismissed, setRestoreBannerDismissed] = useState(false);
+  const [restoreConfirmAttempted, setRestoreConfirmAttempted] = useState(false);
   const afterInspectorClose = useRef<(() => void) | null>(null);
   const configInvalid = useDesktopConfigInvalid();
   const narrow = useMediaFlag('(max-width: 819px)');
@@ -353,7 +362,22 @@ export default function WorkbenchShell({
     singleColumn: isMobile || narrow,
     livePaneSessionIds,
   });
-  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth, paneTreeRestore } = layout;
+  const { mode: shellLayout, docked: inlineInspector, railWidth, inspectorWidth, paneTreeRestore, confirmPaneRestore } = layout;
+  // 静态字面量键逐条列出，避免动态翻译键绕过 i18n 静态校验。
+  const restoreReasonDescription = paneTreeRestore.reason === 'corrupt-json'
+    ? t('workbenchPrefs.restore.reason.corrupt-json')
+    : paneTreeRestore.reason === 'stale-version'
+      ? t('workbenchPrefs.restore.reason.stale-version')
+      : paneTreeRestore.reason === 'invalid-ratio'
+        ? t('workbenchPrefs.restore.reason.invalid-ratio')
+        : paneTreeRestore.reason === 'too-many-panes'
+          ? t('workbenchPrefs.restore.reason.too-many-panes')
+          : paneTreeRestore.reason === 'invalid-tree'
+            ? t('workbenchPrefs.restore.reason.invalid-tree')
+            : paneTreeRestore.reason === 'first-restore'
+              ? t('workbenchPrefs.restore.reason.first-restore')
+              : t('workbenchPrefs.restore.reason.valid');
+  const showRestoreBanner = paneTreeRestore.unvalidated && !restoreBannerDismissed;
   const singleColumn = shellLayout === 'one';
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
@@ -559,6 +583,46 @@ export default function WorkbenchShell({
               showIcon
               title={t('workbench.config.changed')}
               data-testid="workbench-config-changed"
+            />
+          </div>
+        ) : null}
+
+        {showRestoreBanner ? (
+          <div className="cxwb-banner">
+            <Alert
+              type="warning"
+              showIcon
+              closable
+              role="alert"
+              data-testid="workbench-pane-restore-banner"
+              data-reason={paneTreeRestore.reason}
+              title={t('workbenchPrefs.restore.bannerTitle')}
+              description={restoreConfirmAttempted
+                ? t('workbenchPrefs.restore.unresolvedHint')
+                : restoreReasonDescription}
+              onClose={() => setRestoreBannerDismissed(true)}
+              action={(
+                <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    data-testid="workbench-pane-restore-confirm"
+                    onClick={() => {
+                      setRestoreConfirmAttempted(true);
+                      confirmPaneRestore();
+                    }}
+                  >
+                    {t('workbenchPrefs.restore.confirmLayout')}
+                  </Button>
+                  <Button
+                    size="small"
+                    data-testid="workbench-pane-restore-dismiss"
+                    onClick={() => setRestoreBannerDismissed(true)}
+                  >
+                    {t('workbenchPrefs.restore.dismiss')}
+                  </Button>
+                </span>
+              )}
             />
           </div>
         ) : null}
