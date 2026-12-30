@@ -281,6 +281,10 @@ export default function UserManagementPage() {
         content: t('users.disableConfirmDesc', { name: user.username }),
         confirmText: t('users.action.disable'),
         cancelText: t('users.cancel'),
+        // R94-H3：高频破坏性操作接入「不再询问」偏好（未知按问 / 写失败 toast）
+        preferenceKey: 'users.disable',
+        dontAskAgainLabel: t('users.disableDontAskAgain'),
+        preferenceWriteFailedLabel: t('users.disablePrefWriteFailed'),
       }).then((ok) => {
         if (!ok) return;
         void (async () => {

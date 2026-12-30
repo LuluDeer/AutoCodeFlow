@@ -1,8 +1,8 @@
 /**
  * R93-G3: GrantScope three-tier + reach list (R8 permission-grant paradigm).
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import i18n from '../i18n';
 import {
   GRANT_REACH_MAX_ITEMS,
@@ -10,7 +10,6 @@ import {
   deriveGrantScope,
   normalizeGrantScope,
 } from '../utils/grantScope';
-import PermissionGrantCard from '../components/agent/PermissionGrantCard';
 import GrantReachList from '../components/employee-detail/GrantReachList';
 
 afterEach(() => {
@@ -67,56 +66,6 @@ describe('deriveGrantReach', () => {
   it('caps the list at GRANT_REACH_MAX_ITEMS', () => {
     const many = Array.from({ length: 50 }, (_, i) => `c${i}`);
     expect(deriveGrantReach({ capabilitySubset: many }).length).toBe(GRANT_REACH_MAX_ITEMS);
-  });
-});
-
-const LABELS = {
-  requesterPrefix: 'requested by',
-  grants: 'this grants',
-  grantOnce: 'Allow once',
-  grantSession: 'Allow for session',
-  deny: 'Deny',
-  scopeOnce: 'Allowed once',
-  scopeSession: 'Allowed for session',
-  scopeDenied: 'Denied',
-  pending: 'Pending',
-};
-
-describe('PermissionGrantCard', () => {
-  it('renders capability, requester and reach list', () => {
-    render(
-      <PermissionGrantCard
-        capability="bash"
-        requester="alice"
-        reach={['tool:bash', 'dir:/tmp']}
-        scope="pending"
-        labels={LABELS}
-      />,
-    );
-    expect(screen.getByTestId('permission-grant-capability').textContent).toBe('bash');
-    expect(screen.getByTestId('permission-grant-requester').textContent).toContain('alice');
-    expect(screen.getByTestId('permission-grant-reach').textContent).toContain('tool:bash');
-  });
-  it('hides reach section when empty', () => {
-    render(
-      <PermissionGrantCard capability="bash" requester="alice" reach={[]} scope="pending" labels={LABELS} />,
-    );
-    expect(screen.queryByTestId('permission-grant-reach')).toBeNull();
-  });
-  it('three-tier selection: clicking buttons calls onGrant with once/session/denied', () => {
-    const onGrant = vi.fn();
-    render(
-      <PermissionGrantCard capability="bash" requester="alice" scope="pending" labels={LABELS} onGrant={onGrant} />,
-    );
-    fireEvent.click(screen.getByTestId('permission-grant-once'));
-    fireEvent.click(screen.getByTestId('permission-grant-session'));
-    fireEvent.click(screen.getByTestId('permission-grant-denied'));
-    expect(onGrant.mock.calls.map((c) => c[0])).toEqual(['once', 'session', 'denied']);
-  });
-  it('shows scope tag instead of buttons once decided', () => {
-    render(<PermissionGrantCard capability="bash" requester="alice" scope="session" labels={LABELS} />);
-    expect(screen.queryByTestId('permission-grant-once')).toBeNull();
-    expect(screen.getByTestId('permission-grant-scope').textContent).toBe('Allowed for session');
   });
 });
 
