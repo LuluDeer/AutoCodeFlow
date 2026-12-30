@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import {
-  Archive, ChevronRight, Copy, Folder, FolderOpen, GripVertical, MoreHorizontal, Pencil, Plus, Trash2,
+  Archive, ChevronLeft, ChevronRight, Copy, Folder, FolderOpen, GripVertical, MoreHorizontal, Pencil, Plus, Trash2,
 } from 'lucide-react';
 import { Input, cn } from '../../ui';
 import type { LocalSessionView } from '../api';
@@ -307,6 +307,25 @@ interface RailProjectGroupsProps {
   handleWorkspaceKey: (event: React.KeyboardEvent<HTMLButtonElement>, root: string) => void;
 }
 
+/** 工作区行首图标：静置显示文件夹，悬停整行时原地换成折叠箭头（收起朝右、展开朝左），不另占箭头列。 */
+function WorkspaceFolderGlyph({ collapsed }: { collapsed: boolean }): React.JSX.Element {
+  return (
+    <span
+      className="relative flex size-[14px] shrink-0 items-center justify-center text-fg-muted"
+      data-testid="wb-workspace-glyph"
+      data-state={collapsed ? 'collapsed' : 'expanded'}
+      aria-hidden="true"
+    >
+      {collapsed
+        ? <Folder className="size-[14px] group-hover/proj:hidden group-focus-within/proj:hidden" />
+        : <FolderOpen className="size-[14px] group-hover/proj:hidden group-focus-within/proj:hidden" />}
+      {collapsed
+        ? <ChevronRight className="hidden size-[14px] group-hover/proj:block group-focus-within/proj:block" />
+        : <ChevronLeft className="hidden size-[14px] group-hover/proj:block group-focus-within/proj:block" />}
+    </span>
+  );
+}
+
 /** 工作区分组块：拖拽排序 / 菜单 / 重命名 / 折叠分页（从 RailListBody 原样外提以守住函数体上限）。 */
 function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
   const { props, buckets: visibleBuckets } = p;
@@ -386,9 +405,8 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                       }}
                     >
                       {renamingWorkspace === bucket.key ? (
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1">
-                          <ChevronRight className={cn('size-3 shrink-0 text-fg-subtle transition-transform duration-150', !collapsed && 'rotate-90')} />
-                          {collapsed ? <Folder className="size-3.5 shrink-0 text-fg-muted" /> : <FolderOpen className="size-3.5 shrink-0 text-fg-muted" />}
+                         <div className="flex min-w-0 flex-1 items-center gap-[6px] rounded-md px-[6px] py-1">
+                           <WorkspaceFolderGlyph collapsed={collapsed} />
                           <Input
                             inputSize="sm"
                             autoFocus
@@ -410,7 +428,7 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                           data-testid="wb-workspace-drag"
                           data-workspace-root={bucket.key}
                           draggable
-                          className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left cursor-grab active:cursor-grabbing',
+                           className={cn('flex min-w-0 flex-1 items-center gap-[6px] rounded-md px-[6px] py-1 text-left cursor-grab active:cursor-grabbing',
                             props.filtering ? 'min-h-[26px]' : 'min-h-[28px]')}
                           aria-expanded={!collapsed} title={bucket.key}
                           aria-keyshortcuts="Control+Alt+ArrowUp Control+Alt+ArrowDown Home End"
@@ -428,9 +446,8 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                           onKeyDown={(event) => handleWorkspaceKey(event, bucket.key)}
                           onClick={() => props.onToggleGroup(bucket.key)}
                         >
-                          <ChevronRight className={cn('size-3 shrink-0 text-fg-subtle transition-transform duration-150', !collapsed && 'rotate-90')} />
-                          {collapsed ? <Folder className="size-3.5 shrink-0 text-fg-muted" /> : <FolderOpen className="size-3.5 shrink-0 text-fg-muted" />}
-                          <span className="min-w-0 truncate text-ui-sm font-medium text-fg-secondary">{displayLabel}</span>
+                          <WorkspaceFolderGlyph collapsed={collapsed} />
+                           <span className="min-w-0 truncate text-sm leading-[16px] font-medium text-fg-secondary">{displayLabel}</span>
                           {hint && <span className="max-w-[46%] shrink-0 truncate rounded bg-subtle px-1 text-ui-xs font-normal text-fg-muted" data-testid="wb-workspace-hint">{hint}</span>}
                           <GripVertical className="ml-auto size-3 shrink-0 text-fg-subtle opacity-0 group-hover/proj:opacity-100 group-focus-within/proj:opacity-100" aria-hidden="true" />
                         </button>
@@ -554,10 +571,10 @@ function RailProjectGroups(p: RailProjectGroupsProps): React.JSX.Element {
                     ) : null}
                     {!collapsed ? (
                       <>
-                        <ul className="space-y-0.5 pl-3">{shown.map(item => props.renderRow(item, tabStop ?? undefined))}</ul>
+                        <ul className="space-y-0.5 pl-[18px]">{shown.map(item => props.renderRow(item, tabStop ?? undefined))}</ul>
                         {hidden > 0 ? (
                           <button
-                            type="button" className="ml-3 rounded-md px-1.5 py-0.5 text-ui-xs text-accent hover:bg-menu-hover cursor-pointer"
+                            type="button" className="ml-[18px] rounded-md px-1.5 py-0.5 text-ui-xs text-accent hover:bg-menu-hover cursor-pointer"
                             onClick={() => props.onToggleExpand(bucket.key)}
                           >{labels.showMore(hidden)}</button>
                         ) : open && bucket.sessions.length > 5 ? (
