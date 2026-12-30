@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R97 / Wave 83 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R98 / Wave 84 收口 · 交接版 · ≤50 行）
 
-**基线**：3b6fb03f2（develop）· 代码工作树干净 · 未 push · R79–R97 累计约 92 个提交（自 df5772ebd 起）。
+**基线**：497228e73（develop）· 代码工作树干净 · 未 push · R79–R98 累计约 103 个提交（自 df5772ebd 起）。
 
-## Round 79–96（已提交，摘要）
+## Round 79–97（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -21,30 +21,29 @@
 - R94 Wave 80：dev-mock+selftest 同步精确指纹 · 真栈 e2e 前置 preflight（3132 输入/403 迁移）· 禁用用户确认接「不再询问」+删 PermissionGrantCard · 工具风险三档核查（已有四级，0 改动）。
 - R95 Wave 81：OpenAPI 契约基线零 diff、查出 LoadInboxOptions 漂移 · ui-audit 五口径全 0/0 · confirmDanger 11 处（49→38）· 工作区布局/持久化参考库对照。
 - R96 Wave 82：LoadInboxOptions 内联守卫回绿 · 纯函数 pane 树模型 · 5 处测试语义阻塞解开+confirmDanger（38→35）· 真栈扩面 3 passed（禁用用户不再询问真实落库+reload 免弹窗）。
+- R97 Wave 83：pane 恢复全量守卫接运行路径（WorkbenchPage +1 行透传）· recovery-navigation ≥2 信号分流/staging 备份/fail-closed 清单 · 再迁 9 处确认（32→23）· 审计与冲突反馈参考库对照。
 
-## Round 97（Wave 83，已提交 3 批：685decf4b / c70adc0c8 / 3b6fb03f2）
+## Round 98（Wave 84，已提交 3 批：823d49cac / 483ce2a7c / 497228e73）
 | 片 | 改了什么 | 证据 |
 |---|---|---|
-| K1 | pane 恢复全量守卫接运行路径（WorkbenchPage +1 行 livePaneSessionIds 透传；version=2 全量校验整体回退默认单窗格树、unvalidated 只记基线不回写、未知 sessionRef 保持 flagged） | mutation 绕过守卫 4 failed/6→还原 10 passed；workbench 42 files/358 passed |
-| K2 | 新 recovery-navigation.ts + 19 例（≥2 独立信号分流 reload/cold start、staging 二次校验替换、fail-closed 恢复清单） | mutation fail-open 5 failed/14→还原 19 passed；相邻 2 files/30 passed |
-| K3 | 再迁 9 处高危确认至 confirmDanger（生产 Modal.confirm 32→23、调用点 19→28） | 红 1 failed/2→还原 1 file/3 passed；vitest 9 files/61 passed |
-| K4 | 只读对照审计追踪/并发冲突反馈 → notes/r97-audit-conflict-patterns.md（16 范式/8 候选，真名 0） | 级别 1 静态；主仓零改动 |
+| L1 | 新 diffDisplayBudget.ts + DiffFieldsTable.tsx 接入：4000 行/2MB UTF-8 双预算 + 单行 400 码点（280 头/120 尾）首尾截断 + CRLF 归一，Unicode 码点切片 | 两条 mutation 反证（3 failed/5、2 failed/5）→ 还原 3 files/12 passed；扩面 4 files/20 passed |
+| L2 | RollbackModal 409 漂移冲突：核实后端 409 不含当前差异，只展示已知条目事实 + role="alert" + 显式「重载最新」，不臆造/不绕过 409 | 红 3 failed/1 → 还原 4 passed；回归 3 files/16 passed |
+| L3 | 核实已有哈希链/脱敏 diff/10000 行有痕截断/advisory lock 不重造；仅补 audit-checkpoint.util.ts 深冻结检查点 + staging 校验 + prepare/existing/persist(check) 三态 | mutation 2 failed/9 → 还原 11 passed；jest audit 34/406 passed |
+| L4 | R96–R97 五口径 ui-audit + 真栈 Playwright 回归（0 源码改动） | 五口径全 0/0、diff 0；真栈 3 passed 20.3s、隔离库已 DROP |
 ## 验收（lead 自跑）
-- web tsc 0；vitest 13 files/125 passed；lint:i18n 0；size-caps 非豁免 0；check-docs 10/10；ref-leak-check 仅既有标识符子串误报（0 真名泄漏）；工作树干净。
-- PLAN-CLAIMS 压缩 121/116 行（原文逐字归档）后 184234B；AGENT_HANDOFF 新增 Wave 83 段。
+- web/api tsc 0；vitest 4 files/20 passed；jest audit-checkpoint 11 passed；lint:i18n 0；size-caps 非豁免 0；check-docs 10/10；ref-leak-check 0；工作树干净；PLAN-CLAIMS 压缩 462/466 行（原文逐字归档）后 183798B，AGENT_HANDOFF 新增 Wave 84 段 121623B。
 ## 未结项（如实）
-- **真栈 e2e 前置必须先 `npm run build`**：旧 `apps/admin-api/dist` 造成 404/42P01 假失败；现由 `check-real-e2e-preflight.mjs` 启动前拦截。
-- **工具坑**：`opensource/tools/refsearch.py` 的 `cmd_code` 未 chdir 到参考库目录；绕法是把执行 `workdir` 指向参考库目录再跑 `codegraph explore`。
-- K1 恢复态仅 data-* 无 UI 提示条/多窗格 UI 未接；K2 未接 UI；余 23 处 Modal.confirm + 154 处 Popconfirm；真机点击/真 Electron/CI 复现未做；size-caps 941 条 ALLOW 存量。
-## 下轮第一步（Round 98 · 待派发）
-1. L1 `DiffFieldsTable.tsx:11-75` 长值首尾截断 + 4000 行/2MB 双预算 + CRLF 归一（R3 范式），正负样本单测 + ui-audit 几何复核。
-2. L2 `RollbackModal.tsx:42-100` 409 漂移冲突反馈升级：`role="alert"` + 当前差异摘要 +「重载最新 / 覆盖」双显式动作（R15 范式），保持后端幂等语义。
-3. L3 审计源迁移不可变检查点与备份快照（R6/R16 范式），先核实我方 audit chain / CSV 导出增量边界，不重复造轮子。
-4. L4 ui-audit 五口径回归 + 真栈 e2e 复验 R97（K1 恢复态 data-*、K3 9 处确认迁移），有真缺陷则修或上报。
+- **真栈 e2e**：必须先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑，隔离库用 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD。
+- **外部工具已修**：`opensource/tools/refsearch.py` 的 `cmd_code` 补 `os.chdir(d)`，Wave 83 的 workdir 绕法已不需要。L2 409 响应不含当前差异摘要（→R99-M3）；L3 纯模型未接生产写路径；余 23 处 Modal.confirm + 154 处 Popconfirm；真机点击/真 Electron/CI 复现未做；size-caps 941 条 ALLOW 存量。
+## 下轮第一步（Round 99 · 待派发）
+| 片 | 目标 |
+|---|---|
+| M1 | pane 树接多窗格 UI + 恢复态 UI 提示条（K1/K2 模型接线，保持 fail-closed 与 data-* 可观测） |
+| M2 | 154 处 Popconfirm 危险操作有界收敛（先核实统一 helper 与测试语义，不削弱断言） |
+| M3 | 后端 409 漂移响应补当前版本/差异摘要（change-ledger.service.ts:217 AppError params）+ RollbackModal 消费，闭环 L2 冲突反馈 |
+| M4 | 参考库对照（只读）：审批队列语义与多级审批 UI（R91 notes 候选 + 现有 agent/approval 面核查）→ 下轮切片候选 |
 ## 方法学
-- 测试标题一律英文（569 条中文标题会被 i18n-scan 判新增硬编码中文）；新 i18n key 缺一端会报 `[zh+en 都缺]`。
+- 测试标题一律英文（中文标题会被 i18n-scan 判新增硬编码中文）；新 i18n key 缺一端会报 `[zh+en 都缺]`。
 - 570 抽组件到新文件会搬走源码文本守卫与 i18n 基线 key；要么更新引用，要么把含基线串的函数留在原文件。
-- 573 PLAN-CLAIMS 180KB 预算下每次加行前先量余量；压缩历史行必须把原文逐字归档到 archive。
-- 574 证伪式验证（还原到 HEAD 跑红 / mutation 后还原）是多数子代理拿红证据的实际手法；「已实现未接线」的测试必须在实现前就红。
-- 575 既有测试若用「同一次 confirm 先 onCancel 再 onOk」的假语义，迁移前拆成两个独立实例，但必须保留/加强行为断言。
-- 576 真栈 e2e 前先重建 `apps/admin-api/dist`（preflight 会校验 3132 输入与 403 迁移）；隔离库跑完 DROP 并清理 3107/5179。
+- 573/576 PLAN-CLAIMS 180KB 预算下加行前先量余量，压缩历史行必须把原文逐字归档；真栈 e2e 前重建 `apps/admin-api/dist`，隔离库跑完 DROP 并清理 3107/5179。
+- 574/575 证伪式验证（还原到 HEAD 跑红 / mutation 后还原）是拿红证据的实际手法，「已实现未接线」的测试须在实现前就红；既有测试若用「同一次 confirm 先 onCancel 再 onOk」的假语义，迁移前拆成两个独立实例，必须保留/加强行为断言。

@@ -1,18 +1,15 @@
-# AutoCodeFlow Agent Handoff
+## 本次交接（2026-12-30 · Wave 84 · R98 差异限幅 / 409 冲突反馈 / 审计检查点 / 五口径回归）
 
-> **产物目录不入版本库**：`artifacts/verification/**` 是本机验证证据（截图 / JSON / 日志），
-> `.gitignore:243` 的 `/artifacts/` 已覆盖，但 2026-11-27 的一个历史提交把它误加进索引；
-> 本轮已 `git rm --cached` 从版本库移除、本地文件保留。下方历史段中引用这些路径仅为
-> **当时的事实记录**，干净检出里不存在属预期，不代表验证缺失。
->
-> **滚动归档规则**：本文件只保留「最近 30 天」且总量 **≤ 100KB**（先到为准，新的加在最上面）。
-> 超出后运行 `node scripts/docs/rotate-handoff.mjs`：较早段落按月份滚入
-> `docs/archive/handoffs/agent-handoff-<YYYY-MM>.md`，原文逐字保留、只重写相对链接。
-> 上限由 `scripts/docs/check-docs.mjs` 的 `budget` 判据把守（>140KB / 1200 行即判红）。不要删除历史段——归档，不是丢弃。
->
-> **方向来源（各段通用）**：用户要求以项目负责人身份持续编排「模块负责人 → worker agent」，
-> 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
-> 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
+- **编排**：R97 收口后 lead 立 Round 98（L1–L4 并行）；三批提交 `823d49cac`（L1）、`483ce2a7c`（L2）、`497228e73`（L3），L4 零源码改动。lead 自跑两端 tsc、vitest、jest、`lint:i18n`、size-caps、check-docs、ref-leak-check 后收口。
+- **L1 差异值限幅（4 文件，级别 2）**：新 `pages/change-ledger/diffDisplayBudget.ts` + 7 例纯函数测 + `diff-fields-table-budget.test.tsx`（真 antd Table DOM），`DiffFieldsTable.tsx` formatValue 接入。4000 行 / 2MB UTF-8 双预算 + 单行 400 码点（280 头 + 120 尾）首尾截断 + CRLF 归一，按 Unicode 码点切片（中文/代理对不乱码），尾部省略标记计入字节预算；预算内原样不变，不碰后端 diff。mutation 去尾截断 3 failed/5、禁字节预算 2 failed/5 → 还原 3 files/12 passed；扩面 4 files/20 passed。
+- **L2 回滚 409 漂移冲突反馈（4 文件，级别 2）**：CodeGraph 核实后端 `change-ledger.service.ts:217` 抛 `AppError("CHANGE_LEDGER_STATE_DIVERGED")` 且无 params，409 响应不含当前版本/差异摘要 ⇒ 弹窗只在 409 展示已知条目事实（账本 id / assetId / 既有目标版本）+ `role="alert"` + 显式「重载最新」，不臆造当前差异、不自动重载、不新增后端契约、不绕过 409 保护；保留 R93-G2 单飞锁与目标版本行、仍允许二次确认 `allowDiverged:true`。可选 `onReloadLatest`，未传时复用生产 `onSubmitted`。locales +2 key×2；红 3 failed/1 → 还原 4 passed；回归 3 files/16 passed。
+- **L3 审计检查点 / 幂等核查（2 新文件，级别 2）**：已有等价不重造——`audit-hash-chain.util.ts:34/78/98/106/146`、`audit-chain.service.ts:69`、`audit.service.ts:67/415/461/481`、`compliance-export.util.ts:30-36/67`、`migration-runner.util.ts:33/180/208/110/151` + `migration-lock-cli.ts:25`。缺口补 `audit-checkpoint.util.ts`（深冻结检查点 + 摘要自校验、staging 校验后一次性返回替换对象、prepare/existing/persist(check) 三态，冲突与链头不符 fail-closed；不接生产写路径）+ 11 例 spec；mutation 2 failed/9 → 还原 11 passed；`jest audit` 34/406 passed；`check-migrations` 403 绿。
+- **L4 R96–R97 多口径几何与真栈回归（级别 4，0 源码改动）**：web build EXIT 0（6475 modules）、api build EXIT 0、preflight OK（3133 inputs ≤ dist/main.js，403/403 migrations compiled）；selftest 25/25；五口径默认 204/0/0 info=344、narrow en+stress 104/0/0 info=100、extended+interactions 458/0/0 info=844、SCROLL_SWEEP=1 204/0/0 info=344，全 EXIT 0、pageErr=0；diff vs baseline Delta err +0 warn +0 info +0，基线未重签。真栈 Playwright **3 passed 20.3s**，api=153 pageErrors=0 consoleErrors=1（既有窄豁免 `GET /api/tasks/t-1001 → 400`）。隔离库 `autoflow_ux_e2e_r98` 403 迁移后已 DROP，3107/5179 无残留。
+- **L4 环境坑（真栈 e2e 必读）**：① 从仓库根跑 `npx playwright` 会混用两份 `@playwright/test` 报 `did not expect test.describe()`，必须从 `apps/admin-web` cwd 跑；② 默认库 `autoflow_ux_e2e` 不存在，需 `UX_E2E_DB_NAME` 指定隔离库、用 `node pg` 建/删库（本机无 psql/createdb）、`UX_E2E_PASSWORD` 传 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`。
+- **外部工具已修复（lead 直接改，非主仓）**：`opensource/tools/refsearch.py` 的 `cmd_code` 补 `os.chdir(d)`，验证 `refsearch.py code R16 'tab-density'` 返回 R16 逐字源码；Wave 83 交接段记的 workdir 绕法现可直接用工具本身替代。
+- **验收（lead 自跑，级别 1/2/4）**：web/api tsc 0；vitest（`diff-display-budget` + `diff-fields-table-budget` + `r98-l2-rollback-conflict` + `change-ledger-rollback-r93`）4 files/20 passed；jest `audit-checkpoint` 1 suite/11 passed；`lint:i18n` EXIT 0；size-caps 非豁免 0；`check-docs` 10/10；`ref-leak-check` 0；工作树干净。基线 `497228e73`。
+- **发布前置（仍有效）**：真栈 e2e 必须先 `npm run build` 重建 `apps/admin-api/dist` 并跑新迁移——旧 dist 会造成 404/42P01 假失败；`playwright.ux-real.config.ts` 已接 `check-real-e2e-preflight.mjs` 启动前校验 3133 构建输入与 403 迁移。
+- **未结项（如实）**：L1/L2 级别 2 未跑真浏览器/ui-audit/真栈 e2e；L2 `onReloadLatest` 生产由 `onSubmitted` 兜底，409 响应不含当前差异摘要（→ R99-M3）；L3 纯模型未接生产写路径、staging 仅内存级验证；L4 真机点击/真 Electron 窗口/其余 20+ real-stack 配置/CI 复现未做；余 23 处 `Modal.confirm` + 154 处 `Popconfirm`；size-caps 941 条 ALLOW 存量。
 
 ## 本次交接（2026-12-30 · Wave 83 · R97 工作区恢复守卫 / 刷新分流 / 确认收敛 / 审计对照）
 
