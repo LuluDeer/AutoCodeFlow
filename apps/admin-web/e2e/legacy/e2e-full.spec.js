@@ -1238,8 +1238,11 @@ test('26. pinned 全链 — 详情页绑定可见、UI 触发、执行记录 exe
   await page.goto(`${BASE}/tasks/${seeded.id}`);
   await page.getByRole('button', { name: '立即触发' }).click();
   await page.locator('.ant-modal-footer').getByRole('button', { name: /触发/ }).click();
-  await expect(page.getByText(/已触发/)).toBeVisible({ timeout: 10000 });
-  console.log('  ✓ UI「立即触发」提交');
+  // acc444e84：触发响应带有效执行 ID 时展示「已提交执行」回执（不再弹「已触发」toast）。
+  const receipt = page.getByTestId('task-trigger-receipt');
+  await expect(receipt).toBeVisible({ timeout: 10000 });
+  await expect(receipt).toContainText('已提交执行');
+  console.log('  ✓ UI「立即触发」提交并展示本次执行回执');
 
   // API 权威复核：执行终态 success 且 executorAddress=目标执行器（pinned 不漂移）
   const exec = await apiWaitExecution(request, seeded.id, 30000);
@@ -1404,7 +1407,10 @@ test('29. UI 向导建 pinned 任务 → 触发执行 executorAddress=绑定执�
   await page.goto(`${BASE}/tasks/${created.id}`);
   await page.getByRole('button', { name: '立即触发' }).click();
   await page.locator('.ant-modal-footer').getByRole('button', { name: /触发/ }).click();
-  await expect(page.getByText(/已触发/)).toBeVisible({ timeout: 10000 });
+  // acc444e84：触发响应带有效执行 ID 时展示「已提交执行」回执（点击可跳转本次执行）。
+  const receipt = page.getByTestId('task-trigger-receipt');
+  await expect(receipt).toBeVisible({ timeout: 10000 });
+  await expect(receipt).toContainText('已提交执行');
   const exec = await apiWaitExecution(request, created.id, 30000);
   expect(exec.status, `执行应成功，实际 ${exec.status}: ${exec.errorMessage || ''}`).toBe('success');
   expect(exec.executorAddress).toBe(executor.address);
@@ -1892,7 +1898,7 @@ test.describe('security-redline-rbac', () => {
     console.log('  ✓ 未携带 token → 401');
   });
 
-  test('41. 任务配置写面 403 — 普通用户改/删他人任务被拦（NF-03 属主守卫；对照：读面开放）', async ({ request }) => {
+  test('41. 任务配置写面 403 — 普通用户改/删/读他人任务均被拦（NF-03 属主守卫；对照：列表可读）', async ({ request }) => {
     // 红线本体 = NF-03/fc9146f 三态属主守卫：admin 建的任务 ownerUserId=1（admin），
     // 普通用户对该任务走配置写面 PATCH/DELETE 必须 403（属主矩阵的 e2e 锚）。
     //
@@ -1925,12 +1931,19 @@ test.describe('security-redline-rbac', () => {
       console.log(`  ✓ ${label} → 403/404（NF-03 属主守卫）`);
     }
 
-    // 对照组：读面对普通用户开放（证明 403 来自属主守卫而非 token 失效）
+    // 对照（66b9150bf 起读面与写面同归归属收紧：ADMIN / 属主 / 绑定执行器）：
+    // 普通用户读他人任务详情同样被拦（403/404 TASK_READ_FORBIDDEN），
+    // 再用任务列表 2xx 证明 token 本身有效、不是凭据失效。
     const read = await request.get(`${API}/api/tasks/${seeded.id}`, {
       headers: { Authorization: `Bearer ${userTok}` },
     });
-    expect(read.status(), '对照：普通用户 GET /tasks/:id 应 2xx（读面开放）').toBeLessThan(300);
-    console.log('  ✓ 对照组 GET /tasks/:id 2xx（403 来自属主守卫而非凭据失效）');
+    await expectBlocked(read, '普通用户 GET 他人任务详情');
+    console.log('  ✓ 普通用户 GET 他人任务详情 → 403/404（读面按归属收紧）');
+    const list = await request.get(`${API}/api/tasks?page=1&pageSize=1`, {
+      headers: { Authorization: `Bearer ${userTok}` },
+    });
+    expect(list.status(), '对照：普通用户 GET /tasks 列表应 2xx（token 有效）').toBeLessThan(300);
+    console.log('  ✓ 对照组 GET /tasks 列表 2xx（403 来自归属过滤而非凭据失效）');
 
     // ── 现状观测：执行类写面（非红线，门禁已在上面三态守卫外，AUTH-02 承接）──
     const observed = [

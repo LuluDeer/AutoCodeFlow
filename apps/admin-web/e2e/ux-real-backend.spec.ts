@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -628,23 +629,28 @@ test.describe('UX browser-real R117 non-empty cancel detail & checkpoint', () =>
 
     // 测试夹具构造：隔离 e2e 库内直接写非空 cancel_reason_detail（业务写面由 D1 真 PG 覆盖）。
     const detailRaw = `R117 detail: ${'x'.repeat(250)}\nsecond-line-should-not-appear`;
+    // eslint-disable-next-line no-control-regex -- 夹具清洗控制字符正是断言目的
     const expectedDetail = detailRaw.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200);
-    const envText = await readFile(fileURLToPath(new URL('../../admin-api/.env', import.meta.url)), 'utf8');
+    // CI 没有 apps/admin-api/.env（gitignored），连接参数由 job env 注入；本地才读文件兜底。
     const env = new Map<string, string>();
-    for (const line of envText.split(/\r?\n/)) {
-      const eq = line.indexOf('=');
-      if (eq > 0 && /^[A-Z0-9_]+$/.test(line.slice(0, eq))) {
-        env.set(line.slice(0, eq), line.slice(eq + 1).trim());
+    const envPath = fileURLToPath(new URL('../../admin-api/.env', import.meta.url));
+    if (existsSync(envPath)) {
+      const envText = await readFile(envPath, 'utf8');
+      for (const line of envText.split(/\r?\n/)) {
+        const eq = line.indexOf('=');
+        if (eq > 0 && /^[A-Z0-9_]+$/.test(line.slice(0, eq))) {
+          env.set(line.slice(0, eq), line.slice(eq + 1).trim());
+        }
       }
     }
     const apiRequire = createRequire(fileURLToPath(new URL('../../admin-api/package.json', import.meta.url)));
     const { Client } = apiRequire('pg') as typeof import('pg');
-    const dbName = process.env.UX_E2E_DB_NAME || 'autoflow_ux_e2e';
+    const dbName = process.env.UX_E2E_DB_NAME || env.get('DB_DATABASE') || 'autoflow_ux_e2e';
     const client = new Client({
-      host: env.get('DB_HOST') || 'localhost',
-      port: Number(env.get('DB_PORT') || 5432),
-      user: env.get('DB_USERNAME') || 'autoflow',
-      password: env.get('DB_PASSWORD') || '',
+      host: process.env.DB_HOST || env.get('DB_HOST') || 'localhost',
+      port: Number(process.env.DB_PORT || env.get('DB_PORT') || 5432),
+      user: process.env.DB_USERNAME || env.get('DB_USERNAME') || 'autoflow',
+      password: process.env.DB_PASSWORD || env.get('DB_PASSWORD') || '',
       database: dbName,
     });
     await client.connect();
