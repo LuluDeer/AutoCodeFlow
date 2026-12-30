@@ -102,7 +102,7 @@ export function ChatGroupMessageStream({
                     data-testid={`chat-group-message-whisper-${message.seq}`}
                   >
                     {t('chatGroups.messages.whisperBadge', {
-                      names: whisperKeys.map((k) => chatGroupMemberLabel(members, k)).join('、'),
+                      names: whisperKeys.map((k) => chatGroupMemberLabel(members, k)).join(t('common.listSep.comma')),
                     })}
                   </span>
                 ) : null}

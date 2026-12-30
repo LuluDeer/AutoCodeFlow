@@ -65,6 +65,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { Modal } from 'antd';
 import AiProvidersSettings from '../pages/settings/AiProvidersSettings';
 import { aiApi } from '../api/ai';
 
@@ -237,6 +238,8 @@ afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 afterEach(() => {
   cleanup();
+  Modal.destroyAll();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root, .ant-modal-mask').forEach((n) => n.remove());
   document.body.querySelectorAll('.ant-message-notice').forEach((el) => el.remove());
 });
 afterEach(() => { window.matchMedia = originalMatchMedia; });

@@ -22,6 +22,7 @@ import { tasksApi, type Task } from '../api/tasks';
 import { TASK_LIST_NAME_MIN_WIDTH } from '../pages/task-list/scrollX';
 // UX-WALK 列宽契约：列题断言走 i18n 唯一事实源（TaskListPage 已副作用初始化）
 import i18n from '../i18n';
+import { destroyActiveDangerPopconfirm } from '../utils/dangerPopconfirm';
 
 vi.mock('../api/tasks', async () => {
   // summarizeBatch 必须一并暴露：它是 api/tasks 的具名导出，TaskListPage
@@ -146,6 +147,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  destroyActiveDangerPopconfirm();
   cleanup();
 });
 
@@ -354,18 +356,21 @@ describe('TaskListPage 行内暂停/恢复与删除（QA-03 第二阶段）', ()
     mockedTasks.delete.mockResolvedValue(undefined);
     renderPage();
     await screen.findAllByText(/备份\s*任务|巡检任务/);
-    const deleteBtn = Array.from(document.body.querySelectorAll('.ant-table-row button')).find(
-      (b) => b.querySelector('.anticon-delete'),
-    ) as HTMLButtonElement | undefined;
-    expect(deleteBtn).toBeTruthy();
-    fireEvent.click(deleteBtn!);
+    const findDeleteBtn = () =>
+      Array.from(document.body.querySelectorAll('.ant-table-row button')).find(
+        (b) => b.querySelector('.anticon-delete'),
+      ) as HTMLButtonElement | undefined;
+    expect(findDeleteBtn()).toBeTruthy();
+    fireEvent.click(findDeleteBtn()!);
     await confirmPopconfirm('确认删除此任务？');
     await waitFor(() => expect(mockedTasks.delete).toHaveBeenCalledWith('task-1'));
 
-    // 失败路径
+    // 失败路径：dangerPopconfirm 每次确认后即销毁弹层，需重新点行内删除按钮打开。
     mockedTasks.delete.mockRejectedValue(
       Object.assign(new Error('bad'), { response: { data: { message: '存在运行中执行' } } }),
     );
+    await waitFor(() => expect(findDeleteBtn()).toBeTruthy());
+    fireEvent.click(findDeleteBtn()!);
     await confirmPopconfirm('确认删除此任务？');
     await waitFor(() => {
       expect(screen.getByText('存在运行中执行')).toBeTruthy();

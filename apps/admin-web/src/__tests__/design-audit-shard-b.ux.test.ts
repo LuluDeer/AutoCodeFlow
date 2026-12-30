@@ -29,6 +29,9 @@ const stripComments = (s: string) =>
   s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 const APP_DEPLOY = stripComments(read('pages/AppDeploymentPage.tsx'));
+// 2026-12-30 size-caps 重构：复制/列/弹窗拆至 pages/app-deployments/* 子文件。
+const DEPLOY_CELLS = stripComments(read('pages/app-deployments/deploymentCellParts.tsx'));
+const DEPLOY_MODALS = stripComments(read('pages/app-deployments/DeploymentModals.tsx'));
 const EXEC_PAGE = stripComments(read('pages/ExecutionDetailPage.tsx'));
 // REFACTOR-EXEC：相关模式随组件拆分迁移（traceId 复制→InfoCard，重试链→RetryChain）
 const EXEC_INFO_CARD = stripComments(read('components/ExecutionInfoCard.tsx'));
@@ -48,7 +51,7 @@ const INDEX_CSS = read('index.css');
 describe('D-P1-2: 两处裸 clipboard 走 copyText 并按返回值分支', () => {
   it('AppDeploymentPage / ExecutionDetailPage 不再裸调 navigator.clipboard.writeText', () => {
     for (const [name, src] of [
-      ['AppDeploymentPage', APP_DEPLOY],
+      ['AppDeploymentPage', DEPLOY_CELLS],
       ['ExecutionInfoCard', EXEC_INFO_CARD],
     ] as const) {
       expect(
@@ -67,10 +70,10 @@ describe('D-P2-01b: Alert 用 title= 而非 deprecated 的 message=', () => {
     // D-P2-01b 语义档：applyMode 三元也可以走 alert.applyIntro；这里只钉死
     // smartScheduling 这个 key 仍落在 Alert 的 title= 里。改成 message={t(...)}
     // 会同时触发本断言与下一行 not.toMatch 的红色（反证有效）。
-    expect(APP_DEPLOY, 'smartScheduling 必须在 Alert title= 内（允许 applyMode 三元）').toMatch(
+    expect(DEPLOY_MODALS, 'smartScheduling 必须在 Alert title= 内（允许 applyMode 三元）').toMatch(
       /title=\{[^}]*t\('appDeploy\.modal\.smartScheduling'\)[^}]*\}/,
     );
-    expect(APP_DEPLOY).not.toMatch(/message=\{t\('appDeploy\.(alert|modal\.smartScheduling)/);
+    expect(DEPLOY_MODALS).not.toMatch(/message=\{t\('appDeploy\.(alert|modal\.smartScheduling)/);
 
     expect(EXEC_PAGE).toContain("title={t('execDetail.retriggerConfirm.differs')}");
     expect(EXEC_PAGE).not.toContain("message={t('execDetail.retriggerConfirm.differs')}");

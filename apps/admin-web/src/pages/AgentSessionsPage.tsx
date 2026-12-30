@@ -428,6 +428,7 @@ export default function AgentSessionsPage() {
       if (shouldAutoRetryAfterUserDenial()) continue;
       const feedback = buildUserDenialFeedback({
         action: a.toolName,
+        separator: t('common.listSep.semicolon'),
         labels: {
           deniedByUser: t('agents.approval.deniedByUser'),
           noSideEffect: t('agents.approval.deniedNoSideEffect'),
@@ -620,6 +621,7 @@ export default function AgentSessionsPage() {
       if (guard) halfCancelGuardsRef.current.set(guard.operationId, guard.decision.state);
       const feedback = buildUserDenialFeedback({
         action: a.toolName,
+        separator: t('common.listSep.semicolon'),
         labels: {
           deniedByUser: t('agents.approval.deniedByUser'),
           noSideEffect: t('agents.approval.deniedNoSideEffect'),

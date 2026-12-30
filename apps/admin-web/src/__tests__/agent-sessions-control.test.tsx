@@ -207,7 +207,8 @@ describe('取消会话', () => {
     fireEvent.click(await screen.findByRole('button', { name: '确认取消会话' }));
     await waitFor(() => expect(agentApi.cancelSession).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(btn.disabled).toBe(true));
-    expect(btn.className).toContain('ant-btn-loading');
+    // antd v6 Button 的 loading class 由 useLayoutEffect 延迟一拍挂上，需 waitFor。
+    await waitFor(() => expect(btn.className).toContain('ant-btn-loading'));
     fireEvent.click(btn);
     const ok = screen.queryByRole('button', { name: '确认取消会话' });
     if (ok) fireEvent.click(ok);

@@ -21,9 +21,13 @@ export interface UserDenialFeedbackLabels {
 export interface UserDenialFeedbackInput {
   /** 被拒绝的动作/工具名（仅展示，不执行）。 */
   action: string;
+  /** 语言相关的列表分隔符（UI 传 common.listSep.semicolon；纯函数测试可省略走中文默认）。 */
+  separator?: string;
   reason?: string | null;
   labels: UserDenialFeedbackLabels;
 }
+
+const DEFAULT_DENIAL_SEPARATOR = '；';
 
 export interface UserDenialFeedback {
   readonly attribution: string;
@@ -67,7 +71,7 @@ export function buildUserDenialFeedback(input: UserDenialFeedbackInput): UserDen
   segments.push(doNotAutoRetry);
   return {
     attribution: USER_DENIAL_ATTRIBUTION,
-    text: segments.join('；'),
+    text: segments.join(input.separator ?? DEFAULT_DENIAL_SEPARATOR),
     action,
     reason,
     autoRetryAllowed: false,

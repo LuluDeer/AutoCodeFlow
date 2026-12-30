@@ -149,17 +149,18 @@ describe('中台执行器列接线守卫（源码）', () => {
     const read = (p: string) => fs.readFile(path.resolve(process.cwd(), p), 'utf-8');
 
     const deploySrc = await read('src/pages/AppDeploymentPage.tsx');
+    const deployColumnsSrc = await read('src/pages/app-deployments/deploymentColumns.tsx');
     const detailSrc = await read('src/pages/ApplicationDetailPage.tsx');
 
-    // 部署表：必须调用 nameOf 且保留地址作为回落
+    // 部署表：必须调用 nameOf 且保留地址作为回落（列实现拆至 app-deployments/deploymentColumns）
     expect(deploySrc).toContain('useExecutorNames');
-    expect(deploySrc).toMatch(/const displayName = nameOf\(r\)/);
-    expect(deploySrc).toMatch(/displayName \?\? \(r\.executorAddress \|\| r\.executorId\)/);
+    expect(deployColumnsSrc).toMatch(/const displayName = nameOf\(r\)/);
+    expect(deployColumnsSrc).toMatch(/displayName \?\? \(r\.executorAddress \|\| r\.executorId\)/);
     // 反证：**主标题**不得退回"只渲染地址"的旧形态。旧形态的特征是 strong 的
     // tooltip 之后紧跟裸地址作为子节点（`tooltip: … }}>` 后直接就是地址）。
     // 不能用「出现 {r.executorAddress || r.executorId}</Text>」做判据——新实现
     // 的**次要行**（地址副标题）正是那个形态，会把正确实现误判为回归。
-    expect(deploySrc).not.toMatch(
+    expect(deployColumnsSrc).not.toMatch(
       /tooltip: r\.executorAddress \|\| r\.executorId \}\}>\s*\{r\.executorAddress \|\| r\.executorId\}/,
     );
 

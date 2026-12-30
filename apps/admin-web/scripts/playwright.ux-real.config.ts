@@ -47,6 +47,11 @@ export default defineConfig({
         DB_DATABASE: dbName,
         CORS_ORIGINS: 'http://localhost,http://localhost:5179,http://127.0.0.1:5179',
         LOG_LEVEL: 'warn',
+        // 9 条用例共用同一起源 IP，全局默认 60/min 会被外壳轮询（projects /
+        // unread-count）叠加顶穿 → 末尾用例出现无关 429。与其它真栈 e2e 编排
+        // （scripts/e2e-full.sh 等）同款显式放大限流；本套件不测限流策略。
+        LOGIN_THROTTLE_LIMIT: '10000',
+        THROTTLE_LIMIT: '10000',
       },
       url: `http://127.0.0.1:${apiPort}/api/health/live`,
       reuseExistingServer: false,

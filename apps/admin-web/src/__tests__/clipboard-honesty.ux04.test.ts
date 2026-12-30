@@ -91,7 +91,7 @@ describe('UX-04 源码层：三处调用点不得再 fire-and-forget', () => {
     'pages/settings/ApiKeysSettings.tsx',
     'pages/settings/EventSubscriptionsSettings.tsx',
     'pages/ExecutorInstallWizardPage.tsx',
-    'pages/AppDeploymentPage.tsx',
+    'pages/app-deployments/deploymentCellParts.tsx',
     // REFACTOR-EXEC-01：traceId 复制随信息卡迁至 ExecutionInfoCard
     'components/ExecutionInfoCard.tsx',
   ];
@@ -136,7 +136,7 @@ describe('UX-04 源码层：三处调用点不得再 fire-and-forget', () => {
     // 空 catch（失败零反馈）；ExecutionDetailPage 此前是 .then(onSuccess, onError)
     // 但非安全上下文下 navigator.clipboard 为 undefined，同步 TypeError 且
     // .then 链不建立。两处都必须走 copyText 并在失败时 message.error。
-    const deploy = stripComments(read('pages/AppDeploymentPage.tsx'));
+    const deploy = stripComments(read('pages/app-deployments/deploymentCellParts.tsx'));
     const execDetail = stripComments(read('components/ExecutionInfoCard.tsx'));
 
     for (const [src, label] of [[deploy, 'AppDeploymentPage'], [execDetail, 'ExecutionDetailPage']] as const) {

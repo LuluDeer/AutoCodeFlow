@@ -28,6 +28,7 @@ import { groupBuckets } from '../components/executor/GroupFilterBar';
 import { executorStatsToMap, mergeStreamOverlay } from '../hooks/useExecutorLive';
 import { executorsApi, type Executor } from '../api/executors';
 import { useAuthStore } from '../store/auth';
+import { Modal } from 'antd';
 
 vi.mock('../api/executors', () => ({
   executorsApi: {
@@ -111,6 +112,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Modal.destroyAll();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root, .ant-modal-mask').forEach((n) => n.remove());
 });
 
 // ── ① ViewToggle：localStorage 记忆 ─────────────────────────────────────

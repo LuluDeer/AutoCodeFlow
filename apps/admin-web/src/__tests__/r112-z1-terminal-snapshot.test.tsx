@@ -33,7 +33,8 @@ describe('AgentStepProgress terminal snapshot (R112-Z1)', () => {
     render(<AgentStepProgress steps={STEPS} />);
     expect(screen.queryByTestId('terminal-progress-snapshot')).toBeNull();
     expect(screen.getByText('Last recorded step: #3')).toBeTruthy();
-    expect(screen.getByText('12/30/2026, 5:05:00 PM')).toBeTruthy();
+    // 断言随运行环境时区渲染的 en-US 格式（不把 UTC+8 写死，CI runner 为 UTC）。
+    expect(screen.getByText(new Date(STEPS[1].createdAt).toLocaleString('en-US'))).toBeTruthy();
   });
 
   it('renders normal progress while the session is active', () => {

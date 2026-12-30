@@ -26,7 +26,7 @@
  * `remove` 同型（`try/catch + showApiError`），由 ② 代表。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Form } from 'antd';
+import { Form, Modal } from 'antd';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import AiProvidersSettings from '../pages/settings/AiProvidersSettings';
 import { aiApi } from '../api/ai';
@@ -107,6 +107,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Modal.destroyAll();
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root, .ant-modal-mask').forEach((n) => n.remove());
   vi.clearAllMocks();
 });
 

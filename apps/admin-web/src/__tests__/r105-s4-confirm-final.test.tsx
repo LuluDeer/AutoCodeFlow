@@ -79,9 +79,9 @@ describe('R105-S4 confirmDanger migration', () => {
       expect(src, rel).toContain('confirmDanger(');
       expect(src, rel).not.toMatch(/(Modal|confirmModal)\.confirm\(/);
     }
-    // batchActions.tsx 尚留 1 处 width:560 的 Token 轮换确认（未迁）。
+    // batchActions.tsx 最后一处 width:560 的 Token 轮换确认也已迁到 confirmDanger。
     const batchSrc = readFileSync('src/components/executor/batchActions.tsx', 'utf8');
     expect(batchSrc).toContain('confirmDanger(');
-    expect(batchSrc.match(/confirmModal\.confirm\(/g)?.length).toBe(1);
+    expect(batchSrc).not.toMatch(/(Modal|confirmModal)\.confirm\(/);
   });
 });

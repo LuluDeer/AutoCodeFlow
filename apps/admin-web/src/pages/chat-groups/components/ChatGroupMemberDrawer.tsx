@@ -114,7 +114,7 @@ export function ChatGroupMemberDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      width={420}
+      size={420}
       title={t('chatGroups.members.title')}
       data-testid="chat-group-member-drawer"
     >
