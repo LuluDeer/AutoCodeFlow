@@ -259,41 +259,6 @@
       "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
-    },
-    {
-      "name": "autoflow_ux_e2e_r106_t4",
-      "kind": "non-metric",
-      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
-      "owner": "guard-smith",
-      "review_by": "2027-03-31"
-    },
-    {
-      "name": "autoflow_ux_e2e_r104_r3",
-      "kind": "non-metric",
-      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
-      "owner": "guard-smith",
-      "review_by": "2027-03-31"
-    },
-    {
-      "name": "autoflow_ux_e2e_r103_q4",
-      "kind": "non-metric",
-      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
-      "owner": "guard-smith",
-      "review_by": "2027-03-31"
-    },
-    {
-      "name": "autoflow_ux_e2e_r102_p4",
-      "kind": "non-metric",
-      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
-      "owner": "guard-smith",
-      "review_by": "2027-03-31"
-    },
-    {
-      "name": "autoflow_ux_e2e_r101_o4",
-      "kind": "non-metric",
-      "reason": "轮次文档 / 交接记录里的一次性 PostgreSQL 验证库名（autoflow_* 隔离库），不是指标",
-      "owner": "guard-smith",
-      "review_by": "2027-03-31"
     }
   ]
 }
