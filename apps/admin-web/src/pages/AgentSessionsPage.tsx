@@ -55,6 +55,7 @@ import { showApiError } from '../utils/error';
 // WEB-4：批准前的二次确认走 MODAL-01 出口（主题化/locale 化；JSX 形态的
 // `<Modal>` 仍用 antd 组件，两者并存是本仓既有写法，见 SopsPage.tsx:11/26）
 import { confirmDanger } from '../utils/confirmDanger';
+import { buildUserDenialFeedback, shouldAutoRetryAfterUserDenial } from '../utils/userDenialFeedback';
 // WEB-4：审批行的入参结构化视图（只读键值列表，长值可折叠）
 import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
@@ -557,7 +558,23 @@ export default function AgentSessionsPage() {
       // 授权确认保留原非 danger 样式；决定走带单锁的 decideApproval。
       danger: false,
     }).then((ok) => {
-      if (ok) void decideApproval(a.approvalKey, 'grant', scope);
+      if (ok) {
+        void decideApproval(a.approvalKey, 'grant', scope);
+        return;
+      }
+      // R113-A3：用户取消批准 = 明确拒绝，输出固定归因语 +「未执行/未删除」与「不要自动重试」；
+      // 不调 grant/deny/resume，也不安排任何自动重试。
+      if (shouldAutoRetryAfterUserDenial()) return;
+      const feedback = buildUserDenialFeedback({
+        action: a.toolName,
+        labels: {
+          deniedByUser: t('agents.approval.deniedByUser'),
+          noSideEffect: t('agents.approval.deniedNoSideEffect'),
+          doNotAutoRetry: t('agents.approval.deniedDoNotAutoRetry'),
+          reasonPrefix: t('agents.approval.deniedReasonPrefix'),
+        },
+      });
+      message.info(feedback.text, 4);
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 
