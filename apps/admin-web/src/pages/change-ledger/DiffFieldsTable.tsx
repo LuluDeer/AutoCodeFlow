@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Empty, Table, Tag } from 'antd';
 import type { DiffField } from './api';
+import { applyDiffDisplayBudget } from './diffDisplayBudget';
 
 const CHANGE_TYPE_COLOR: Record<DiffField['changeType'], string> = {
   added: 'green',
@@ -11,8 +12,8 @@ const CHANGE_TYPE_COLOR: Record<DiffField['changeType'], string> = {
 function formatValue(value: unknown): string {
   if (value === undefined) return '—';
   if (value === null) return 'null';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+  const raw = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return applyDiffDisplayBudget(raw).text;
 }
 
 interface DiffFieldsTableProps {
