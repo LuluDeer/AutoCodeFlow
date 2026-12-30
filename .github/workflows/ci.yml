@@ -1936,7 +1936,7 @@ jobs:
       # R118-F2 i18n 占位符一致性守卫：已随 apps/admin-web lint:i18n 跑主判据，
       # 这里补根守卫链 CI 面（--selftest 8/8 + 主跑），满足 check-guards-wired 双面接线。
       - name: i18n placeholder parity guard (zh/en placeholder sets)
-        id: static-g-50
+        id: static-g-122
         continue-on-error: true
         run: npm run check:i18n-placeholders
       # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
