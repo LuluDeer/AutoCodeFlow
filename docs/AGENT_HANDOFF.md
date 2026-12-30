@@ -14,6 +14,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 78 审批与确认交互四片：confirmDanger / 行内审批键盘 / 范围摘要与指纹 / 撤销 toast）
+
+- **编排**：R91 收口后 lead 立 Round 92（F1–F4 四路并行，范式源 `opensource/notes/r91-approval-ux-patterns.md`）；lead 自跑 admin-web tsc、vitest、lint:i18n、admin-api tsc、jest、size-caps 后分 3 个提交（4cb12db66 F1 · d89f86048 F2+F3 · 25692ba2e F4）。
+- **F1 统一 confirmDanger**：新 `apps/admin-web/src/utils/confirmDanger.ts`（`confirmDanger({title,content,confirmText,cancelText,danger?}) → Promise<boolean>`，主题化 Modal.confirm，单次 settle，默认 `okButtonProps.danger=true`、`danger:false` 可关，不用 window.confirm）；主按钮规范选「保持 primary + 取消在左 + 破坏性靠 danger+文案」；迁入 3 处：RuleManagement（删 SLA 规则）、UserManagementPage（禁用用户）、settings/index（生成共享 Token）；新测 6 例；回归 4 files/89 passed、扩面 32 files/348 passed。
+- **F2 行内审批键盘与倒计时**：新 `components/agent/approval-answer.ts`（`canAnswerApproval` 单锁：非 pending / 过期 / 已撤销 / 已被替换 / 在途；`resolveApprovalKeyAction`；`formatApprovalTimeLeft`；`parseApprovalDeadline`）+ `approval-remember-preference.ts`；ApprovalActions Enter 批准 / Esc 拒绝（输入控件不抢键；session-eligible 与 grantRequiresConfirm 不直接 Enter）；记住选择默认未勾选、仅偏好存储可用时显示；ApprovalUrgencyBadge 显示 m:ss（过期/未知返回 null，不显示 0:00）；新测 22 例；回归 22 files/169 passed。
+- **F3 审批范围摘要 + 精确指纹**：新 `utils/approvalScopeSummary.ts`（`summarizeApprovalScope`：scope 只认 once/session，缺省/未知 → null 不猜；工具名净化 + 64 字符；摘要超 limitChars(120) → null 不截断；argsDigest 前 8 位短码）+ AgentSessionsPage「范围」列 + `AgentApproval.scope?`；admin-api「本会话同参免审」经核对**已是精确指纹**（`aprs-<sessionId>-<sha256(session|toolName|argsDigest)[:16]>`）→ 只加 spec `agent-session-grant-fingerprint.spec.ts`（5 例）钉死性质，未改语义。
+- **F4 撤销 toast**：`DEFAULT_UNDO_TOAST_DURATION_MS` 6000→8000；toast 自管倒计时（`message.open({duration:0})`）、hover/focus 暂停（`data-paused`）、轨道 3px→2px、`findAgain` 找回入口（有 href 渲染 a，否则提示 span）；TaskListPage 暂停 → `/tasks?status=paused`；归档会话撤销给提示；TaskDetailPage 回滚弹窗 title 本已显示「确认回滚到 {{version}}？」未改；change-ledger RollbackModal 未显示版本 → 后续；红 6 failed/15 passed → 21 passed；回归 19 files/154 passed。
+- **写域外发现（→ Round 93 G1）**：`apps/executor-desktop/src/main/local-agent/runner.ts:983-990` 的 approvalRules（session/workspace 始终允许）按 **tool 名** 匹配而非精确参数指纹（session-store.ts:507 同 tool 覆盖写）。
+- **lead 复核**：admin-web tsc 0；vitest（approval-keyboard-r92 / approval-scope-summary / confirm-danger / ux-density-undo-toast）4 files / 59 passed；`npm run lint:i18n` EXIT 0（静态键 9547 ↔ zh/en 12013）；admin-api tsc 0；jest agent-session-grant-fingerprint 1 suite / 5 passed；check-size-caps 非豁免 0；leak-check 3 行命中全是 `errorCalls` 的大小写不敏感子串误报（非真名泄漏）。
+- **未覆盖 / 后续**：未跑真浏览器/ui-audit（新「范围」列宽 200 未实测）；~690 处 Modal.confirm 未迁；EmployeeGrantsPanel 未迁（既有测试同一次 confirm 先 onCancel 再 onOk 期望 revoke 执行，与 Promise<boolean> 单次 settle 冲突）；approval-center 的 ApprovalItem 无 scope 未接；change-ledger RollbackModal 不显示版本。**Round 93 已派发**：G1 桌面 approvalRules 精确指纹、G2 回滚幂等 + RollbackModal 版本、G3 GrantScope + reach + 不再询问偏好、G4 真后端 Playwright 尝试。
+
 ## 本次交接（2026-12-30 · Wave 77 验收与对照：ui-audit 三口径全绿 / 通知保留期接线 / 审批交互对照 / 真浏览器 e2e 跑通）
 
 - **编排**：R90 收口后 lead 立 Round 91（E1–E4 四路并行：验收回归 + C4 遗留 + 参考库对照 + 真浏览器尝试）；lead 自跑 admin-web tsc、vitest、lint:i18n、size-caps 后分 2 个提交（5862e381c E2 · b77cd789b E4）。
