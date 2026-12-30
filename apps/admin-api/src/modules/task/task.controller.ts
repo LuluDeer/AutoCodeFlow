@@ -47,6 +47,7 @@ import {
   isApiKeyUser,
 } from "../../common/interfaces/auth-user.interface";
 import { TaskService } from "./task.service";
+import { runBatchTaskAction } from "./task-controller-batch.util";
 import { resolveHttpTriggerContext } from "./execution-trigger.util";
 import { TaskWebhookService } from "./task-webhook.service";
 import { CreateTaskDto } from "./dto/create-task.dto";
@@ -338,22 +339,14 @@ export class TaskController {
     @CurrentUser() user: AuthUser,
     @Req() req: Request,
   ) {
-    const results = await Promise.all(
-      body.taskIds.map((id) =>
-        this.taskService
-          .trigger(id, {}, user)
-          .catch((err) => ({ id, error: err.message })),
-      ),
-    );
-    await this.audit.log({
-      userId: user?.id,
-      username: user?.username,
+    return runBatchTaskAction({
+      taskIds: body.taskIds,
       action: "task.batch_trigger",
-      resource: "task",
-      detail: { taskIds: body.taskIds },
+      user,
       ip: req.ip,
+      audit: this.audit,
+      run: (id) => this.taskService.trigger(id, {}, user),
     });
-    return results;
   }
 
   // R-17（DEEP_REVIEW 0ef3bbe）: 与 batch/trigger 同档补 OPS_THROTTLE 分域限流——
@@ -387,22 +380,14 @@ export class TaskController {
     @CurrentUser() user: AuthUser,
     @Req() req: Request,
   ) {
-    const results = await Promise.all(
-      body.taskIds.map((id) =>
-        this.taskService
-          .pause(id, user)
-          .catch((err) => ({ id, error: err.message })),
-      ),
-    );
-    await this.audit.log({
-      userId: user?.id,
-      username: user?.username,
+    return runBatchTaskAction({
+      taskIds: body.taskIds,
       action: "task.batch_pause",
-      resource: "task",
-      detail: { taskIds: body.taskIds },
+      user,
       ip: req.ip,
+      audit: this.audit,
+      run: (id) => this.taskService.pause(id, user),
     });
-    return results;
   }
 
   // R-17（DEEP_REVIEW 0ef3bbe）: 同 batch/pause——批量 resume 补 OPS_THROTTLE 分域限流。
@@ -434,22 +419,14 @@ export class TaskController {
     @CurrentUser() user: AuthUser,
     @Req() req: Request,
   ) {
-    const results = await Promise.all(
-      body.taskIds.map((id) =>
-        this.taskService
-          .resume(id, user)
-          .catch((err) => ({ id, error: err.message })),
-      ),
-    );
-    await this.audit.log({
-      userId: user?.id,
-      username: user?.username,
+    return runBatchTaskAction({
+      taskIds: body.taskIds,
       action: "task.batch_resume",
-      resource: "task",
-      detail: { taskIds: body.taskIds },
+      user,
       ip: req.ip,
+      audit: this.audit,
+      run: (id) => this.taskService.resume(id, user),
     });
-    return results;
   }
 
   // R-17（DEEP_REVIEW 0ef3bbe）: 同 batch/pause——批量 delete 补 OPS_THROTTLE 分域限流。
@@ -478,24 +455,14 @@ export class TaskController {
     @CurrentUser() user: AuthUser,
     @Req() req: Request,
   ) {
-    const results = await Promise.all(
-      body.taskIds.map((id) =>
-        // R-02: 透传 user——漏传时 assertCanWrite 的 ADMIN/属主判定双双
-        // 不成立，批量删除对所有人恒 403（错误被 .catch 吞成 {id,error}）。
-        this.taskService
-          .remove(id, user)
-          .catch((err) => ({ id, error: err.message })),
-      ),
-    );
-    await this.audit.log({
-      userId: user?.id,
-      username: user?.username,
+    return runBatchTaskAction({
+      taskIds: body.taskIds,
       action: "task.batch_delete",
-      resource: "task",
-      detail: { taskIds: body.taskIds },
+      user,
       ip: req.ip,
+      audit: this.audit,
+      run: (id) => this.taskService.remove(id, user),
     });
-    return results;
   }
 
   @Get("executions/all")

@@ -70,8 +70,15 @@ import {
 import { ProjectAccessService } from "../project/project-access.service";
 // A2/A2-B：写端点授权形态声明 + 运行时证据落证（ownership scope 强制要求）。
 // WriteGuard 装饰器本文件已 import（register 的 token 形态在用）。
-import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import { ExecutorService } from "./executor.service";
+import type { ExecutorHeartbeatBody } from "./executor-heartbeat-body.types";
+import { pickHeartbeatMetrics } from "./executor-heartbeat-metrics.util";
+import {
+  assertCanManageExecutorMetadata,
+  isUnauthorizedPushError,
+  resolveTerminalSince,
+  resolveVisibleExecutorIds,
+} from "./executor-controller-helpers";
 import { ExecutorBindingService } from "./executor-binding.service";
 import {
   EXECUTOR_BINDING_TOOL_NAME,
@@ -151,10 +158,6 @@ import { WriteGuard } from "../../common/decorators/write-guard.decorator";
 // F-41（UIUX 审计 P1-2）：详情路由参数 ID 形态校验（/executors/not-exist 旧实现 500）。
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { TerminalStatesResponseDto } from "./dto/executor-terminal-states.dto";
-import {
-  TERMINAL_STATES_MAX_LOOKBACK_MS,
-  TERMINAL_STATES_DEFAULT_LOOKBACK_MS,
-} from "./executor.service";
 // python_task_multiversion（WS2 · CONTRACT §2.2）：上报面解释器清单条目的
 // 结构类型（与 service / 实体同一份定义，避免内联字面量漂移）。
 import type { ExecutorInterpreter } from "./interpreter-match.util";
@@ -245,21 +248,6 @@ const EXECUTOR_BINDABLE_LIMIT = 50;
  * checked first and the body text only as a fallback for proxies that strip
  * the status.
  */
-function isUnauthorizedPushError(err: unknown): boolean {
-  const response = (
-    err as { response?: { status?: number; data?: unknown } } | undefined
-  )?.response;
-  if (response?.status === 401) return true;
-  const data = response?.data;
-  if (data === undefined || data === null) return false;
-  let text: string;
-  try {
-    text = typeof data === "string" ? data : JSON.stringify(data);
-  } catch {
-    return false;
-  }
-  return /\b401\b|unauthorized|invalid or missing executor token/i.test(text);
-}
 
 @ApiTags("Executors")
 @Controller("executors")
@@ -320,23 +308,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
     executor: { projectId?: string | null },
     user: AuthUser | ApiKeyUser | undefined,
   ): Promise<void> {
-    if (isApiKeyUser(user)) {
-      throw new AppError("EXECUTOR_METADATA_FORBIDDEN");
-    }
-    if (user?.role === UserRole.ADMIN) {
-      recordOwnershipAssertion("executor", "write");
-      return;
-    }
-    const projectId = executor.projectId ?? null;
-    const allowed =
-      !!user?.id &&
-      !!projectId &&
-      !!this.projectAccess &&
-      (await this.projectAccess.hasProjectRole(user.id, projectId, "editor"));
-    if (!allowed) {
-      throw new AppError("EXECUTOR_METADATA_FORBIDDEN");
-    }
-    recordOwnershipAssertion("executor", "write");
+    await assertCanManageExecutorMetadata(executor, user, this.projectAccess);
   }
 
   @Public()
@@ -522,54 +494,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
   @ApiResponse({ status: 401, description: "执行器令牌无效" })
   async heartbeat(
     @Body()
-    body: {
-      address: string;
-      cpuUsage?: number;
-      memUsage?: number;
-      diskUsage?: number;
-      networkLatency?: number;
-      runningTaskCount?: number;
-      totalTaskCount?: number;
-      failedTaskCount?: number;
-      restartedAt?: string | null;
-      startupId?: string | null;
-      // CONSISTENCY-02: executor-node 活性上报（可选，旧版执行器缺省即不传）。
-      runningExecutionIds?: string[];
-      // E-01-RPT（生产实证：RPA5「当前运行任务 1/10、活性上报 0 条」）：
-      // pull 长轮询「已预留但尚未认领」的槽位数（可选，旧版执行器缺省即不传）。
-      // 只用于展示/告警换算（实际运行 = runningTaskCount − reservedSlots），
-      // **不参与派发闸门**。
-      reservedSlots?: number;
-      deadLetterCount?: number;
-      // E9: 执行器热更新容量后随心跳上报（可选；范围校验在 service 侧，
-      // 非法/缺失不改 DB 值）。
-      maxConcurrentTasks?: number;
-      // EXE-VER-1: 执行器版本随心跳上报（可选；不落库，仅用于
-      // EXECUTOR_MIN_VERSION 门禁开启时在响应中回显合规态）。
-      version?: string;
-      // python_task_multiversion（WS2 · CONTRACT §2.3）：解释器缓存池清单
-      // （可选；缺省即保留 DB 旧值，结构校验在 service 侧）。
-      interpreters?: ExecutorInterpreter[];
-      // ARCH-36（ADR-017 阶段 2）：稳定设备指纹（可选；缺省/非法即保留 DB
-      // 旧值，规范化在 service 侧）。
-      deviceFingerprint?: string | null;
-      // R3-A（部署模型评审 §4.3）：设备级应用版本事实（可选；缺省 → 中台
-      // 完全不动 executor_app_versions 既有行——旧执行器零影响）。
-      deployedApps?: DeployedAppReport[];
-      // R3-A（§4.3/P10）：已安装执行器包清单（可选；三态语义同 interpreters）。
-      installedPackages?: InstalledPackageReport[];
-      // 方案 b（协议 v8，接管自愈死锁修复）：/token 409 慢性冲突自报（可选；
-      // 缺席 = 未上报，node 恒发含 false）。中台消费判据在 service 侧：
-      // true 且心跳指纹与行已存真实指纹错位 → 活性四列不登记。
-      registrationConflict?: boolean;
-      // S4-C4（协议 v9，沙箱姿态在控制面可见）：任务沙箱姿态（可选；
-      // 缺席 = 旧执行器未上报，两侧执行器都**恒发**该键）。取值域只有
-      // '' 与 'bwrap'；非法值在 service 侧 warn + 按未上报处理（fail-safe）。
-      // 三态：缺席 = 未上报 ≠ '' = 已上报且直跑 ≠ 'bwrap' = 已上报且沙箱。
-      taskSandbox?: string;
-      logRetentionDays?: number | null;
-      oldestLogAt?: string | null;
-    },
+    body: ExecutorHeartbeatBody,
     @Headers("authorization") auth: string,
   ) {
     const token = auth?.startsWith("Bearer ") ? auth.slice(7) : auth;
@@ -588,47 +513,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
     // tokenHash (persistent auth backdoor surviving shared-token rotation),
     // runningTaskCount (scheduling manipulation) or the optimistic-lock
     // version. The service applies a second whitelist of its own.
-    const metrics = {
-      cpuUsage: body.cpuUsage,
-      memUsage: body.memUsage,
-      diskUsage: body.diskUsage,
-      networkLatency: body.networkLatency,
-      runningTaskCount: body.runningTaskCount,
-      totalTaskCount: body.totalTaskCount,
-      failedTaskCount: body.failedTaskCount,
-      restartedAt: body.restartedAt,
-      startupId: body.startupId,
-      // CONSISTENCY-02: 转发活性上报，字段级校验与裁剪在 service 侧完成。
-      runningExecutionIds: body.runningExecutionIds,
-      // E-01-RPT: 转发 pull 预留槽位数（F-2 显式白名单，漏转发 = 上报被静默
-      // 丢弃，UI 会一直显示「1/10 + 不一致」）。范围校验在 service 侧。
-      reservedSlots: body.reservedSlots,
-      deadLetterCount: body.deadLetterCount,
-      // E9: 转发容量热更新值，正整数 1..10000 校验在 service 侧完成。
-      maxConcurrentTasks: body.maxConcurrentTasks,
-      // python_task_multiversion（WS2）：转发解释器清单（F-2 显式白名单，
-      // 漏转发 = 上报被静默丢弃）。
-      interpreters: body.interpreters,
-      // ARCH-36（ADR-017 阶段 2）：转发设备指纹（心跳是主要重复观测点——
-      // 两台机器并存时各自 30s 一次的心跳都会走到 service 的观测器）。
-      deviceFingerprint: body.deviceFingerprint,
-      // R3-A（§4.3）：转发设备级应用版本事实与已安装包清单（F-7 显式白名单，
-      // 漏转发 = 上报被静默丢弃，中台事实源从此缺数据）。落库语义/结构校验
-      // 在 service 侧（applyReportedAppVersions / deployed-apps.util.ts）。
-      deployedApps: body.deployedApps,
-      installedPackages: body.installedPackages,
-      // 方案 b（协议 v8）：转发 /token 409 冲突自报（F-7 显式白名单，漏转发
-      // = 执行器侧的自报永远到不了 service 的活性判据，死锁修复失效）。
-      // 布尔语义（=== true 才采信）在 service 侧判定。
-      registrationConflict: body.registrationConflict,
-      // S4-C4（协议 v9）：转发任务沙箱姿态（F-2 显式白名单，漏转发 = 执行器
-      // 上报的姿态永远到不了 service 的采纳段，本项的意义（控制面可见）就
-      // 整个落空）。三态与非法值判决在 service 侧：合法（含 ''）→ 覆盖，
-      // 非法 → warn + 按未上报处理（DB 旧值不动）。
-      taskSandbox: body.taskSandbox,
-      logRetentionDays: body.logRetentionDays,
-      oldestLogAt: body.oldestLogAt,
-    };
+    const metrics = pickHeartbeatMetrics(body);
     const saved = await this.svc.heartbeat(body.address, metrics);
     // R9 (round-8 P1 closure, W3): echo the CURRENT stored tokenHash with
     // every heartbeat (same posture as register, which already returns it —
@@ -1094,16 +979,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
 
   /** since 解析：非法/缺失回退 24h，过老钳到 30 天上界（理由见 service 常量注释）。 */
   private parseTerminalSince(since?: string): Date {
-    const now = Date.now();
-    if (since) {
-      const parsed = Date.parse(since);
-      if (!Number.isNaN(parsed)) {
-        return new Date(
-          Math.max(parsed, now - TERMINAL_STATES_MAX_LOOKBACK_MS),
-        );
-      }
-    }
-    return new Date(now - TERMINAL_STATES_DEFAULT_LOOKBACK_MS);
+    return resolveTerminalSince(since);
   }
 
   @ApiBearerAuth("JWT")
@@ -1166,11 +1042,7 @@ export class ExecutorController extends ExecutorPullAckApiBase {
   private async visibleExecutorIds(
     user?: AuthUser | ApiKeyUser | null,
   ): Promise<string[] | null> {
-    if (!user || isApiKeyUser(user) || user.role === UserRole.ADMIN) {
-      return isApiKeyUser(user) ? [] : null;
-    }
-    if (!this.bindingApiService || !user.id) return [];
-    return await this.bindingApiService.listBoundExecutorIds(user.id);
+    return resolveVisibleExecutorIds(user, this.bindingApiService);
   }
 
   @ApiBearerAuth("JWT")
