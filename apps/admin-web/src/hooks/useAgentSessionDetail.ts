@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { agentApi, type AgentApproval } from '../api/agent';
 import { useRaceGuard } from '../utils/raceGuard';
+import {
+  useCancellationCheckpointTimer,
+  type CancellationCheckpointClock,
+} from './useCancellationCheckpointTimer';
+import type {
+  CancellationEvent,
+  CancellationNodeSpec,
+  CancellationNodeStatus,
+} from '../lib/cancellation-checkpoint';
 import {
   applyAgentLiveFrame,
   EMPTY_AGENT_LIVE_STATE,
@@ -15,6 +24,15 @@ type ReadState<T> = { status: 'loading' } | { status: 'ready'; value: T } | { st
 type Snapshot = { id: string; detail: ReadState<Detail>; approvals: ReadState<AgentApproval[]> };
 const loading = { status: 'loading' } as const;
 const liveStatuses = new Set(['pending', 'running', 'waiting_input']);
+const TERMINAL_NODE_STATUSES = new Set(['succeeded', 'completed', 'failed', 'expired', 'terminal']);
+const CANCELLED_NODE_STATUSES = new Set(['cancelled', 'aborted', 'killed']);
+const CANCELLING_NODE_STATUSES = new Set(['cancelling', 'stopping']);
+function toCancellationNodeStatus(raw: string): CancellationNodeStatus {
+  if (TERMINAL_NODE_STATUSES.has(raw)) return 'terminal';
+  if (CANCELLED_NODE_STATUSES.has(raw)) return 'cancelled';
+  if (CANCELLING_NODE_STATUSES.has(raw)) return 'cancelling';
+  return 'active';
+}
 
 /** Fetch by selected ID, never by list position. Each side of the drawer has its
  * own result (a slow detail read must not hold up approvals, or vice versa).
@@ -30,7 +48,7 @@ const liveStatuses = new Set(['pending', 'running', 'waiting_input']);
  * kept as fallback but suppressed while the SSE stream is `live`, so the same
  * frame is never rendered twice (replay frames are additionally deduped by seq
  * inside `applyAgentLiveFrame`). */
-export function useAgentSessionDetail(id: string | null) {
+export function useAgentSessionDetail(id: string | null, checkpointClock?: CancellationCheckpointClock) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [live, setLive] = useState<AgentLiveState>(EMPTY_AGENT_LIVE_STATE);
   const [streamStatus, setStreamStatus] = useState<AgentSessionStreamStatus>('connecting');
@@ -122,6 +140,56 @@ export function useAgentSessionDetail(id: string | null) {
   const effectiveStatus = live.status ?? detail?.session.status ?? '';
   const isLive = liveStatuses.has(effectiveStatus);
 
+  // R116-D3：由真实 15s 详情轮询带回的 session/children/toolCalls 构建取消谱系，
+  // 并用 R115-C1 的结构化 cancelledBy/cancelReason 作为真实取消事件；不臆造 monitor id。
+  const { nodeSpecs, cancelEvent } = useMemo<{
+    nodeSpecs: readonly CancellationNodeSpec[];
+    cancelEvent: CancellationEvent | null;
+  }>(() => {
+    if (!detail) return { nodeSpecs: [], cancelEvent: null };
+    const root = detail.session;
+    const specs: CancellationNodeSpec[] = [
+      { id: root.id, kind: 'root', status: toCancellationNodeStatus(root.status) },
+    ];
+    const seen = new Set<string>([root.id]);
+    const push = (spec: CancellationNodeSpec): void => {
+      if (!spec.id || seen.has(spec.id)) return;
+      seen.add(spec.id);
+      specs.push(spec);
+    };
+    const childIds: string[] = [];
+    for (const child of detail.children ?? []) {
+      push({ id: child.id, kind: 'subtask', parentId: root.id, status: toCancellationNodeStatus(child.status) });
+      childIds.push(child.id);
+    }
+    for (const call of detail.toolCalls ?? []) {
+      push({
+        id: call.id,
+        kind: 'worker',
+        parentId: call.stepId && seen.has(call.stepId) ? call.stepId : root.id,
+        status: toCancellationNodeStatus(call.status),
+      });
+    }
+    const terminalCancel = root.cancelReason || root.cancelledBy || ['aborted', 'killed', 'cancelled'].includes(root.status);
+    const event: CancellationEvent | null = terminalCancel ? {
+      eventId: `${root.id}:${root.cancelReason ?? root.status}`,
+      taskId: root.id,
+      subtaskIds: childIds,
+      monitorId: null,
+      cancelledBy: root.cancelledBy ?? 'user',
+      reason: root.cancelReason ?? '',
+      atMs: Date.now(),
+    } : null;
+    return { nodeSpecs: specs, cancelEvent: event };
+  }, [detail]);
+  const cancellationCheckpoint = useCancellationCheckpointTimer({
+    taskId: detail?.session.id ?? null,
+    nodeSpecs,
+    cancelEvent,
+    enabled: Boolean(detail),
+    clock: checkpointClock,
+  });
+
   useAgentSessionLiveSession({
     sessionId: id,
     enabled: Boolean(id) && isLive,
@@ -150,5 +218,6 @@ export function useAgentSessionDetail(id: string | null) {
     live,
     streamStatus,
     isLive,
+    cancellationCheckpoint,
   };
 }
