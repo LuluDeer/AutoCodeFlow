@@ -26,6 +26,60 @@ import { tabDensityForStripWidth, type TabDensity } from '../../components/workb
 
 const WIDE_SPLIT_QUERY = '(min-width: 1200px)';
 const OVERFLOW_EPSILON_PX = 2;
+const TYPEAHEAD_RESET_MS = 700;
+
+type FocusSource = 'pointer' | 'keyboard';
+
+/** 取页签标题的类型首键：ASCII 首字母（大小写无关）；中文标题取首字符，不猜拼音。 */
+function typeaheadInitial(title: string): string | null {
+  const trimmed = title.trim();
+  if (!trimmed) return null;
+  const ascii = trimmed.match(/[A-Za-z0-9]/);
+  if (ascii) {
+    const prefix = trimmed.slice(0, ascii.index);
+    if (!/[\u3400-\u9fff]/.test(prefix)) return ascii[0].toLowerCase();
+  }
+  return [...trimmed][0]?.toLowerCase() ?? null;
+}
+
+function matchesTypeahead(title: string, query: string): boolean {
+  const q = query.toLowerCase();
+  const trimmed = title.trim().toLowerCase();
+  if (trimmed.startsWith(q)) return true;
+  return q.length === 1 && typeaheadInitial(title) === q;
+}
+
+/** 从当前页签之后循环找首个匹配 typeahead 缓冲的页签下标；无匹配返回 -1。 */
+function findTypeaheadMatchIndex(titles: readonly string[], buffer: string, idx: number): number {
+  const start = (idx + 1) % titles.length;
+  for (let step = 0; step < titles.length; step++) {
+    const i = (start + step) % titles.length;
+    if (matchesTypeahead(titles[i], buffer)) return i;
+  }
+  return -1;
+}
+
+/** 追踪最近一次输入方式（指针 vs 键盘），默认键盘以保证焦点环 fail-closed。 */
+function useFocusSource(): FocusSource {
+  const [focusSource, setFocusSource] = useState<FocusSource>('keyboard');
+  useEffect(() => {
+    const markKeyboard = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Tab' && !ev.key.startsWith('Arrow') && ev.key !== 'Home'
+        && ev.key !== 'End' && ev.key.length !== 1) return;
+      setFocusSource((prev) => (prev === 'keyboard' ? prev : 'keyboard'));
+    };
+    const markPointer = () => setFocusSource((prev) => (prev === 'pointer' ? prev : 'pointer'));
+    window.addEventListener('keydown', markKeyboard, true);
+    window.addEventListener('pointerdown', markPointer, true);
+    window.addEventListener('mousedown', markPointer, true);
+    return () => {
+      window.removeEventListener('keydown', markKeyboard, true);
+      window.removeEventListener('pointerdown', markPointer, true);
+      window.removeEventListener('mousedown', markPointer, true);
+    };
+  }, []);
+  return focusSource;
+}
 
 export interface WorkbenchTabStripProps {
   /** 便捷接入：直接传入 useWorkbenchTabs() 返回对象即可一步接线。 */
@@ -95,6 +149,7 @@ interface WorkbenchTabItemProps {
   onCloseRight?: (tabId: string) => void;
   onSelectSecondaryTab?: (tabId: string) => void;
   onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
+  focusSource: FocusSource;
 }
 
 function WorkbenchTabItem({
@@ -112,6 +167,7 @@ function WorkbenchTabItem({
   onCloseRight,
   onSelectSecondaryTab,
   onKeyDown,
+  focusSource,
 }: WorkbenchTabItemProps) {
   const { t } = useTranslation();
   const displayTitle = tab.title.trim() || t('workbench.tabs.untitled');
@@ -193,6 +249,7 @@ function WorkbenchTabItem({
         <div
           role="tab"
           aria-label={[displayTitle, tab.employeeName, statusText].filter(Boolean).join(' · ')}
+          data-focus-source={focusSource}
           tabIndex={isActive ? 0 : -1}
           aria-selected={isActive}
           aria-keyshortcuts={shortcut ?? undefined}
@@ -273,6 +330,10 @@ export default function WorkbenchTabStrip({
   // 宽度三档密度（R16 范式）：未测量 / 无 JS 时保持 full，量到容器宽后按每标签平均可用宽分档。
   const [density, setDensity] = useState<TabDensity>('full');
   const tabCountRef = useRef(0);
+  const focusSource = useFocusSource();
+  const typeaheadRef = useRef<{ buffer: string; at: number; matched: boolean }>({
+    buffer: '', at: 0, matched: false,
+  });
 
   const tabs = tabsProp ?? controller?.tabs ?? [];
   tabCountRef.current = tabs.length;
@@ -402,6 +463,23 @@ export default function WorkbenchTabStrip({
   };
   const handleTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>, idx: number, tabId: string) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key.length === 1) {
+      const now = Date.now();
+      const prev = typeaheadRef.current;
+      const buffer = now - prev.at <= TYPEAHEAD_RESET_MS && prev.matched
+        ? prev.buffer + e.key
+        : e.key;
+      const titles = tabs.map((item) => item.title.trim() || t('workbench.tabs.untitled'));
+      const match = findTypeaheadMatchIndex(titles, buffer, idx);
+      if (match >= 0) {
+        typeaheadRef.current = { buffer, at: now, matched: true };
+        select(match);
+        e.preventDefault();
+      } else {
+        typeaheadRef.current = { buffer, at: now, matched: false };
+      }
+      return;
+    }
     switch (e.key) {
       case 'ArrowRight': select((idx + 1) % tabs.length); break;
       case 'ArrowLeft': select((idx - 1 + tabs.length) % tabs.length); break;
@@ -420,6 +498,7 @@ export default function WorkbenchTabStrip({
       data-split-compare={splitActive ? 'on' : 'off'}
       data-alt-held={altHeld ? 'true' : 'false'}
       data-tab-density={density}
+      data-focus-source={focusSource}
     >
       <div
         className="acf-wb-tab-scroller-wrap"
@@ -430,6 +509,7 @@ export default function WorkbenchTabStrip({
         <div
           ref={tablistRef}
           role="tablist"
+          aria-orientation="horizontal"
           aria-label={t('workbench.tabs.tablistAria')}
           className="acf-wb-tab-tablist"
           data-overflow-left={overflow.left ? 'true' : 'false'}
@@ -456,6 +536,7 @@ export default function WorkbenchTabStrip({
                 onCloseRight={onCloseRight}
                 onSelectSecondaryTab={onSelectSecondaryTab}
                 onKeyDown={(e) => handleTabKeyDown(e, idx, tab.id)}
+                focusSource={focusSource}
               />
             );
           })}

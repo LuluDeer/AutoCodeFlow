@@ -237,9 +237,14 @@ html[data-theme='dark'],
   color: var(--acf-wb-tabs-text);
 }
 
-.acf-wb-tab-item:focus-visible {
+/* 仅键盘导航显示焦点环；指针点击不抢焦点样式（由 data-focus-source 显式区分）。 */
+.acf-wb-tab-item[data-focus-source='keyboard']:focus-visible {
   outline: 2px solid var(--acf-color-focus-ring);
   outline-offset: -2px;
+}
+
+.acf-wb-tab-item[data-focus-source='pointer']:focus-visible {
+  outline: none;
 }
 
 .acf-wb-tab-item--secondary {
