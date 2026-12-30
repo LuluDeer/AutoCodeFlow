@@ -7,6 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 
 import StateError from '../../components/StateError';
+import { formatNumber, formatPercent } from '../../utils/numberFormat';
 import { formatDateTime } from '../../utils/timeFormat';
 import { getComplianceCheckTemplateStats } from '../../api/complianceChecks';
 import { runStatusLabel, RUN_STATUS_COLORS } from './labels';
@@ -87,7 +88,7 @@ export default function TemplateStatsDrawer({ template, onClose }: TemplateStats
       title: t('complianceChecks.templates.stats.col.passRate'),
       dataIndex: 'passRate',
       width: 110,
-      render: (value: number) => value.toFixed(2) + '%',
+      render: (value: number) => formatPercent(value),
     },
   ];
 
@@ -110,10 +111,10 @@ export default function TemplateStatsDrawer({ template, onClose }: TemplateStats
           <Text type="secondary">{template?.name}</Text>
           <Descriptions column={1} size="small" bordered>
             <Descriptions.Item label={t('complianceChecks.templates.stats.totalRuns')}>
-              {stats.totalRuns}
+              {formatNumber(stats.totalRuns)}
             </Descriptions.Item>
             <Descriptions.Item label={t('complianceChecks.templates.stats.completedRuns')}>
-              {stats.completedRuns}
+              {formatNumber(stats.completedRuns)}
             </Descriptions.Item>
             <Descriptions.Item label={t('complianceChecks.templates.stats.lastRun')}>
               {stats.lastRun ? (
@@ -129,7 +130,7 @@ export default function TemplateStatsDrawer({ template, onClose }: TemplateStats
                       total: stats.lastRun.totalItems,
                     })}
                   </Text>
-                  <Text type="secondary">{stats.lastRun.passRate.toFixed(2) + '%'}</Text>
+                  <Text type="secondary">{formatPercent(stats.lastRun.passRate)}</Text>
                 </Space>
               ) : (
                 t('complianceChecks.value.unset')
