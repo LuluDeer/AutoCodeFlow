@@ -246,3 +246,122 @@ test.describe('UX authoritative browser-real walkthrough', () => {
     }
   });
 });
+
+/**
+ * R96-J4：真后端扩面——覆盖 R94-H3「不再询问」偏好与 R89/R90 搜索快捷筛选/命令面板。
+ * 两条路径都断言真实 API 副作用或 URL/偏好持久化，不只断言界面出现。
+ */
+test.describe('UX browser-real R96 user paths', () => {
+  test('禁用用户「不再询问」偏好在真后端生效且刷新后跳过确认', async ({ page }) => {
+    const username = `ux_e2e_r96_${Date.now()}`;
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const createRes = await page.request.post('/api/users', {
+      headers,
+      data: {
+        username,
+        email: `${username}@example.com`,
+        password: 'Str0ng-Pass-9!x',
+        role: 'user',
+      },
+    });
+    expect(createRes.status(), `创建测试用户失败: ${await createRes.text()}`).toBeLessThan(400);
+    const created = (await createRes.json()) as { id?: number; data?: { id?: number } };
+    const userId = created.id ?? created.data?.id;
+    expect(userId, '创建响应应含用户 id').toBeTruthy();
+
+    await page.goto(`/users?q=${encodeURIComponent(username)}`);
+    const row = page.locator('tr', { hasText: username }).first();
+    await expect(row, '列表应出现刚创建的用户').toBeVisible({ timeout: 20_000 });
+    await row.locator('button[role="switch"][aria-label="Disable"]').click();
+    const modal = page.locator('.ant-modal-confirm');
+    await expect(modal).toBeVisible();
+    await expect(modal.locator('.ant-modal-confirm-title')).toHaveText('Confirm disable');
+    const dontAsk = modal.locator('[data-testid="confirm-dont-ask-again"]');
+    await expect(dontAsk, '完整设置快照下应提供「不再询问」勾选').toBeVisible();
+    await dontAsk.check();
+
+    const disablePromise = page.waitForResponse(
+      (res) => pathnameOf(res.url()) === `/api/users/${userId}` && res.request().method() === 'PATCH',
+    );
+    await modal.getByRole('button', { name: 'Disable', exact: true }).click();
+    const disableRes = await disablePromise;
+    expect(disableRes.status(), '禁用应真实落库').toBeGreaterThanOrEqual(200);
+    expect(disableRes.status()).toBeLessThan(400);
+    await expect(modal).toBeHidden();
+    await expect(row.getByText('Disabled')).toBeVisible({ timeout: 15_000 });
+    const pref = await page.evaluate(() => {
+      const raw = localStorage.getItem('acf.confirm-preference.v1');
+      try {
+        return JSON.parse(raw || 'null') as { entries?: Record<string, boolean> } | null;
+      } catch {
+        return null;
+      }
+    });
+    expect(pref?.entries?.['users.disable'], '偏好应写入浏览器存储').toBe(true);
+
+    // 通过真 API 重新启用后刷新页面，再点禁用：应直接落库、不再弹确认
+    const enableRes = await page.request.patch(`/api/users/${userId}`, {
+      headers,
+      data: { isActive: true },
+    });
+    expect(enableRes.status(), '重新启用应成功').toBeLessThan(400);
+    await page.reload();
+    const row2 = page.locator('tr', { hasText: username }).first();
+    await expect(row2).toBeVisible({ timeout: 20_000 });
+    await expect(row2.getByText('Active')).toBeVisible({ timeout: 15_000 });
+    const secondDisablePromise = page.waitForResponse(
+      (res) => pathnameOf(res.url()) === `/api/users/${userId}` && res.request().method() === 'PATCH',
+    );
+    await row2.locator('button[role="switch"][aria-label="Disable"]').click();
+    const secondDisable = await secondDisablePromise;
+    expect(secondDisable.status(), '第二次禁用应真实落库').toBeLessThan(400);
+    await expect(page.locator('.ant-modal-confirm')).toHaveCount(0);
+    await expect(row2.getByText('Disabled')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('搜索快捷筛选写回 URL 并在刷新后保持 + 命令面板 > 命令模式', async ({ page }) => {
+    await login(page);
+    await page.goto('/search?q=ux-r96-no-match-token');
+    await expect(page.getByRole('heading', { level: 1, name: 'Global Search' })).toBeVisible();
+    const segmented = page.locator('[data-testid="search-quick-filter"]');
+    await expect(segmented).toBeVisible();
+    const firstFilter = segmented.locator('.ant-segmented-item').nth(1);
+    const filterLabel = (await firstFilter.innerText()).trim();
+    await firstFilter.click();
+    await expect(page).toHaveURL(/types=/);
+    await expect(page.locator('[data-testid="search-empty"]')).toBeVisible({ timeout: 15_000 });
+    await page.reload();
+    await expect(segmented).toBeVisible();
+    await expect(segmented.locator('.ant-segmented-item-selected')).toContainText(filterLabel);
+
+    await page.goto('/workbench');
+    await expect(page.getByRole('heading', { level: 1, name: 'AI Agent Workbench' })).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const paletteInput = page.locator('.acf-palette-search-bar input[role="combobox"]');
+    await expect(paletteInput).toBeVisible();
+    await paletteInput.fill('>');
+    await expect(paletteInput).toHaveAttribute(
+      'placeholder',
+      'Type a command (actions & workspace commands) — delete > to search…',
+    );
+    await paletteInput.fill('>zzz-no-command-r96');
+    await expect(page.getByText('No matching commands')).toBeVisible();
+    await paletteInput.fill('zzz-no-match-r96');
+    await expect(paletteInput).not.toHaveAttribute(
+      'placeholder',
+      'Type a command (actions & workspace commands) — delete > to search…',
+    );
+    await page.keyboard.press('Escape');
+  });
+});
