@@ -47,6 +47,7 @@ import type {
 import { showApiError } from '../../utils/error';
 import { message } from '../../utils/toast';
 import { formatDateTime } from '../../utils/timeFormat';
+import { formatProgress, softDisplayProgressForSubtask } from '../../lib/task-progress-model';
 import LoadingState from '../../components/LoadingState';
 import StateError from '../../components/StateError';
 import PageHeader from '../../components/PageHeader';
@@ -57,28 +58,14 @@ const { Text, Paragraph } = Typography;
 const DEFAULT_PAGE_SIZE = 20;
 
 /** 目标状态 Tag 配色（与既有面板同口径）。 */
-const STATUS_TONE: Record<GoalStatus, string> = {
-  active: 'blue',
-  waiting_user: 'orange',
-  paused: 'default',
-  completed: 'green',
-  cancelled: 'default',
-};
-
+const STATUS_TONE: Record<GoalStatus, string> = { active: 'blue', waiting_user: 'orange', paused: 'default', completed: 'green', cancelled: 'default' };
 /** 优先级 Tag 配色。 */
 const PRIORITY_TONE: Record<GoalPriority, string> = {
-  low: 'default',
-  normal: 'default',
-  high: 'orange',
-  urgent: 'red',
+  low: 'default', normal: 'default', high: 'orange', urgent: 'red',
 };
-
 /** 里程碑状态 Tag 配色。 */
 const MILESTONE_STATUS_TONE: Record<MilestoneStatus, string> = {
-  pending: 'default',
-  in_progress: 'blue',
-  done: 'green',
-  skipped: 'default',
+  pending: 'default', in_progress: 'blue', done: 'green', skipped: 'default',
 };
 
 /** 判断错误是否为目标版本冲突（GOAL_VERSION_CONFLICT，HTTP 409）。 */
@@ -383,7 +370,18 @@ function buildGoalColumns({
       title: t('employeeGoals.column.progress'),
       dataIndex: 'progress',
       width: 140,
-      render: (progress: number) => <Progress percent={progress} size="small" />,
+      // 后端按里程碑重算 stored；此处仅派生展示值，永不写回。
+      render: (progress: number, goal: Goal) => {
+        const display = softDisplayProgressForSubtask({
+          stored: progress, status: goal.status, createdAt: goal.createdAt, updatedAt: goal.updatedAt,
+        });
+        return (
+          <Space size={6}>
+            <Progress percent={display.display} size="small" style={{ minWidth: 64 }} />
+            <Text type="secondary" data-testid="goal-progress-text">{formatProgress(display, 0)}</Text>
+          </Space>
+        );
+      },
     },
     {
       title: t('employeeGoals.column.dueAt'),
