@@ -126,7 +126,9 @@ export interface AgentAbortResult {
   sessionId: string;
   status: AgentSessionStatus;
   aborted: boolean;
-  cancelledBy?: string | null; cancelReason?: CancelReason | null; // Wave 100 结构化取消归因
+  // Wave 100 结构化取消归因
+  cancelledBy?: string | null;
+  cancelReason?: CancelReason | null;
 }
 
 export interface SendMessageOptions {
@@ -928,22 +930,21 @@ export class AgentEventStreamService implements OnModuleDestroy {
     actor: string,
   ): Promise<AgentAbortResult> {
     const attempted = !TERMINAL_STATUSES.includes(session.status);
+    const cancelledBy = actor === "unknown" ? null : redactForStorage(actor);
     if (attempted) {
       // finish() 是 void 的幂等条件写：并发终态只有一个赢家，输家 affected=0。
       // 不靠返回值（它不返回），改为写入后重读状态判定本次是否真的赢了。
       await this.sessions.finish(sessionId, "aborted", {
-        errorMessage: `已被 ${redactForStorage(actor)} 人工中止`, abortedBy: actor,
-        cancelReason: "user_cancel", cancelledBy: actor === "unknown" ? null : redactForStorage(actor),
+        errorMessage: `已被 ${redactForStorage(actor)} 人工中止`,
+        abortedBy: actor,
+        cancelReason: "user_cancel",
+        cancelledBy,
       });
     }
     try {
       await this.getPublisher().set(agentAbortKey(sessionId), "1", "EX", 600);
     } catch (err: unknown) {
-      this.logger.warn(
-        `agent abort Redis 广播失败（DB 状态已落）: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+      this.logger.warn(`abort Redis: ${String(err)}`);
     }
     this.emitter.emit(abortChannel(sessionId));
     this.relay({ sessionId, abort: true });
@@ -961,10 +962,7 @@ export class AgentEventStreamService implements OnModuleDestroy {
         );
       } catch (err: unknown) {
         this.logger.warn(
-          `abort approval cleanup failed (bypass — session already aborted): ` +
-            `session=${sessionId} — ${
-              err instanceof Error ? err.message : String(err)
-            }`,
+          `abort approval cleanup failed (bypass — session already aborted): session=${sessionId} — ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
@@ -974,7 +972,8 @@ export class AgentEventStreamService implements OnModuleDestroy {
       sessionId,
       status: fresh?.status ?? (aborted ? "aborted" : session.status),
       aborted,
-      cancelledBy: aborted ? (actor === "unknown" ? null : redactForStorage(actor)) : null, cancelReason: aborted ? ("user_cancel" as CancelReason) : null,
+      cancelledBy: aborted ? cancelledBy : null,
+      cancelReason: aborted ? ("user_cancel" as CancelReason) : null,
     };
   }
 

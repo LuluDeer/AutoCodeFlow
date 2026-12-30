@@ -208,7 +208,9 @@ describe("WorkbenchMentionsService", () => {
   });
 
   it("classifyWorkbenchMentionDegradation maps timeout to warning and others to degraded (R82-X3)", () => {
-    const timeoutErr = Object.assign(new Error("db timeout"), { code: "ETIMEDOUT" });
+    const timeoutErr = Object.assign(new Error("db timeout"), {
+      code: "ETIMEDOUT",
+    });
     expect(classifyWorkbenchMentionDegradation(timeoutErr)).toEqual({
       reason: "timeout",
       severity: "warning",

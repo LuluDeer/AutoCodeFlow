@@ -36,8 +36,12 @@ describe("R92-F3 · session grant exact-args fingerprint", () => {
 
   it("different session or different tool yields a different key", () => {
     const base = buildSessionGrantKey(SESSION, "stop_deployment", DIGEST_A);
-    expect(buildSessionGrantKey(OTHER_SESSION, "stop_deployment", DIGEST_A)).not.toBe(base);
-    expect(buildSessionGrantKey(SESSION, "rollback_task_version", DIGEST_A)).not.toBe(base);
+    expect(
+      buildSessionGrantKey(OTHER_SESSION, "stop_deployment", DIGEST_A),
+    ).not.toBe(base);
+    expect(
+      buildSessionGrantKey(SESSION, "rollback_task_version", DIGEST_A),
+    ).not.toBe(base);
   });
 
   it("key shape is aprs-<sessionId>-<16 lowercase hex> and never collides with apr- keys", () => {

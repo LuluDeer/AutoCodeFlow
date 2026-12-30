@@ -300,10 +300,20 @@ export class AgentSession {
   @Column({ type: "text", nullable: true })
   errorMessage: string | null;
   /** Wave 100（迁移 1790000000465）：取消主体（登录用户名/actor；系统自动收口为 NULL）。 */
-  @Column({ name: "cancelled_by", type: "varchar", length: 128, nullable: true })
+  @Column({
+    name: "cancelled_by",
+    type: "varchar",
+    length: 128,
+    nullable: true,
+  })
   cancelledBy: string | null;
   /** Wave 100：结构化取消原因（CHECK 白名单；历史行 NULL 不臆造）。 */
-  @Column({ name: "cancel_reason", type: "varchar", length: 32, nullable: true })
+  @Column({
+    name: "cancel_reason",
+    type: "varchar",
+    length: 32,
+    nullable: true,
+  })
   cancelReason: CancelReason | null;
   /** Wave 100：有界补充文本（可选）。 */
   @Column({ name: "cancel_reason_detail", type: "text", nullable: true })

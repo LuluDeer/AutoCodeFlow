@@ -79,9 +79,9 @@ import {
   type DbHarness,
 } from "./employee-grant-request-real-pg.helpers";
 
-const SCHEMA = `r86v2w2_${Date.now().toString(36)}_${
-  Math.floor(Math.random() * 1e6).toString(36)
-}`;
+const SCHEMA = `r86v2w2_${Date.now().toString(36)}_${Math.floor(
+  Math.random() * 1e6,
+).toString(36)}`;
 const SECRET = "r86-v2-e2e-jwt-refresh-secret";
 
 const ADMIN = {
@@ -328,7 +328,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     }).expect(201);
     expect(first.body.duplicated).toBe(false);
     const msg1Id = first.body.message.id;
-    expect(await countRows(h!, "chat_group_messages", "group_id = $1", [groupId])).toBe(1);
+    expect(
+      await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]),
+    ).toBe(1);
 
     const second = await postMessage(appA, {
       content: "r86v2 hello",
@@ -336,7 +338,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     }).expect(201);
     expect(second.body.duplicated).toBe(true);
     expect(second.body.message.id).toBe(msg1Id);
-    expect(await countRows(h!, "chat_group_messages", "group_id = $1", [groupId])).toBe(1);
+    expect(
+      await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]),
+    ).toBe(1);
 
     // 第二条消息（无回帖），给后面的 repliesOmitted 分支用。
     const noReply = await postMessage(appA, {
@@ -345,7 +349,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     }).expect(201);
     expect(noReply.body.duplicated).toBe(false);
     const msg2Id = noReply.body.message.id;
-    expect(await countRows(h!, "chat_group_messages", "group_id = $1", [groupId])).toBe(2);
+    expect(
+      await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]),
+    ).toBe(2);
 
     // 给 msg1 造一条真实形状的回帖（reply_to_message_id 指向原消息）。
     const replyId = randomUUID();
@@ -379,7 +385,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     expect(back2.body.repliesOmitted).toBe(true);
 
     // 回读不新增任何群消息（2 条人 + 1 条回帖）。
-    expect(await countRows(h!, "chat_group_messages", "group_id = $1", [groupId])).toBe(3);
+    expect(
+      await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]),
+    ).toBe(3);
 
     await appA.close();
     await appB.close();
@@ -390,7 +398,14 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     await exec(
       h!,
       `INSERT INTO "employee_delegations" ("id", "from_employee_id", "to_employee_id", "from_user_id", "title", "handoff_note", "status") VALUES ($1, $2, $3, $4, $5, $6, 'completed')`,
-      [delegationId, randomUUID(), randomUUID(), ADMIN.id, "R86V2 委派", "handoff"],
+      [
+        delegationId,
+        randomUUID(),
+        randomUUID(),
+        ADMIN.id,
+        "R86V2 委派",
+        "handoff",
+      ],
     );
     const replyId = randomUUID();
     await exec(
@@ -399,7 +414,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
       [replyId, delegationId, groupId, "R86V2 周报", "r86v2 summary"],
     );
 
-    const before = await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]);
+    const before = await countRows(h!, "chat_group_messages", "group_id = $1", [
+      groupId,
+    ]);
     const app = await buildApp();
     const replay = () =>
       asUser(
@@ -413,7 +430,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     expect(r1.body.duplicated).toBe(false);
     expect(r1.body.reply.noticeStatus).toBe("sent");
     expect(typeof r1.body.messageId).toBe("string");
-    const after1 = await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]);
+    const after1 = await countRows(h!, "chat_group_messages", "group_id = $1", [
+      groupId,
+    ]);
     expect(after1).toBe(before + 1);
 
     // 落库事实：notice_status=sent、reply_message_id=新群消息 id、该消息是 system/notice。
@@ -435,7 +454,9 @@ describe("R86-V2 真 Nest HTTP + 真 PG：四个新后端行为", () => {
     const r2 = await replay().expect(200);
     expect(r2.body.duplicated).toBe(true);
     expect(r2.body.messageId).toBe(r1.body.messageId);
-    expect(await countRows(h!, "chat_group_messages", "group_id = $1", [groupId])).toBe(after1);
+    expect(
+      await countRows(h!, "chat_group_messages", "group_id = $1", [groupId]),
+    ).toBe(after1);
 
     await app.close();
   });

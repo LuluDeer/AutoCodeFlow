@@ -5406,7 +5406,12 @@ export class TaskService implements OnModuleInit {
   async killExecution(
     execId: string,
     user?: { id: number; role: UserRole; username?: string } | null,
-  ): Promise<{ success: boolean; message: string; cancelledBy?: string | null; cancelReason?: CancelReason | null }> {
+  ): Promise<{
+    success: boolean;
+    message: string;
+    cancelledBy?: string | null;
+    cancelReason?: CancelReason | null;
+  }> {
     const execution = await this.execRepo.findOne({ where: { id: execId } });
     if (!execution) {
       throw new AppError("TASK_EXECUTION_NOT_FOUND", {

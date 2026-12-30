@@ -15,18 +15,19 @@ export class AddStructuredCancellationFields1790000000465 implements MigrationIn
   name = "AddStructuredCancellationFields1790000000465";
 
   private readonly tables = ["task_executions", "agent_sessions"] as const;
-  private readonly reasonList = "user_cancel, admin_kill, timeout, budget_exceeded, supervisor_cancel";
+  private readonly reasonList =
+    "user_cancel, admin_kill, timeout, budget_exceeded, supervisor_cancel";
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     for (const table of this.tables) {
       await queryRunner.query(
-        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancelled_by" varchar(128)`
+        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancelled_by" varchar(128)`,
       );
       await queryRunner.query(
-        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancel_reason" varchar(32)`
+        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancel_reason" varchar(32)`,
       );
       await queryRunner.query(
-        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancel_reason_detail" text`
+        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "cancel_reason_detail" text`,
       );
       const inClause = this.reasonList
         .split(", ")
@@ -37,7 +38,7 @@ export class AddStructuredCancellationFields1790000000465 implements MigrationIn
           `IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_${table}_cancel_reason' AND conrelid = '${table}'::regclass) THEN ` +
           `ALTER TABLE "${table}" ADD CONSTRAINT "chk_${table}_cancel_reason" ` +
           `CHECK ("cancel_reason" IS NULL OR "cancel_reason" IN (${inClause})); ` +
-          `END IF; END $$;`
+          `END IF; END $$;`,
       );
     }
   }
@@ -45,16 +46,16 @@ export class AddStructuredCancellationFields1790000000465 implements MigrationIn
   public async down(queryRunner: QueryRunner): Promise<void> {
     for (const table of this.tables) {
       await queryRunner.query(
-        `ALTER TABLE "${table}" DROP CONSTRAINT IF EXISTS "chk_${table}_cancel_reason"`
+        `ALTER TABLE "${table}" DROP CONSTRAINT IF EXISTS "chk_${table}_cancel_reason"`,
       );
       await queryRunner.query(
-        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancel_reason_detail"`
+        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancel_reason_detail"`,
       );
       await queryRunner.query(
-        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancel_reason"`
+        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancel_reason"`,
       );
       await queryRunner.query(
-        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancelled_by"`
+        `ALTER TABLE "${table}" DROP COLUMN IF EXISTS "cancelled_by"`,
       );
     }
   }

@@ -145,7 +145,9 @@ describe("R178 · 「暂时没有可用执行器」的 HTTP 语义 = 503", () =>
     const src = fs.readFileSync(retryPath, "utf8");
     const line = src
       .split("\n")
-      .find((l) => l.includes("status === 429") || l.includes("status === 502"));
+      .find(
+        (l) => l.includes("status === 429") || l.includes("status === 502"),
+      );
     expect(typeof line).toBe("string"); // 找不到 ⇒ 重试逻辑被改名/搬走了
     expect(line).toContain("503");
     expect(line).toContain("502");

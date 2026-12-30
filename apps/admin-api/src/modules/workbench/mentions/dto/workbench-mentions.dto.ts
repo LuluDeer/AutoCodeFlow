@@ -99,7 +99,8 @@ export class WorkbenchMentionDegradationDto {
 
   @ApiProperty({
     enum: ["timeout", "source_query_failed"],
-    description: "降级原因稳定短码（timeout=瞬时超时；source_query_failed=源查询失败）",
+    description:
+      "降级原因稳定短码（timeout=瞬时超时；source_query_failed=源查询失败）",
   })
   reason: "timeout" | "source_query_failed";
 
@@ -110,7 +111,10 @@ export class WorkbenchMentionDegradationDto {
   })
   severity: "warning" | "degraded";
 
-  @ApiProperty({ enum: ["retry"], description: "可执行的修复动作（重跑同一检索）" })
+  @ApiProperty({
+    enum: ["retry"],
+    description: "可执行的修复动作（重跑同一检索）",
+  })
   repair: "retry";
 }
 

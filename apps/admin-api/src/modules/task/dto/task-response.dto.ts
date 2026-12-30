@@ -18,7 +18,10 @@ import {
   type ExecutionTriggerContext,
   type ExecutionTriggerSource,
 } from "../entities/task-execution.entity";
-import { CANCEL_REASONS, type CancelReason } from "../../../common/utils/cancel-attribution";
+import {
+  CANCEL_REASONS,
+  type CancelReason,
+} from "../../../common/utils/cancel-attribution";
 
 /**
  * ARCH-23 / N-12：任务域**响应体 DTO**（Task Management 是 openapi response
@@ -636,18 +639,23 @@ export class TaskExecutionResponseDto {
   @ApiPropertyOptional({
     nullable: true,
     maxLength: 128,
-    description: "Structured canceller identity (login username/actor; NULL for system or legacy rows)",
+    description:
+      "Structured canceller identity (login username/actor; NULL for system or legacy rows)",
   })
   cancelledBy?: string | null;
 
   @ApiPropertyOptional({
     nullable: true,
     enum: [...CANCEL_REASONS, null],
-    description: "Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
+    description:
+      "Structured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
   })
   cancelReason?: CancelReason | null;
 
-  @ApiPropertyOptional({ nullable: true, description: "Optional cancellation reason detail" })
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "Optional cancellation reason detail",
+  })
   cancelReasonDetail?: string | null;
 
   @ApiProperty({

@@ -164,7 +164,9 @@ describe("approval-center-deploy-source · 列表与归属过滤", () => {
     expect(countSql).toContain(`d."approvalStatus" = 'pending_approval'`);
     expect(countSql).toContain(`d."approvalMeta"->>'requestedBy'`);
     // 真 PG 42804 回归护栏：coalesce 两侧必须同为 varchar，不能混 uuid。
-    expect(countSql).toContain(`coalesce(app.name, ad."applicationId"::varchar)`);
+    expect(countSql).toContain(
+      `coalesce(app.name, ad."applicationId"::varchar)`,
+    );
     expect(ds.queries[0].params[0]).toBe("app_deployment");
     expect(list.total).toBe(1);
     expect(list.items[0]).toMatchObject({

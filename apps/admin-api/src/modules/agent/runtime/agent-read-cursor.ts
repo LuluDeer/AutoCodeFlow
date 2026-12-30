@@ -134,7 +134,6 @@ export async function upsertReadCursor(
   return returned === undefined ? normalized : normalizeReadSeq(returned);
 }
 
-
 /** 会话归属依赖（由 AgentEventStreamService 注入；本文件不反向依赖会话服务）。 */
 export interface ReadCursorSessionDeps {
   dataSource: Pick<DataSource, "query">;
@@ -154,8 +153,16 @@ export async function getSessionReadCursor(
   await deps.requireSession(sessionId, viewer);
   const subjectKey = readCursorSubjectKey(viewer);
   if (!subjectKey) return { sessionId, lastReadSeq: 0, unread: 0 };
-  const lastReadSeq = await loadReadCursorRow(deps.dataSource, sessionId, subjectKey);
-  const unread = await countUnreadEvents(deps.dataSource, sessionId, lastReadSeq);
+  const lastReadSeq = await loadReadCursorRow(
+    deps.dataSource,
+    sessionId,
+    subjectKey,
+  );
+  const unread = await countUnreadEvents(
+    deps.dataSource,
+    sessionId,
+    lastReadSeq,
+  );
   return { sessionId, lastReadSeq, unread };
 }
 
@@ -174,7 +181,11 @@ export async function ackSessionReadCursor(
     subjectKey,
     normalizeReadSeq(seq),
   );
-  const unread = await countUnreadEvents(deps.dataSource, sessionId, lastReadSeq);
+  const unread = await countUnreadEvents(
+    deps.dataSource,
+    sessionId,
+    lastReadSeq,
+  );
   return { sessionId, lastReadSeq, unread };
 }
 

@@ -8,7 +8,10 @@ import { In, LessThan, Not, Repository } from "typeorm";
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
 import { AppError } from "../../../common/errors/app-error";
-import { cancelAttributionPatch, type CancelAttributionInput } from "./cancel-attribution-patch";
+import {
+  cancelAttributionPatch,
+  type CancelAttributionInput,
+} from "./cancel-attribution-patch";
 import {
   AgentSession,
   AgentSessionKind,
@@ -1425,12 +1428,19 @@ export class AgentSessionService {
   async finish(
     id: string,
     status: AgentSessionFinishStatus,
-    options: { result?: Record<string, unknown> | null; summary?: string | null; errorMessage?: string | null; abortedBy?: string } & CancelAttributionInput = {},
+    options: {
+      result?: Record<string, unknown> | null;
+      summary?: string | null;
+      errorMessage?: string | null;
+      abortedBy?: string;
+    } & CancelAttributionInput = {},
   ): Promise<void> {
     const session = await this.sessions.findOne({ where: { id } });
     if (!session) return;
     if (AGENT_TERMINAL_STATUSES.includes(session.status)) {
-      this.logger.debug(`finish(${id}) ignored — already terminal (${session.status})`);
+      this.logger.debug(
+        `finish(${id}) ignored — already terminal (${session.status})`,
+      );
       return;
     }
 

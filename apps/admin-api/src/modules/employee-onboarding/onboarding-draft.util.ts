@@ -554,8 +554,7 @@ export function buildOnboardingDraftPayload(input: {
 
 /** 草稿令牌校验失败原因：过期与无效分开，调用方据此给出可恢复路径。 */
 export type OnboardingDraftTokenFailureReason =
-  | "DRAFT_EXPIRED"
-  | "DRAFT_INVALID";
+  "DRAFT_EXPIRED" | "DRAFT_INVALID";
 
 /** 草稿令牌校验结果（成功带载荷，失败带稳定原因）。 */
 export type OnboardingDraftTokenCheck =

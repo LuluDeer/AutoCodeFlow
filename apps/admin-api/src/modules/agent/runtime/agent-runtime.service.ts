@@ -758,7 +758,8 @@ export class AgentRuntimeService {
     if (!signal.aborted) return null;
     await this.sessionService
       .finish(sessionId, "aborted", {
-        errorMessage: "已被人工中止（abort 信号在本轮被消费）", cancelReason: "user_cancel",
+        errorMessage: "已被人工中止（abort 信号在本轮被消费）",
+        cancelReason: "user_cancel",
       })
       .catch((): undefined => undefined);
     return { status: "aborted", steps };
@@ -960,7 +961,9 @@ export class AgentRuntimeService {
         const ksCheck = await checkKillSwitchGate(this.extPorts, fresh);
         if (ksCheck.blocked) {
           await this.sessionService.finish(sessionId, "aborted", {
-            errorMessage: `紧急停机闸熔断（${ksCheck.scope ?? "global"}）：${ksCheck.reason ?? ""}`, cancelReason: "supervisor_cancel", cancelReasonDetail: ksCheck.reason ?? null,
+            errorMessage: `紧急停机闸熔断（${ksCheck.scope ?? "global"}）：${ksCheck.reason ?? ""}`,
+            cancelReason: "supervisor_cancel",
+            cancelReasonDetail: ksCheck.reason ?? null,
           });
           return {
             status: "aborted",
