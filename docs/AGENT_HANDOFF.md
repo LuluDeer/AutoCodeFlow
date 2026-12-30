@@ -1,3 +1,29 @@
+## 本次交接（2026-12-30 · Wave 91 · R105 列表滚动锚点 / Shift-across 选择模型 / TabStrip 无障碍 / 剩余 Modal.confirm 收敛）
+
+
+
+- **编排**：R104 收口后 lead 立 Round 105（S1–S4 并行）；四批提交 `9541b11cf`（S1）、`4a7b0167f`（S2）、`93998f1a2`（S3）、`cd8807552`（S4）；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `cd8807552`。
+
+- **S1 列表滚动位置记忆/锚点恢复（5 文件，级别 2）**：新 `lib/list-scroll-anchor.ts`（`listQueryKey` / `captureListScrollAnchor` / `resolveListScrollRestore` / `needsScrollRestore` / `createListScrollAnchorStore`，sessionStorage 损坏即 null）+ 9 例单测；新 `pages/employee-list/useEmployeeListScrollAnchor.ts`（DOM 行测量、滚动/卸载捕获、失效与恢复）；`EmployeeListPage.tsx` 接线（分页状态、queryKey、hook、`tableBodyRef` + `onClickCapture`、显式分页 props）；新 `r105-s1-list-scroll-anchor.test.tsx` 2 例真 antd DOM（滚动后离开/回来按锚点恢复 +32px → 212；筛选变化失效不再恢复）。红（回退 EmployeeListPage）2 failed → 还原 2 passed；5 files/48 passed；size-caps 非豁免 0（L157 函数超限已修）。**集成中发现并修掉的真实问题**：卸载 cleanup 在 DOM 已脱离时捕获会写无锚点回退记录覆盖原锚点 → 改为不把已有同 query 锚点降级为无锚点。
+
+- **S2 纯函数列表选择模型（2 新文件，零 UI 接线，级别 2）**：`lib/list-selection.ts`（229 行）+ 23 例单测。锚点 + Shift 区间（可排除锚点、Ctrl+Shift additive 区间）、additive 反选、`across` 全选当前筛选集（跨页）、`pruneListSelection`（保留折叠项 + 锚点回落）、`narrowMixedSelection` + 部分适用计数、`resolveBulkAction`（`apply/revert/mixed/empty` 动作翻转，混选不给危险动作）、`flipAllFiltered`、`areListSelectionsEqual` / `listSelectionSummary`；非法/重复 id fail-closed 不改状态。mutation A 去 across 2 failed/21、mutation B 去混选收窄 3 failed/20 → 还原 23 passed；web tsc 0、eslint 0、lint:i18n 0、size-caps 0。未接组件/表格（→R106-T1）。
+
+- **S3 WorkbenchTabStrip 无障碍补齐（3 文件，级别 2 + 级别 4 定向几何）**：`role=tablist` 补 `aria-orientation="horizontal"`；typeahead（ASCII 首字母大小写无关、中文首字符匹配且**不猜拼音**、700ms 多字符前缀缓冲、循环查找）；`data-focus-source="pointer"|"keyboard"`（默认 keyboard fail-closed），CSS 仅 keyboard 显示焦点环、pointer `outline:none`；既有 roving tabindex 与 ArrowRight/Left/Home/End/Delete 全保留。抽出 `useFocusSource` / `findTypeaheadMatchIndex` / `matchesTypeahead`。新 `WorkbenchTabStrip.a11y.test.tsx` 6 例；红（回退组件）5 failed/1 passed → 还原 6 passed；`vitest run workbench` **110 files/986 passed**；size-caps 非豁免 0（首次 309>300，抽 helper 后清零）；`npx vite build` 0 + `make ui-audit TARGET=web PAGES=workbench` 6 cases/0 err/0 warn。说明：当时官方 `npm run build` 被并行在途 S1/S4 TS 错阻断，lead 集成后**复验官方 build EXIT 0**。
+
+- **S4 剩余 Modal.confirm 高危收敛（11 文件，级别 2）**：迁 8 处 / 7 源码（`TaskFormPage`、`task-form-code-source`、`batchActions`、`useSessionBatch`、`AgentSessionsPage`、`SessionGrantsPanel`×2、`EventSubscriptionsSettings`）；helper 未改；生产 `Modal.confirm` **23→16**，`confirmDanger` 调用点 **28→36**；非破坏确认传 `danger:false`（审批/死信重放）。跳过（不削弱断言）：onOk rethrow 保弹窗 5 处、`okButtonProps.id` 4 处、`width`/`afterClose`/`destroyAll` 4 处、`EmployeeGrantsPanel` 同 confirm 先 onCancel 再 onOk。红（回退 `SessionGrantsPanel`）1 failed/2 passed → 还原 3 passed；新 `r105-s4-confirm-final.test.tsx` 真 antd DOM + 8 处源码守卫；13 files/163 passed 连续 2 次。测试配套：`confirmDanger` `Promise<boolean>` 续体引发 antd 静态 holder 跨用例污染 → `event-subscriptions-settings.test.tsx` `afterEach` 补 `message.destroy()` + `confirmModal.destroyAll()` + 移除残留 holder，`confirmDialog` 在 `act` 内排空微任务；`executor-*` 两测试改 `waitFor`（断言未削弱）。
+
+- **验收（lead 自跑，级别 1/2）**：web tsc 0；vitest（`list-scroll-anchor` + `list-selection` + `WorkbenchTabStrip.a11y` + `r105-s4-confirm-final` + `r105-s1-list-scroll-anchor`）5 files/43 passed；`lint:i18n` EXIT 0（9572 静态键 ↔ zh/en 12038）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；`check-docs` 10/10；`ref-leak-check` 仅既有标识符子串误报（新增文案 0 命中）；工作树干净。
+
+- **不变量（必须保留）**：**F-41：HTTP 500 为应用层确定性故障，不重试**（仅幂等 GET 429/502/503/504 进入有界重试）；R100-N4 顶层 reject 形态（`errorCode`/`params`/`__status`）不得回退为只读 `err.response.data`；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈 e2e 前置 `npm run build` + `check-real-e2e-preflight.mjs`（3133 输入 / 403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑，隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`。
+
+- **发布前置（仍有效）**：真栈 e2e 必须先 `cd apps/admin-api && npm run build` 重建 `apps/admin-api/dist` 并跑新迁移——旧 dist 会造成 404/42P01 假失败；`playwright.ux-real.config.ts` 已接 `check-real-e2e-preflight.mjs` 启动前校验 3133 构建输入与 403 迁移；ui-audit 基线为默认口径 216/0/0。
+
+- **未结项（如实）**：S1 未跑真浏览器/ui-audit/真栈 e2e，排序表头点击未接（`sortKey` 固定 `'default'`）、滚动监听未节流；S2 未接任何组件/表格调用点（→R106-T1）；S3 未跑真机点击/真 Electron/五口径全量；S4 级别 2 未跑真浏览器/ui-audit/真栈 e2e，余 16 处 `Modal.confirm` + 116 处 `Popconfirm`；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真 Electron/CI 复现未做。
+
+- **下轮 R106（Wave 92）**：T1 `list-selection.ts` 接 1 个真实列表页（优先 TaskListPage）；T2 表格行键盘可访问性（roving tabindex/箭头/Home/End/Space/aria-selected）；T3 删除后焦点就近回落统一模型 + 接 1 处真实删除路径；T4 R105 五口径 + 真栈 7 passed 全量回归。
+
+
+
 ## 本次交接（2026-12-30 · Wave 90 · R104 WorkspaceScope 接线 / Popconfirm 第三批 / R103 全量回归 / 大列表对照）
 
 - **编排**：R103 收口后 lead 立 Round 104（R1–R4 并行）；两批提交 `7e29be242`（R1）、`5e10c7933`（R2）；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、check-docs、ref-leak-check；基线 `5e10c7933`。

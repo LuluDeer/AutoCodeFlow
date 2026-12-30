@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R104 / Wave 90 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R105 / Wave 91 收口 · 交接版 · ≤50 行）
 
-**基线**：5e10c7933（develop）· 代码工作树干净 · 未 push · R79–R104 累计 117 个提交（自 df5772ebd 起）。
+**基线**：cd8807552（develop）· 代码工作树干净 · 未 push · R79–R105 累计 121 个提交（自 df5772ebd 起）。
 
-## Round 79–104（已提交，摘要）
+## Round 79–105（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -28,18 +28,19 @@
 - R101 Wave 87：幂等 GET 429/502-504 有界重试（保留 F-41 500 不重试）· 工作区可切换两栏 pane 树模式（默认三栏不变）· 多工作区/隔离对照（15 范式）· 真栈恢复态 fail-closed 5 passed。
 - R102 Wave 88：稳定上下文键+切换单飞模型（25 例）· 未保存草稿切换护栏 `assertUnchanged` fail-closed · `dangerPopconfirm` 统一入口+9 处（154→145）· 五口径+真栈 5 passed 回归。
 - R103 Wave 89：页签按项目隔离（`/projects/<id>`）· **lead 修 first-restore 告警条回归（5 例既有测试；`vitest run workbench` 108/971）** · 不可变 WorkspaceScope 模型（27 例）· Popconfirm 16 处（145→129）· 真栈 7 passed（37.7s）。
-- R104 Wave 90：WorkspaceScope 接工作台会话切换/恢复（fail-closed，新 `session-switch-scope.ts`）· 高危 Popconfirm 第三批 13 处（129→116，调用点 24→37）· 五口径 216/108/482/216 全 0/0 + 真栈 7 passed（40.2s，级别 4）· 大列表/键盘无障碍对照（17 范式）。
-- R104 lead R6：web tsc 0；vitest 4 files/34 passed（另 workbench 109/980、R2 11/117）；lint:i18n 0；size-caps 非豁免 0；check-docs 10/10；leak-check 仅既有标识符子串误报。
-- PLAN-CLAIMS 压缩 Wave 88 / 89 两行（原文逐字归档）后 183658B；AGENT_HANDOFF 新增 Wave 90 段后 114864B / 286 行。
+- R104 Wave 90：WorkspaceScope 接会话切换/恢复（fail-closed）· Popconfirm 第三批 13 处（129→116，调用点 24→37）· 五口径 216/108/482/216 全 0/0 + 真栈 7 passed（40.2s）· 大列表/键盘无障碍对照（17 范式）。
+- R105 Wave 91：列表滚动锚点记忆接 EmployeeListPage（查询变化 fail-closed、卸载 cleanup 不降级）· `list-selection.ts` Shift/across/混选收窄纯模型（23 例）· `WorkbenchTabStrip` aria-orientation+typeahead+焦点来源（workbench 110/986）· 剩余 8 处 Modal.confirm 迁入 confirmDanger（生产 23→16）。
+- R105 lead R6：web tsc 0；vitest 5 files/43 passed；lint:i18n 0；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**（复验 S3 期间被并行 TS 错阻断的构建）；check-docs 10/10；leak-check 仅既有标识符子串误报。
+- PLAN-CLAIMS 压缩迁移 1790000000090 / 0041 两行（原文逐字归档）并加 Wave 91 后 183519B；AGENT_HANDOFF 新增 Wave 91 段后 121691B / 313 行。
 ## 未结项（如实）
 - **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 必须从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- R1 `channel` 为表面常量、`turn` 前端派生、`sessionIds` 只绑定当次目标会话；R2 余 116 处 Popconfirm；余 23 处 `Modal.confirm`（→S4）；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做。
-## 下轮第一步（Round 105 · 待派发）
+- S1 排序表头未接（`sortKey` 固定 `'default'`）、滚动监听未节流，未跑真浏览器/ui-audit/真栈 e2e；S2 纯模型未接组件/表格（→T1）；S3 未跑真机点击/真 Electron/五口径全量；S4 级别 2，余 16 处 `Modal.confirm` + 116 处 `Popconfirm`；R1 `channel` 表面常量/`turn` 前端派生/`sessionIds` 只绑定当次目标会话；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；真 Electron/CI 复现未做。
+## 下轮第一步（Round 106 · 待派发）
 | 片 | 目标 |
 |---|---|
-| S1 | 列表滚动位置记忆/锚点恢复纯函数模型 + 接 1 个真实列表页（筛选/排序变化失效），不削弱服务端分页语义 |
-| S2 | Shift 范围选择 + 锚点/additive + `across` 全选筛选集与部分适用计数纯函数模型 + 单测（不接 UI） |
-| S3 | `WorkbenchTabStrip` 无障碍补齐：`aria-orientation` + typeahead + 指针/键盘焦点来源区分（`data-focus-source`），保留既有 roving tabindex |
-| S4 | 剩余 23 处生产 `Modal.confirm` 高危收敛：可安全迁移的全部迁入 `confirmDanger`（冲突则跳过上报，不削弱断言） |
+| T1 | `list-selection.ts` 接 1 个真实列表页（优先 TaskListPage）：Shift 范围、additive、`across` 全选筛选集、混选收窄与部分计数、动作翻转（不削弱批量确认/撤销） |
+| T2 | 表格行键盘可访问性：选 1 个列表页加 `role=listbox/option` 或 roving tabindex + 箭头/Home/End + Space 选中 + `aria-selected`（与既有按钮/选择不冲突） |
+| T3 | 删除后焦点就近回落统一模型 + 接 1 处真实列表删除路径（容器 fail-closed 兜底） |
+| T4 | R105 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归，有真缺陷则修或 hand_back |
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
