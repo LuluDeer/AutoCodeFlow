@@ -493,6 +493,13 @@
    把原本只覆盖 ≤819px 的折行规则提前到 ≤1186px（只作用于 .sysnotif-tabs，不改
    设置页 .sysset-tabs）；折行后 ink-bar 的 y 坐标不再可信，同档改为 active tab
    自身底边下划线（与 ≤819px 现有规则一致，保留其既有声明不删）。 */
+/* 设置页 Tab 在 390px 伪本地化长文案下允许横向滚动，不让单个 tab 折成两行。 */
+@media (max-width: 768px) {
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 1186px) {
   .sysnotif-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab {
     flex-basis: calc((100% - 12px) / 3);

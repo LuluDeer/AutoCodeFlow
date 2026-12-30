@@ -1081,8 +1081,18 @@
 
 .cxwb-center-title {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+/* 窄栏下会话头可横向滚动，避免长状态 chip 挤压标题或彼此重叠。 */
+.cxwb-center-head-main {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cxwb-center-head-main::-webkit-scrollbar { display: none; }
 
 .cxwb-center-meta {
   flex: 1 1 auto;

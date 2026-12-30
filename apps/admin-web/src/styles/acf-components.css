@@ -677,6 +677,14 @@ html[data-theme='dark'] .wb-kbd,
   color: var(--acf-color-text-secondary) !important;
   font-weight: var(--acf-fw-medium) !important;
 }
+.ant-descriptions .ant-descriptions-item-container {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ant-descriptions .ant-descriptions-item-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 .ant-switch-checked { background: var(--acf-color-primary) !important; }
 .ant-switch-checked:hover:not(.ant-switch-disabled) { background: var(--acf-color-primary-hover) !important; }

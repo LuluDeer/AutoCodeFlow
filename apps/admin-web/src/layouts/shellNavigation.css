@@ -265,7 +265,13 @@
   white-space: nowrap;
 }
 
+.acf-shell-header .header-breadcrumb li:not(.ant-breadcrumb-separator) {
+  flex: 0 0 auto;
+}
+
 .acf-shell-header .header-breadcrumb li:not(.ant-breadcrumb-separator):last-child {
+  flex: 0 1 auto;
+  min-width: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

@@ -326,7 +326,7 @@
 
 .cx-res-metric {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) minmax(38px, max-content);
+  grid-template-columns: 44px minmax(0, 1fr) minmax(38px, max-content);
   align-items: center;
   gap: var(--space-xs);
   min-width: 0;
@@ -336,7 +336,9 @@
   color: var(--cx-ink-3);
   font-size: var(--fs-xs);
   line-height: 1.4;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cx-res-metric-track {
