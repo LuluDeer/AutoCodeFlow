@@ -43,6 +43,7 @@ import { buildTaskListColumns } from './task-list-columns';
 // R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
 import { computeTaskListScrollX, TASK_LIST_COMPACT_NAME_MIN_WIDTH, TASK_LIST_NAME_MIN_WIDTH, TASK_LIST_NARROW_NAME_MIN_WIDTH, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
 import { useTaskListPageRecovery } from './task-list/useTaskListPageRecovery';
+import { buildTaskListStatusPresentation } from '../lib/task-status-model';
 import { useTaskRowKeyboardNav } from './task-list/useTaskRowKeyboardNav';
 // S3（R8）：<1440 收掉低优先列（1024 首屏不再内部横滚）；≥1440 全列恢复。
 import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
@@ -112,13 +113,8 @@ function shouldShowSkeleton(loading: boolean, error: unknown, count: number): bo
  * P2-3（C 组真栈审计）：pageSize 合法域 1..100 与后端 PageQueryDto @Max(100) 对齐。
  * 解析统一走 utils/pageSize 的 parsePageSize（R25/R26 曾因各页各写一套而漂移）。
  */
-type BadgeStatus = 'success' | 'processing' | 'error' | 'default' | 'warning';
-const STATUS_CONFIG = (t: (k: string) => string): Record<string, { badge: BadgeStatus; label: string; color: string }> => ({
-  active: { badge: 'success', label: t('taskList.status.active'), color: 'green' },
-  paused: { badge: 'warning', label: t('taskList.status.paused'), color: 'orange' },
-  inactive: { badge: 'default', label: t('taskList.status.inactive'), color: 'default' },
-  failed: { badge: 'error', label: t('taskList.status.failed'), color: 'red' },
-});
+const STATUS_CONFIG = (t: (k: string) => string) =>
+  buildTaskListStatusPresentation((key) => t(`taskList.status.${key}`));
 
 // 状态下拉只列后端 TaskStatus 真实可过滤值（`ListTasksQueryDto.status` 用
 // `@IsEnum(TaskStatus)`：active/paused/deleted；列表 base where 又排除 deleted）。
