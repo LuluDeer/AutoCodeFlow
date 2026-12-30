@@ -325,7 +325,7 @@ function buildCases(config) {
   /**
    * 每个页面的用例展开：
    * - 基础 case（默认行为，id 不带后缀）永远先生成（`interactionOnly` 载体除外）；
-   * - `--interactions` 时，再为每个 `minWidth <= 视口宽` 且命中过滤器的 interaction
+   * - `--interactions` 时，再为每个匹配 `minWidth` / `maxWidth` 与筛选器的 interaction
    *   追加一条独立 case。交互 case 复用页面/视口/主题，仅多一个 `interaction` 字段，
    *   这样默认 186 例的 id、顺序、数字完全不变。
    */
@@ -340,6 +340,7 @@ function buildCases(config) {
           for (const interaction of pageDef.interactions) {
             if (!matchesInteractionFilter(config, interaction)) continue;
             if (interaction.minWidth != null && size.width < interaction.minWidth) continue;
+            if (interaction.maxWidth != null && size.width > interaction.maxWidth) continue;
             cases.push({ target, pageDef, size, mode, interaction });
           }
         }

@@ -311,8 +311,49 @@ export const DESKTOP_PAGES = [
     selectSessionId: DESKTOP_ACTIVE_SESSION_ID,
     group: 'workspace',
     // 桌面端 41 处「裸 h-6/h-7」交互控件全部藏在浮层/面板里：不打开就是探针盲区。
-    // 下面 5 个交互按真实用户路径逐层展开，每一步都用 data-testid 锚定。
+    // 交互按真实用户路径逐层展开，每一步都用 data-testid 锚定。
     interactions: [
+      {
+        id: 'needs-you-expanded',
+        label: '工作台·待我处理队列',
+        // 在宽窗直接测量固定侧栏，窄窗需先打开会话抽屉。
+        minWidth: 1101,
+        run: [
+          'click:[data-testid="needs-you-toggle"]',
+          'expect-visible:[data-testid="needs-you-list"]',
+        ],
+      },
+      {
+        id: 'needs-you-drawer',
+        label: '工作台·窄窗待我处理队列',
+        maxWidth: 1100,
+        run: [
+          'click:[data-testid="wb-sidebar-toggle"]',
+          'expect-visible:[data-testid="wb-rail"][role="dialog"]',
+          'click:[data-testid="needs-you-toggle"]',
+          'expect-visible:[data-testid="needs-you-list"]',
+        ],
+      },
+      {
+        id: 'rail-filters',
+        label: '工作台·会话筛选',
+        minWidth: 1101,
+        run: [
+          'click:[data-testid="wb-workspace-filter"]',
+          'expect-visible:[data-testid="wb-filter-panel"]',
+        ],
+      },
+      {
+        id: 'rail-filters-drawer',
+        label: '工作台·窄窗会话筛选',
+        maxWidth: 1100,
+        run: [
+          'click:[data-testid="wb-sidebar-toggle"]',
+          'expect-visible:[data-testid="wb-rail"][role="dialog"]',
+          'click:[data-testid="wb-workspace-filter"]',
+          'expect-visible:[data-testid="wb-filter-panel"]',
+        ],
+      },
       {
         id: 'header-more-menu',
         label: '工作台 Header 更多菜单',
@@ -418,7 +459,21 @@ export const EXTENDED_WEB_PAGES = [
  * 配置分区页只作为交互载体，未开启 `--interactions` 时不单独计为基线用例。
  */
 export const EXTENDED_DESKTOP_PAGES = [
-  { key: 'wizard', path: '#wizard', group: 'system' },
+  {
+    key: 'wizard',
+    path: '#wizard',
+    group: 'system',
+    interactions: [
+      {
+        id: 'connection-step',
+        label: '向导·连接中台',
+        run: [
+          'click:.wizard-welcome-footer .wizard-actions button:last-child',
+          'expect-visible:#wizard-admin-url',
+        ],
+      },
+    ],
+  },
   {
     key: 'config-sections',
     path: '#config',
