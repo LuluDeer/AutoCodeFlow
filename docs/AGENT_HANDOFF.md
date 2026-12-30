@@ -1,3 +1,28 @@
+## 本次交接（2026-12-30 · Wave 100 · R114 SSE 重连预算 / 审批半取消态 / 取消归因字段核查 / R113 全量回归）
+
+- **编排**：R113 收口后 lead 立 Round 114（B1–B4 并行）；两批提交 `12edfec59`（B1）、`4584cbc7c`（B2）；B3 `status: hand_back`（0 改动），B4 0 源码改动；基线 `4584cbc7c`。
+
+- **B1 retry-budget 接真实 SSE 自管重连（2 文件，`12edfec59`，级别 2）**：`useAgentSessionLiveSession.ts` `scheduleReconnect` 接 `authorizeRetry` 准入闸门、`recordRunDispatch`/`recordRunRetry` 分离 dispatched/counted、真实帧 `seq` 推进与 `live` 建连经 `recordRunModelProgress` 重置计数窗口；预算耗尽 `markRetryBudgetExhausted` 后停止重连且不发新连接/REST 重读。新增 opt-in `reconnectBudgetMaxAttempts` 默认 6；**闸门只影响准入，`sseReconnectBackoffMs(attempt)` 退避曲线不变**；`api/client.ts`、`api/client-retry.ts`、`retry-budget.ts` 未改，F-41 500 不重试与顶层 reject 契约不回归。红（回退 hook）2 failed/2 passed → 还原 4 passed；**7 files / 132 passed**（含 `agent-session-live-session`、`client.test` 73、`r101-o1-client-retry` 31）；web tsc 0；lint:i18n 0；size-caps 非豁免 0；leak-check 0。
+
+- **B2 half-cancel-state 接真实审批取消/拒绝反馈（5 文件，`4584cbc7c`，级别 2）**：新纯桥接 `pages/agent-sessions/halfCancelApprovalFeedback.ts` 接入 `AgentSessionsPage.confirmGrant` 取消分支（与 R113-A3 归因语协同）；`approvalKey` 作 `operationId`，取消置位单调 `cancelRequested` 闸门（初始 `uncertain`）；15s 详情轮询回读审批单状态翻转（`granted/consumed→submitted`、`denied/expired/aborted/revoked→not-submitted`）**只更新证据与三档引导，绝不复活、0 次自动重试**。`agentSessions.{zh,en}.ts` 各 +3 静态键；新 `r114-b2-half-cancel-wiring.test.tsx` 4 例。红（回退页面）1 failed/3 passed → 还原 2 files/7 passed；真 antd DOM 证明迟到 `granted` 显示 `submitted` 引导并保留 `[USER_DENIAL]` 与「不要自动重试」、`grantApproval`/`denyApproval`/`resume` 均 0 次调用；**5 files / 40 passed**；web tsc 0；lint:i18n 0（9583↔12049）；size-caps 0；leak-check 0。
+
+- **B3 结构化 `cancelled_by`/`reason` 事实核查 → `status: hand_back`（级别 1 静态源码+契约核查，主仓 0 改动）**：不存在贯穿「执行器 → 账本/中台 → UI」的结构化取消归因字段链。完整字段表：
+  - `apps/admin-api/src/modules/task/entities/task-execution.entity.ts:31-32,372-695`：仅 `status`(KILLED/CANCELLED)、`errorMessage: string`(:599)、`failureReason`(:600)、`triggerSource`(:624)、`triggerContext`(:635)、`retryKind`(:584)，无 `cancelled_by`/`cancelReason`。
+  - `task.service.ts:5405-5440 killExecution`：`transitionToTerminal` 仅写 `status:KILLED` + 固定 `errorMessage:"管理员手动终止"` + `failureReason:KILLED`；`user` 只用于 `assertCanWriteExecution`。
+  - `block-strategy-gate.ts:79-83,131-145 notifyKill` 仅传 `executionId/address/executorId`；`task.controller.ts:1677-1695` `audit.log` 记 `userId/username` 但**只落审计表不回流执行行**；`task-response.dto.ts:1153-1160 KillExecutionResponseDto` 仅 `success/message`。
+  - `agent-session.entity.ts:120,130,176-179,289-300`：`status(aborted)`、`initiatedBy`（**发起人非取消人**）、`errorMessage`；`agent-interaction.dto.ts:194-208 AgentCancelResponseDto` 仅 `sessionId/status/aborted`；`openapi.json` 与 `api-types.ts` 相关字段 grep **0 命中**。
+  - 近似但不同链：`apps/admin-web/src/pages/workbench/types.ts:66 WorkbenchStep.stopReason` + `TurnTimingAndStoppedFooter.tsx:24-41,141,313` 展示 `user_cancelled|max_tokens|timeout`，源头 `executor-desktop/src/main/agent/loop.ts:107,171` 本地 turn 闸门遥测，**admin-api agent DTO/entity 中 0 处 stopReason**，不构成贯穿中台账本的取消归因；`sops.zh.ts:104`/`workbench.zh.ts:166` 的 `cancelReason` 是表单标签；`executor-node/src/git-cache.ts:240,247 cancelledBy` 是 git single-flight 符号。
+  - 补齐契约建议：**新迁移 `1790000000465`** 为 `TaskExecution`/`AgentSession` 加 `cancelled_by` + `cancel_reason` 枚举 + `cancel_reason_detail`，在 `execution-terminal.ts:235 transitionToTerminal` 与 kill/cancel 写面统一收口，按官方脚本刷新 `openapi.json`/`api-types.ts`/response-schema 基线后再接 1 处 UI（→ **R115-C1/C2，C2 依赖 C1**）。证据 `artifacts/autonomy/R114/B3/evidence.md`。
+
+- **B4 R113 全量回归验收（级别 4，0 源码改动）**：web/api build 0、`check-real-e2e-preflight.mjs` OK（3133 inputs ≤ dist/main.js、403/403 迁移编译）；`make ui-audit-selftest` 25/25；五口径默认 216/0/0 info=372、narrow 108/0/0 info=100、extended 482/0/0 info=900、SCROLL_SWEEP 216/0/0 info=372，每口径 diff `新增/上升 0`、基线未重签；真栈 Playwright **7 passed (37.7s)**，`api=158 pageErrors=0 consoleErrors=1`（既有窄豁免 `GET /api/tasks/t-1001 → 400`）；隔离库 `autoflow_ux_e2e_r114_b4` 已 DROP、3107/5179 无残留监听、`check:e2e-wiring` 16 份全接线。
+
+- **lead 全量 R6**：web tsc 0；vitest `r114-b1-retry-budget-wiring` + `r114-b2-half-cancel-wiring` + `r113-a3-denial-feedback` + `agent-session-live-session` **4 files / 18 passed**；lint:i18n 0；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
+
+- **不变量与发布前置**：F-41 HTTP 500 不重试（只 429/502/503/504 幂等 GET）、axios 顶层 reject `{code,errorCode,params}` 形态、`confirmDanger`/`dangerPopconfirm` 单次 settle 与 opt-in `noDefaultButton`、`[USER_DENIAL]` 不自动重试、`first-restore` 不弹恢复告警条、触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径。真栈 e2e 前置 `cd apps/admin-api && npm run build` + `check-real-e2e-preflight.mjs`；Playwright 必须从 `apps/admin-web` cwd 跑（`UX_E2E_DB_NAME` 隔离库 + `node pg` 建/删库，`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`）。
+
+- **未覆盖 / 后续项**：B1 重连预算默认 6 次为 opt-in、未跑真浏览器/ui-audit/真栈 e2e/真 Electron；B2 `denied→not-submitted` 由纯桥接单测覆盖（fake timers 下同文件多例 antd static message holder 不稳定，如实收敛未削弱断言）、未跑真浏览器/ui-audit/真栈/真 Electron；B3 仅静态核查未跑真 PG/浏览器、未补后端契约（→R115-C1/C2）；B4 真机点击/真 Electron/其余 20+ real-stack 配置/CI 复现未做；余 16 处 `Modal.confirm` + 102 处 `Popconfirm`；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
+
+- **下轮 R115（Wave 101）**：C1 迁移 `1790000000465` 补结构化取消归因（核心契约，不做 UI）→ C2 消费 C1 字段在 `TaskDetailPage`/`AgentSessionsPage` 展示「谁取消 + 原因」（**依赖 C1 落定后派发**）；C3 周期取消检查点与级联取消纯函数模型；C4 R114 五口径 ui-audit + 真栈 7 passed 回归。
 ## 本次交接（2026-12-30 · Wave 99 · R113 重试预算 / 半取消态 / 用户拒绝归因语 / R112 全量回归）
 
 - **编排**：R112 收口后 lead 立 Round 113（A1–A4 并行）；三批提交 `c77611912`（A1）、`68fda2ac6`（A2）、`3ddfa9e2c`（A3）；A4 零主仓改动；lead 自跑 web tsc、定向 vitest、lint:i18n、size-caps、官方 build、check-docs、ref-leak-check；基线 `3ddfa9e2c`。

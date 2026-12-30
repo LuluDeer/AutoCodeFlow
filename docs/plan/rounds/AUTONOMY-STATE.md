@@ -1,6 +1,6 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R113 / Wave 99 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R114 / Wave 100 收口 · 交接版 · ≤50 行）
 
-**基线**：3ddfa9e2c（develop）· 代码工作树干净 · 未 push · R79–R113 累计 164 个提交（自 df5772ebd 起）。
+**基线**：4584cbc7c（develop）· 代码工作树干净 · 未 push · R79–R114 累计 168 个提交（自 df5772ebd 起）。
 
 ## Round 79–112（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线；R80 Wave 66 搜索降级结构化/连接三态/桌面终态页；R81 Wave 67 桌面读游标/保险库诊断/清 5 条基线红。
@@ -14,21 +14,25 @@
 - R103 Wave 89 页签按项目隔离/**lead 修 first-restore 告警条回归（5 例既有测试）**/WorkspaceScope 模型/真栈 7 passed · R104 Wave 90 WorkspaceScope 接会话切换/Popconfirm 第三批/大列表与无障碍对照。
 - R105 Wave 91 滚动锚点接员工列表/Shift-across 选择模型/TabStrip 无障碍/剩余 8 处 Modal.confirm · R106 Wave 92 选择模型接 TaskListPage/行键盘导航/删除焦点回落/五口径与真栈回归。
 - R107 Wave 93 滚动锚点第二页/行键盘第二页/Popconfirm 第四批（116→102）/表单校验对照 · R108 Wave 94 noDefaultButton 防误触/**V2 纠正 brief 前提不重造 useBlocker 并补三态「保存并离开」**/formValidationA11y/五口径与真栈回归。
-- R109 Wave 95 noDefaultButton 精扩 10 处/formValidationA11y 扩 3 页并自修两 helper bug/TaskFormPage 三态守卫/任务进度对照 · R110 Wave 96 统一任务状态键（12 态 fail-closed + 终态停轮询）/进度展示纯函数模型/卡住看门狗可控时钟模型/R109 全量回归。
-- R111 Wave 97 统一状态映射接 ExecutionsTab（Agent 域不强合）/目标进度接真实 UI（EmployeeGoalsPage 展示不写回）/卡住看门狗接真实定时器与等待审批·真卡住诊断（自修 prevRef 首拍漏判）/R110 全量回归。
-- R112 Wave 98 终态快照 4 秒保留模型 + `SessionDetailDrawer.tsx:428` 生产接线（3999ms 仍在/4000ms 消失）/批量恢复进度 operationId 与幂等补写模型/取消重试语义对照/R111 全量回归。
-- **R113 Wave 99**：A1 `lib/retry-budget.ts`（attemptsDispatched/attemptsCounted 分离、有进展重置预算、档位只放宽闸门不动退避曲线，17 例两 mutation；不接 client 保 F-41）；A2 `lib/half-cancel-state.ts`（cancelRequested 单调闸门防复活、submitted/uncertain/not-submitted 三档引导、operationId 归属与幂等，17 例 mutation；自修 start 误拦与 sanitizeState 恒等引用）；A3 `utils/userDenialFeedback.ts` 接 `AgentSessionsPage.tsx:559` confirmGrant 取消分支（`[USER_DENIAL]` 固定归因头 + 副作用边界 + 不要自动重试，真 antd DOM 断言 0 次 API 调用含 120ms）；A4 级别 4 五口径 216/108/482/216 全 0/0、真栈 7 passed 38.7s（extended 瞬时 ENOENT 重建后全绿）。
-- R113 lead R6：web tsc 0；vitest 3 files/37 passed；lint:i18n 0（9580↔12046）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
-- PLAN-CLAIMS 压缩迁出第 236/351/483 行原文逐字归档并加 Wave 99 后 184263B；AGENT_HANDOFF 新增 Wave 99 段后 134799B / 361 行。
+- R109 Wave 95 noDefaultButton 精扩 10 处/formValidationA11y 扩 3 页/TaskFormPage 三态守卫/任务进度对照 · R110 Wave 96 统一任务状态键/进度展示模型/卡住看门狗可控时钟模型/R109 全量回归。
+- R111 Wave 97 统一状态映射接 ExecutionsTab（Agent 域不强合）/目标进度接真实 UI（0 写回）/看门狗接真实定时器与等待审批·真卡住诊断/R110 全量回归。
+- R112 Wave 98 终态快照 4 秒保留 + `SessionDetailDrawer.tsx:428` 生产接线/批量恢复进度模型/取消重试语义对照/R111 全量回归。
+- R113 Wave 99 retry-budget（dispatched/counted 分离+有进展重置）/half-cancel-state（cancelRequested 单调闸门+三档引导）/userDenialFeedback（`[USER_DENIAL]` + 不要自动重试）/R112 全量回归。
+- **R114 Wave 100**：B1 `useAgentSessionLiveSession.ts` SSE 自管重连接 `retry-budget`（opt-in 默认 6 次，退避曲线不变，F-41/顶层 reject 不回归，7 files/132）；B2 `halfCancelApprovalFeedback.ts` 经 `AgentSessionsPage.confirmGrant` 接 `half-cancel-state`（approvalKey 作 operationId、15s 详情轮询三档证据回读、绝不复活、0 次自动重试，5 files/40）；**B3 `status: hand_back`**（级别 1 静态核查，0 改动）：不存在贯穿执行器→账本/中台→UI 的结构化 `cancelled_by`/`cancelReason` 链，补齐需**新迁移 `1790000000465`** + `execution-terminal.ts:235` 收口 + 官方脚本刷新 DTO → R115-C1/C2；B4 级别 4 五口径 216/108/482/216 全 0/0、真栈 7 passed 37.7s。
+- R114 lead R6：web tsc 0；vitest 4 files/18；lint:i18n 0（9583↔12049）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。提交 `12edfec59`（B1）、`4584cbc7c`（B2）。
+- PLAN-CLAIMS 压缩迁出第 484 行与第 238 行原文逐字归档并加 Wave 100 后 184312B；AGENT_HANDOFF 新增 Wave 100 段后 141990B / 386 行。
+
+## 本轮目标 R115 / Wave 101（lead 立，见 artifacts/autonomy/R115/brief.md）
+| 片 | 顺序 | 目标 |
+|---|---|---|
+| C1 | 第一批（核心契约） | 迁移 `1790000000465` 为 `TaskExecution`/`AgentSession` 补 `cancelled_by`/`cancel_reason`/`cancel_reason_detail`；`execution-terminal.ts:235 transitionToTerminal` 与 kill/cancel 写面统一收口；补 DTO 并按官方脚本刷新 openapi/api-types/response-schema 基线。**不做 UI** |
+| C2 | 第二批（**依赖 C1 落定**） | 前端消费 C1 结构化取消归因，在 `TaskDetailPage`/`AgentSessionsPage` 展示「谁取消 + 原因」，保留 `[USER_DENIAL]` 与不自动重试语义 |
+| C3 | 第一批（正交） | 周期取消检查点与协同级联取消纯函数模型（R11 `PeriodicCancellationChecker` + `TaskCancelEvent`）+ 单测，不接生产 |
+| C4 | 第一批（正交） | R114 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归 |
+
 ## 未结项（如实）
-- **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- A1/A2 未接生产调用点（→R114-B1/B2）；A3 级别 2 仅 1 处、confirmDanger 异常 false 同形也会显示归因语；A4 真机/真 Electron/20+ real-stack/CI 未做；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
-## 下轮第一步（Round 114 · 待 lead 立项 B1–B4，见 artifacts/autonomy/R114/brief.md）
-| 片 | 目标 |
-|---|---|
-| B1 | `retry-budget.ts` 接 1 处真实轮询/请求路径（保 F-41 与顶层 reject 契约，有进展重置预算真实生效） |
-| B2 | `half-cancel-state.ts` 接 1 处真实取消/拒绝反馈路径（优先 AgentSessionsPage 批准确认取消），三档引导与防复活生产生效 |
-| B3 | 结构化 `cancelled_by`/`reason` 事实核查与最小接线：有字段则接 1 处 UI，无则 hand_back 给明确指针，不臆造后端契约 |
-| B4 | R113 五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归，有真缺陷则修或 hand_back |
+- 真栈 e2e：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删库、`UX_E2E_PASSWORD` 取 `apps/admin-api/.env` 的 `INITIAL_ADMIN_PASSWORD`。
+- 余 16 处 `Modal.confirm` + 102 处 `Popconfirm`；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产；批量恢复模型未接运行路径；真机点击/真 Electron/CI 复现未做。
+
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`、opt-in `noDefaultButton`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
