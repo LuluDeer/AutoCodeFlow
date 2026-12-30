@@ -198,6 +198,24 @@ export default function SessionBatchBar({ batch, budget }: { batch: SessionBatch
           </span>
         )}
       </div>
+      {batch.progress && (
+        <div
+          data-testid="session-batch-progress"
+          data-operation-id={batch.progress.operationId}
+          data-started={batch.progress.started ? 'true' : 'false'}
+          data-closed={batch.progress.closed ? 'true' : 'false'}
+          data-accepted={batch.progressPreStart?.acceptedCount ?? batch.progress.accepted.length}
+          data-skipped={batch.progressPreStart?.skippedCount ?? batch.progress.skipped.length}
+        >
+          {Object.values(batch.progress.entries).map((entry) => (
+            <span
+              key={entry.sessionId}
+              data-session-id={entry.sessionId}
+              data-phase={entry.phase}
+            />
+          ))}
+        </div>
+      )}
       <SessionBatchResultAlert batch={batch} />
     </section>
   );

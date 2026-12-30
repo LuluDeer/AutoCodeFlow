@@ -21,6 +21,16 @@ import { getErrMsg } from '../../utils/error';
 import { confirmDanger } from '../../utils/confirmDanger';
 import { message } from '../../utils/toast';
 import { SessionBatchConfirmBody } from './SessionBatchBar';
+import type { BulkResumePreStartSummary, BulkResumeProgressState, BulkResumeTotals } from '../../lib/bulk-resume-progress';
+import {
+  beginSessionBatchProgress,
+  closeSessionBatchProgress,
+  createSessionBatchProgress,
+  markSessionBatchStarting,
+  preStartSessionBatchProgress,
+  sessionBatchProgressTotals,
+  settleSessionBatchItem,
+} from './sessionBatchProgress';
 import {
   BATCH_CONCURRENCY,
   batchActionLabel,
@@ -68,6 +78,10 @@ export interface SessionBatchController {
   retryFailed: () => void;
   dismissResult: () => void;
   t: TFunction;
+  /** R119-G3: operationId-scoped bulk-resume progress (optional for external mocks). */
+  progress?: BulkResumeProgressState | null;
+  progressPreStart?: BulkResumePreStartSummary | null;
+  progressTotals?: BulkResumeTotals | null;
 }
 
 export interface UseSessionBatchArgs {
@@ -91,6 +105,8 @@ export function useSessionBatch({
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<BatchAction | null>(null);
   const [result, setResult] = useState<SessionBatchResult | null>(null);
+  const [progress, setProgress] = useState<BulkResumeProgressState | null>(null);
+  const [progressPreStart, setProgressPreStart] = useState<BulkResumePreStartSummary | null>(null);
 
   const busyRef = useRef(false);
   /** 确认框打开期间锁住入口：连点不叠出第二个确认框（与 grants 批量同口径）。 */
@@ -105,6 +121,15 @@ export function useSessionBatch({
   tRef.current = t;
   const selectedRef = useRef(selectedIds);
   selectedRef.current = selectedIds;
+  const progressRef = useRef<BulkResumeProgressState | null>(null);
+  /** Atomic ref+state update so concurrent bounded tasks never clobber each other's phases. */
+  const advanceProgress = useCallback(
+    (fn: (state: BulkResumeProgressState | null) => BulkResumeProgressState | null) => {
+      const next = fn(progressRef.current);
+      if (next === progressRef.current) return;
+      progressRef.current = next;
+      setProgress(next);
+    }, [],);
 
   // 任一 URL 筛选 / 分页口径变化 ⇒ 清空选择（空选择时返回原引用，不触发渲染）。
   useEffect(() => {
@@ -155,18 +180,37 @@ export function useSessionBatch({
 
   const dismissResult = useCallback(() => setResult(null), []);
 
-  const execute = useCallback(async (action: BatchAction, ids: string[]): Promise<void> => {
+  const execute = useCallback(async (
+    action: BatchAction,
+    ids: string[],
+    initialProgress?: BulkResumeProgressState | null,
+  ): Promise<void> => {
     if (busyRef.current) return;
     const plan = planBatch(action, ids, itemsRef.current, pendingRef.current);
     if (plan.eligible.length === 0) return;
     busyRef.current = true;
     setBusy(true);
     setBusyAction(action);
+    if (initialProgress) {
+      progressRef.current = initialProgress;
+      setProgress(initialProgress);
+    } else {
+      const created = createSessionBatchProgress(action, ids, plan.eligible.map((s) => s.id));
+      if (created) {
+        progressRef.current = created;
+        setProgress(created);
+        setProgressPreStart(preStartSessionBatchProgress(created));
+      }
+    }
+    advanceProgress((state) => beginSessionBatchProgress(state, state?.operationId ?? ''));
     try {
       const outcomes = await runBounded(
         plan.eligible,
         BATCH_CONCURRENCY,
         async (session): Promise<BatchOutcome> => {
+          advanceProgress((state) =>
+            markSessionBatchStarting(state, state?.operationId ?? '', session.id),
+          );
           try {
             if (action === 'cancel') {
               const res = await agentApi.cancelSession(session.id);
@@ -200,6 +244,15 @@ export function useSessionBatch({
       const successIds: string[] = [];
       const failures: SessionBatchFailure[] = [];
       for (const outcome of outcomes) {
+        advanceProgress((state) =>
+          settleSessionBatchItem(
+            state,
+            state?.operationId ?? '',
+            outcome.id,
+            outcome.ok,
+            action,
+          ),
+        );
         if (outcome.ok) successIds.push(outcome.id);
         else {
           failures.push({
@@ -233,11 +286,12 @@ export function useSessionBatch({
         }));
       }
     } finally {
+      advanceProgress((state) => closeSessionBatchProgress(state, state?.operationId ?? ''));
       busyRef.current = false;
       setBusy(false);
       setBusyAction(null);
     }
-  }, []);
+  }, [advanceProgress]);
 
   const requestRun = useCallback(async (action: BatchAction, idsOverride?: string[]) => {
     if (busyRef.current || confirmingRef.current) return;
@@ -277,8 +331,13 @@ export function useSessionBatch({
       confirmingRef.current = false;
       return;
     }
+    // Accepted vs skipped summary is announced before any agent/API call starts.
+    const created = createSessionBatchProgress(action, ids, plan.eligible.map((s) => s.id));
+    progressRef.current = created;
+    setProgress(created);
+    setProgressPreStart(preStartSessionBatchProgress(created));
     try {
-      await execute(action, ids);
+      await execute(action, ids, created);
     } finally {
       confirmingRef.current = false;
     }
@@ -328,5 +387,8 @@ export function useSessionBatch({
     retryFailed,
     dismissResult,
     t,
+    progress,
+    progressPreStart,
+    progressTotals: sessionBatchProgressTotals(progress),
   };
 }
