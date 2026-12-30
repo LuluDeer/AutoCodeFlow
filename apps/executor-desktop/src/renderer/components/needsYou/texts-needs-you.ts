@@ -9,10 +9,10 @@ type TextEntry = string | ((...args: (string | number | boolean)[]) => string);
 const ZH = {
   'needsYou.title': '待我处理',
   'needsYou.unread': (n) => `${n} 条未读`,
+  'needsYou.pending': (n) => `${n} 待确认`,
   'needsYou.markAllRead': '全部已读',
   'needsYou.markRead': '标记已读',
   'needsYou.empty': '没有待处理事项',
-  'needsYou.hint.readExplicit': '打开列表不会自动标记已读',
   'needsYou.status.waiting': '等待',
   'needsYou.status.allowed': '已允许',
   'needsYou.status.rejected': '已拒绝',
@@ -42,10 +42,10 @@ const ZH = {
 const EN: Record<keyof typeof ZH, TextEntry> = {
   'needsYou.title': 'Needs you',
   'needsYou.unread': (n) => `${n} unread`,
+  'needsYou.pending': (n) => `${n} pending`,
   'needsYou.markAllRead': 'Mark all read',
   'needsYou.markRead': 'Mark read',
   'needsYou.empty': 'Nothing needs you',
-  'needsYou.hint.readExplicit': 'Opening the list does not mark items as read',
   'needsYou.status.waiting': 'Waiting',
   'needsYou.status.allowed': 'Allowed',
   'needsYou.status.rejected': 'Rejected',

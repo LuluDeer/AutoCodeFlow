@@ -163,12 +163,14 @@ const react = {
   },
   useMemo(fn) { return fn(); },
   useRef(value) { return slots[cursor++] ??= { current: value }; },
+  useId() { return 'needs-you-selftest-id'; },
   useEffect() {},
 };
 react.default = react;
 
 const Panel = load('NeedsYouPanel.tsx', {
   react,
+  'lucide-react': { Inbox: () => null, ChevronRight: () => null, TriangleAlert: () => null },
   '../../styles/needs-you.css': {},
   './texts-needs-you': texts,
   './needs-you-model': model,
@@ -209,14 +211,26 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
     onDecide: async () => true,
     onOpenSession: () => {},
   };
-  renderPanel({ ...props, open: false });
+  renderPanel(props);
+  const queueToggle = () => byTestId(tree, 'needs-you-toggle')[0];
+  const content = byTestId(tree, 'needs-you-content')[0];
+  eq(queueToggle().type, 'button', '队列为键盘原生可达按钮');
+  eq(queueToggle().props['aria-expanded'], false, '队列默认收起');
+  eq(queueToggle().props['aria-controls'], content.props.id, '入口与展开层关联');
+  eq(content.props.hidden, true, '展开层从焦点与可访问树移除');
   eq(seenCalls.length, 0, '打开/渲染不自动已读');
-  eq(byTestId(tree, 'needs-you-unread').length, 1, '未读计数存在');
-  ok(textOf(byTestId(tree, 'needs-you-unread')[0]).includes('4'), '未读计数 4');
-  eq(byTestId(tree, 'needs-you-list').length, 0, 'open=false 不渲染列表');
+  eq(byTestId(tree, 'needs-you-summary').length, 1, '折叠入口仅一个可见计数');
+  eq(textOf(byTestId(tree, 'needs-you-summary')[0]), '4 待确认', '同时有待确认和未读时优先待确认');
+  ok(queueToggle().props['aria-label'].includes('4 条未读, 4 待确认'), '入口可访问名称包含两个计数');
+  eq(byTestId(tree, 'needs-you-unread').length, 0, '未读数只在展开层单独显示');
+  eq(byTestId(tree, 'needs-you-list').length, 0, '折叠不渲染列表');
+  eq(byTestId(tree, 'needs-you-mark-all-read').length, 0, '全部已读仅在展开层');
 
-  renderPanel({ ...props, open: true });
+  queueToggle().props.onClick();
+  renderPanel(props);
+  eq(queueToggle().props['aria-expanded'], true, '队列入口报告展开状态');
   eq(seenCalls.length, 0, '展开列表仍不自动已读');
+  eq(textOf(byTestId(tree, 'needs-you-unread')[0]), '4 条未读', '展开层明确标识未读数');
   const burstKey = 'burst:session:s1:session:s3';
   const burstToggle = byTestId(tree, `needs-you-burst-toggle-${burstKey}`);
   eq(burstToggle.length, 1, '多员工 2 分钟内事件聚成爆发组');
@@ -231,16 +245,36 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   ok(Boolean(rowA), '折叠行存在');
   ok(textOf(rowA).includes('部署任务'), '折叠行标题');
   eq(rowA.props['data-status'], 'waiting', '折叠行等待态');
+  ok(!textOf(rowA).includes('shell'), '折叠条目不重复显示技术操作名');
+  ok(textOf(rowA).includes('Alice'), '保留工作员工标识');
 
   const toggle = byTestId(tree, 'needs-you-detail-toggle-session:s1')[0];
   eq(toggle.props['aria-expanded'], false, '详情默认收起');
   toggle.props.onClick();
   renderPanel(props);
-  eq(byTestId(tree, 'needs-you-details-session:s1').length, 1, '行内展开审批详情');
-  ok(textOf(byTestId(tree, 'needs-you-details-session:s1')[0]).includes('需执行脚本'), '详情展示原因');
+  const detail = byTestId(tree, 'needs-you-details-session:s1')[0];
+  ok(Boolean(detail), '行内展开审批详情');
+  ok(textOf(detail).includes('需执行脚本'), '详情展示原因');
+  ok(walk(detail).some((node) => node.type === 'dd' && node.props.title === 'shell' && textOf(node) === 'shell'), '技术操作名及 title 保留在明细');
   eq(byTestId(tree, 'needs-you-allow-session:s1').length, 1, 'allow_once 入口');
   eq(byTestId(tree, 'needs-you-reject-session:s1').length, 1, 'reject_once 入口');
   eq(byTestId(tree, 'needs-you-open-session:s1').length, 1, '深链会话入口');
+
+  let restored = 0;
+  queueToggle().props.ref.current = { focus: () => { restored += 1; } };
+  const keyCalls = [];
+  tree.props.onKeyDown({
+    key: 'Escape', nativeEvent: { isComposing: false },
+    preventDefault: () => keyCalls.push('prevent'), stopPropagation: () => keyCalls.push('stop'),
+  });
+  renderPanel(props);
+  eq(restored, 1, 'Escape 折叠前还焦入口');
+  eq(keyCalls, ['prevent', 'stop'], '队列先处理 Escape，不关闭外层会话抽屉');
+  eq(queueToggle().props['aria-expanded'], false, 'Escape 折叠队列');
+  eq(seenCalls.length, 0, '折叠也不写已读');
+  queueToggle().props.onClick();
+  renderPanel(props);
+  eq(byTestId(tree, 'needs-you-details-session:s1').length, 1, '复开保留组和条目详情状态');
 
   let opened = null;
   renderPanel({ ...props, onOpenSession: (sid) => { opened = sid; } });
@@ -255,6 +289,11 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   ok(!textOf(byTestId(tree, 'needs-you-unread')[0]).includes('4'), '已读后计数减少');
   byTestId(tree, 'needs-you-mark-all-read')[0].props.onClick();
   ok(seenCalls[seenCalls.length - 1].length === 4, '全部已读显式清计数');
+  renderPanel({ ...props, seenIds: seenCalls[seenCalls.length - 1] });
+  queueToggle().props.onClick();
+  renderPanel({ ...props, seenIds: seenCalls[seenCalls.length - 1] });
+  ok(queueToggle().props['aria-label'].includes('0 条未读, 4 待确认'), '折叠态可访问名称报告零未读');
+  eq(textOf(byTestId(tree, 'needs-you-summary')[0]), '4 待确认', '已读仍有待裁决事项');
 }
 
 // 裁决成功 / 失败 / 重试 / 深链
@@ -264,7 +303,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const items = [item({ id: 'a1', sessionId: 's1', createdAt: at(0) })];
   const props = {
     items,
-    open: true,
+    defaultOpen: true,
     onDecide: async (target, decision) => { calls.push([target.id, decision]); return true; },
     onOpenSession: () => {},
   };
@@ -276,13 +315,17 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   renderPanel(props);
   eq(calls, [['a1', 'allow_once']], '执行既有 allow_once');
   eq(byTestId(tree, 'needs-you-row-session:s1')[0].props['data-status'], 'allowed', '成功后显式已允许');
+  const summary = byTestId(tree, 'needs-you-summary')[0];
+  eq(summary.props['data-kind'], 'unread', '裁决成功后且刷新前也回退至唯一未读计数');
+  eq(textOf(summary), '1 条未读', '裁决不自动标记已读');
+  ok(byTestId(tree, 'needs-you-toggle')[0].props['aria-label'].includes('1 条未读, 0 待确认'), '名称继续区分未读与零待确认');
   eq(byTestId(tree, 'needs-you-allow-session:s1').length, 0, '已决行不再显示允许按钮');
 
   slots.length = 0;
   let failFirst = true;
   const rejectCalls = [];
   const retryProps = {
-    items, open: true,
+    items, defaultOpen: true,
     onDecide: async (target, decision) => {
       rejectCalls.push([target.id, decision]);
       if (failFirst) { failFirst = false; return { ok: false, error: '权限不足' }; }
@@ -369,7 +412,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   slots.length = 0;
   const seenCalls = [];
   const items = [item({ id: 'a1', sessionId: 's1', sessionLabel: '聚合会话标签', seenKey: 's1::a1' })];
-  const props = { items, seenIds: [], onSeenChange: (next) => seenCalls.push(next), open: true, onDecide: async () => true };
+  const props = { items, seenIds: [], onSeenChange: (next) => seenCalls.push(next), defaultOpen: true, onDecide: async () => true };
   renderPanel(props);
   ok(textOf(byTestId(tree, 'needs-you-row-session:s1')[0]).includes('聚合会话标签'), '聚合行优先展示 sessionLabel');
   byTestId(tree, 'needs-you-detail-toggle-session:s1')[0].props.onClick();
@@ -529,7 +572,14 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 {
   slots.length = 0;
   let retried = 0;
-  const staleTree = renderPanel({ items: [item()], stale: true, onRetry: () => { retried += 1; } });
+  const staleProps = { items: [], stale: true, onRetry: () => { retried += 1; } };
+  const folded = renderPanel(staleProps);
+  const toggle = byTestId(folded, 'needs-you-toggle')[0];
+  ok(toggle.props['aria-label'].includes('可能已过期'), '数为零时，折叠触发也显式说明陈旧');
+  eq(byTestId(folded, 'needs-you-stale-retry').length, 0, '折叠时重试不抢空间');
+  eq(byTestId(folded, 'needs-you-summary').length, 0, '没有待确认或未读时不绘制数字');
+  toggle.props.onClick();
+  const staleTree = renderPanel(staleProps);
   eq(byTestId(staleTree, 'needs-you-stale').length, 1, '陈旧 ⇒ 显示提示条');
   const retry = byTestId(staleTree, 'needs-you-stale-retry')[0];
   ok(Boolean(retry), '陈旧提示条带重试按钮');
@@ -561,7 +611,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const staleItems = [item({ id: 'a1', sessionId: 's1', createdAt: at(0) })];
   const staleProps = {
     items: staleItems,
-    open: true,
+    defaultOpen: true,
     onDecide: async () => ({ ok: false, error: '审批单 a1 已被处置（当前状态：granted）——审批结论只能有一个' }),
     onRefreshTruth: () => { refreshCalls += 1; },
   };
@@ -582,7 +632,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const netItems = [item({ id: 'a1', sessionId: 's1', createdAt: at(0) })];
   const netProps = {
     items: netItems,
-    open: true,
+    defaultOpen: true,
     onDecide: async () => ({ ok: false, error: '网络请求失败：fetch failed' }),
     onRefreshTruth: () => { refreshCalls += 1; },
   };
@@ -596,6 +646,13 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   eq(byTestId(tree, 'needs-you-row-session:s1').length, 1, '网络失败条目保留');
   ok(textOf(byTestId(tree, 'needs-you-error-session:s1')[0]).includes('网络请求失败'), '网络失败原因可见');
   eq(byTestId(tree, 'needs-you-allow-session:s1').length, 1, '仍可重试');
+}
+
+// ── 全局队列与工作区是两个独立的导航层 ──────────────────────────────────────
+{
+  const rail = readFileSync(new URL('../../local-agent/components/SessionRail.tsx', root), 'utf8');
+  const offsets = ['<RailHeader', '<NeedsYouPanel', '<RailToolbar', '<RailListBody'].map((node) => rail.indexOf(node));
+  ok(offsets.every((offset, i) => offset >= 0 && (i === 0 || offset > offsets[i - 1])), '待办在全局头部之后、工作区工具栏和会话树之前');
 }
 
 // ── 样式守卫：零裸 hex + 消费新令牌 ─────────────────────────────────────────
@@ -636,7 +693,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const css = readFileSync(new URL('../../styles/needs-you.css', root), 'utf8');
   ok(!/#[0-9a-fA-F]{3,8}\b/.test(css), 'needs-you.css 零裸 hex');
   ok(css.includes('var(--live'), '消费 --live');
-  ok(css.includes('var(--shadow-lift'), '消费 --shadow-lift');
+  ok(!/box-shadow|var(--surface-card)/.test(css), '队列不再使用独立卡片底面/阴影');
   ok(css.includes('var(--focus-ring)'), '消费 --focus-ring');
   ok(css.includes('prefers-reduced-motion'), '动效降级');
 }

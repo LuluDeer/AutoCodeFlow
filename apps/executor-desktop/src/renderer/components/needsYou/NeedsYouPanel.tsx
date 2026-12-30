@@ -1,5 +1,5 @@
 /**
- * R16：「待我处理」折叠分组面板。
+ * 「待我处理」队列入口与折叠分组。
  *
  * 交互边界：
  *  - 同一会话 / 同一员工的重复事件折成一行；2 分钟窗口内多员工事件聚为可展开爆发组；
@@ -7,7 +7,8 @@
  *  - 行内可展开审批详情，直接执行既有 allow_once / reject_once 或深链到所属会话；
  *  - 打开列表不自动已读：只有显式「标记已读 / 全部已读」才更新 seen 水位。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Inbox, TriangleAlert } from 'lucide-react';
 import '../../styles/needs-you.css';
 import { needsYouT } from './texts-needs-you';
 import {
@@ -49,8 +50,8 @@ export interface NeedsYouPanelProps {
   ) => Promise<NeedsYouDecideResult> | NeedsYouDecideResult;
   /** 深链到所属会话。 */
   onOpenSession?: (sessionId: string) => void;
-  /** 列表是否展开（缺省展开）；打开本身绝不标记已读。 */
-  open?: boolean;
+  /** 队列初始展开状态（默认收起）；打开本身绝不标记已读。 */
+  defaultOpen?: boolean;
   /** R79：聚合来源最近一次读失败 ⇒ 显示「可能已过期」，不把旧值冒充实时。 */
   stale?: boolean;
   /** R79：陈旧提示条上的「重试」（重新读取各来源）。 */
@@ -91,15 +92,19 @@ export function NeedsYouPanel({
   onSeenChange,
   onDecide,
   onOpenSession,
-  open = true,
+  defaultOpen = false,
   stale = false,
   onRetry,
   onRefreshTruth,
   className,
 }: NeedsYouPanelProps): React.JSX.Element {
+  const [open, setOpen] = useState(defaultOpen);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const contentId = useId();
   const [localSeen, setLocalSeen] = useState<string[]>(() => [...(seenIds ?? [])]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [rowStates, setRowStates] = useState<Record<string, NeedsYouRowState>>({});
+  const [decidedKeys, setDecidedKeys] = useState<ReadonlySet<string>>(() => new Set());
   /** R80-U3（D-7）：裁决被判「已失效」的条目 id —— 先从视图移除，等真值刷新对齐。 */
   const [goneIds, setGoneIds] = useState<string[]>([]);
   const effectiveSeen = seenIds ?? localSeen;
@@ -117,6 +122,20 @@ export function NeedsYouPanel({
     () => visibleItems.reduce((sum, item) => (item && unreadSet.has(item.id) ? sum + 1 : sum), 0),
     [visibleItems, unreadSet],
   );
+  // 已读不是裁决。刚提交成功、但来源还没刷新的单据也不再算等待。
+  const pendingCount = visibleItems.filter((item) =>
+    item.status === 'waiting' && !decidedKeys.has(needsYouSeenKeyOf(item)),
+  ).length;
+  const unreadLabel = needsYouT('needsYou.unread', unreadCount);
+  const pendingLabel = needsYouT('needsYou.pending', pendingCount);
+  const summaryLabel = pendingCount > 0 ? pendingLabel : unreadCount > 0 ? unreadLabel : null;
+  const queueLabel = [needsYouT('needsYou.title'), unreadLabel, pendingLabel, stale ? needsYouT('needsYou.stale') : null]
+    .filter(Boolean).join(', ');
+
+  function closeQueue(): void {
+    toggleRef.current?.focus();
+    setOpen(false);
+  }
 
   function applySeen(next: string[]): void {
     if (onSeenChange) onSeenChange(next);
@@ -161,6 +180,7 @@ export function NeedsYouPanel({
         dropStaleRow(row, target);
         return;
       }
+      if (ok) setDecidedKeys((prev) => new Set(prev).add(needsYouSeenKeyOf(target)));
       setRowStates((prev) => {
         const base = prev[row.key] ?? current;
         return {
@@ -200,15 +220,10 @@ export function NeedsYouPanel({
         data-unread={unread ? 'true' : 'false'}
       >
         <div className="wb-needs-you__main">
-          <span className="wb-needs-you__live" data-testid={`needs-you-live-${row.key}`} aria-hidden="true" data-waiting={waiting ? 'true' : 'false'} />
+          <span className="wb-needs-you__title" title={rowTitle(row)}>{rowTitle(row)}</span>
           <span className={`wb-needs-you__status wb-needs-you__status--${status}`} data-testid={`needs-you-status-${row.key}`}>
             {statusLabel(status)}
           </span>
-          <span className="wb-needs-you__title" title={rowTitle(row)}>{rowTitle(row)}</span>
-          {row.latest.employeeName ? (
-            <span className="wb-needs-you__meta">{row.latest.employeeName}</span>
-          ) : null}
-          <span className="wb-needs-you__meta">{row.latest.toolName}</span>
           {row.count > 1 ? (
             <span className="wb-needs-you__count" title={needsYouT('needsYou.folded', row.count)}>
               {row.count}
@@ -228,11 +243,16 @@ export function NeedsYouPanel({
             </button>
           </span>
         </div>
+        {row.latest.employeeName ? (
+          <div className="wb-needs-you__row-meta">
+            <span className="wb-needs-you__meta" title={row.latest.employeeName}>{row.latest.employeeName}</span>
+          </div>
+        ) : null}
         {isOpen ? (
           <div className="wb-needs-you__details" data-testid={`needs-you-details-${row.key}`}>
             <dl className="wb-needs-you__dl">
               <dt>{needsYouT('needsYou.field.tool')}</dt>
-              <dd>{row.primary.toolName || '—'}</dd>
+              <dd title={row.primary.toolName || undefined}>{row.primary.toolName || '—'}</dd>
               <dt>{needsYouT('needsYou.field.reason')}</dt>
               <dd>{row.primary.reason || '—'}</dd>
               <dt>{needsYouT('needsYou.field.preview')}</dt>
@@ -338,47 +358,78 @@ export function NeedsYouPanel({
       className={`wb-needs-you${className ? ` ${className}` : ''}`}
       data-testid="needs-you-panel"
       data-open={open ? 'true' : 'false'}
-      aria-label={needsYouT('needsYou.title')}
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeQueue();
+      }}
     >
-      <header className="wb-needs-you__header">
-        <h3 className="wb-needs-you__heading">{needsYouT('needsYou.title')}</h3>
-        <span className="wb-needs-you__unread" data-testid="needs-you-unread" title={needsYouT('needsYou.hint.readExplicit')}>
-          {needsYouT('needsYou.unread', unreadCount)}
-        </span>
-        <button
-          type="button"
-          className="wb-needs-you__btn"
-          data-testid="needs-you-mark-all-read"
-          disabled={unreadCount === 0}
-          onClick={() => markIdsRead(visibleItems.map((item) => needsYouSeenKeyOf(item)))}
-        >
-          {needsYouT('needsYou.markAllRead')}
-        </button>
-      </header>
-      {stale ? (
-        <div className="wb-needs-you__stale" role="status" data-testid="needs-you-stale">
-          <span className="wb-needs-you__stale-text">{needsYouT('needsYou.stale')}</span>
-          {onRetry ? (
-            <button
-              type="button"
-              className="wb-needs-you__btn"
-              data-testid="needs-you-stale-retry"
-              onClick={() => onRetry()}
-            >
-              {needsYouT('needsYou.staleRetry')}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {open ? (
-        groups.length === 0 ? (
-          <p className="wb-needs-you__empty" data-testid="needs-you-empty">{needsYouT('needsYou.empty')}</p>
-        ) : (
-          <ul className="wb-needs-you__list" data-testid="needs-you-list">
-            {groups.map((group) => renderGroup(group))}
-          </ul>
-        )
-      ) : null}
+      <button
+        ref={toggleRef}
+        type="button"
+        className="wb-needs-you__toggle"
+        data-testid="needs-you-toggle"
+        aria-expanded={open}
+        aria-controls={contentId}
+        aria-label={queueLabel}
+        title={queueLabel}
+        onClick={() => { if (open) closeQueue(); else setOpen(true); }}
+      >
+        <Inbox className="wb-needs-you__icon" aria-hidden="true" />
+        <span className="wb-needs-you__heading">{needsYouT('needsYou.title')}</span>
+        {stale ? <TriangleAlert className="wb-needs-you__stale-icon" aria-hidden="true" /> : null}
+        {summaryLabel ? (
+          <span
+            className="wb-needs-you__summary"
+            data-testid="needs-you-summary"
+            data-kind={pendingCount > 0 ? 'pending' : 'unread'}
+          >
+            {summaryLabel}
+          </span>
+        ) : null}
+        <ChevronRight className="wb-needs-you__chevron" aria-hidden="true" />
+      </button>
+      <div id={contentId} className="wb-needs-you__content" data-testid="needs-you-content" hidden={!open}>
+        {open ? (
+          <>
+            <div className="wb-needs-you__tools">
+              <span data-testid="needs-you-unread">{unreadLabel}</span>
+              <button
+                type="button"
+                className="wb-needs-you__btn"
+                data-testid="needs-you-mark-all-read"
+                disabled={unreadCount === 0}
+                onClick={() => markIdsRead(visibleItems.map((item) => needsYouSeenKeyOf(item)))}
+              >
+                {needsYouT('needsYou.markAllRead')}
+              </button>
+            </div>
+            {stale ? (
+              <div className="wb-needs-you__stale" role="status" data-testid="needs-you-stale">
+                <span className="wb-needs-you__stale-text">{needsYouT('needsYou.stale')}</span>
+                {onRetry ? (
+                  <button
+                    type="button"
+                    className="wb-needs-you__btn"
+                    data-testid="needs-you-stale-retry"
+                    onClick={onRetry}
+                  >
+                    {needsYouT('needsYou.staleRetry')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {groups.length > 0 ? (
+              <ul className="wb-needs-you__list" data-testid="needs-you-list">
+                {groups.map((group) => renderGroup(group))}
+              </ul>
+            ) : (
+              <p className="wb-needs-you__empty" data-testid="needs-you-empty">{needsYouT('needsYou.empty')}</p>
+            )}
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }

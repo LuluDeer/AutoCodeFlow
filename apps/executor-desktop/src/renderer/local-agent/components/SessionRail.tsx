@@ -1139,6 +1139,21 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         }
       />
 
+      {aggregatedNeedsYouItems.length > 0 || needsYouStale ? (
+        <div className="wb-rail-needs-you app-no-drag shrink-0 px-2" data-testid="wb-rail-needs-you">
+          <NeedsYouPanel
+            items={aggregatedNeedsYouItems}
+            seenIds={needsYouSeen}
+            onSeenChange={handleNeedsYouSeenChange}
+            onDecide={decideNeedsYouViaBridge}
+            onOpenSession={(id) => c.core.handleSelect(id)}
+            stale={needsYouStale}
+            onRetry={needsYouAgg.refresh}
+            onRefreshTruth={needsYouAgg.refresh}
+          />
+        </div>
+      ) : null}
+
       <RailToolbar
         searchInputRef={searchInputRef}
         query={query}
@@ -1184,20 +1199,6 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onToggleStatus={c.state.toggleStatusChip}
         locale={r16Locale()}
       />
-      {aggregatedNeedsYouItems.length > 0 || needsYouStale ? (
-        <div className="wb-rail-needs-you" data-testid="wb-rail-needs-you">
-          <NeedsYouPanel
-            items={aggregatedNeedsYouItems}
-            seenIds={needsYouSeen}
-            onSeenChange={handleNeedsYouSeenChange}
-            onDecide={decideNeedsYouViaBridge}
-            onOpenSession={(id) => c.core.handleSelect(id)}
-            stale={needsYouStale}
-            onRetry={needsYouAgg.refresh}
-            onRefreshTruth={needsYouAgg.refresh}
-          />
-        </div>
-      ) : null}
       {livePending.length > 0 ? (
         <ul className="wb-rail-pending-list" data-testid="wb-rail-pending" aria-live="polite">
           {livePending.map((pending) => (
