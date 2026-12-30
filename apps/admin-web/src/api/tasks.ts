@@ -352,6 +352,16 @@ export interface TaskExecution {
   params?: Record<string, unknown> | null;
   logs?: string;
   errorMessage?: string;
+  /** R115-C2 / migration 1790000000465: structured cancellation attribution. */
+  cancelledBy?: string | null;
+  cancelReason?:
+    | 'user_cancel'
+    | 'admin_kill'
+    | 'timeout'
+    | 'budget_exceeded'
+    | 'supervisor_cancel'
+    | null;
+  cancelReasonDetail?: string | null;
   failureReason?: string | null;
   /** 非零/非空退出码（后端终态回调入库；null=旧数据未采集） */
   exitCode?: number | null;

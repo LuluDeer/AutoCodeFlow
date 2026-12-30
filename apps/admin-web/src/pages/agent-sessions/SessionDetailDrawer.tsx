@@ -14,6 +14,7 @@ import { PlayCircleOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import StateError from '../../components/StateError';
 import AgentSessionOutcome from '../../components/AgentSessionOutcome';
+import { CancelAttribution } from '../../components/feedback/CancelAttribution';
 import AgentStepProgress from '../../components/AgentStepProgress';
 import SessionGrantsPanel from '../../components/agent/SessionGrantsPanel';
 import SessionGrantRevocationsPanel from '../../components/agent/SessionGrantRevocationsPanel';
@@ -423,6 +424,7 @@ export function SessionDetailDrawer({
                   <Text type="danger">{detail.errorMessage}</Text>
                 </Paragraph>
               )}
+            <CancelAttribution fields={detail} t={t} />
             <AgentSessionOutcome session={detail} />
             {stalledOnly && detailState === 'ready' && (
               <AgentStepProgress steps={steps} status={detail.status} executionId={validId ?? undefined} />

@@ -30,6 +30,7 @@ import PageSkeleton from '../components/PageSkeleton';
 import ArtifactsList from '../components/ArtifactsList';
 // REFACTOR-EXEC-01/02/03：信息卡 / 重试链 / 日志子系统（本页只保留编排与页级动作）
 import ExecutionInfoCard from '../components/ExecutionInfoCard';
+import { CancelAttribution } from '../components/feedback/CancelAttribution';
 import ExecutionRetryChain from '../components/ExecutionRetryChain';
 import ExecutionContextParams from '../components/ExecutionContextParams';
 import { useRetryPanelData } from '../hooks/useRetryPanelData';
@@ -425,6 +426,9 @@ export default function ExecutionDetailPage() {
           title={t('execDetail.waitingNotice')}
         />
       )}
+
+      {/* R115-C2: 结构化取消归因（谁取消 + 原因 + 详情），未知/存量字段不臆造。 */}
+      <CancelAttribution fields={data} t={t} />
 
       {/* FAILDIAG-01: 页首诊断区——失败终态一眼看到分类、原因、下一步与 AI 根因。 */}
       {showDiagnosis && (

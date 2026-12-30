@@ -46,6 +46,16 @@ export interface AgentSession {
   resultJson: Record<string, unknown> | null;
   summary: string | null;
   errorMessage: string | null;
+  /** R115-C2 / migration 1790000000465: structured cancellation attribution. */
+  cancelledBy?: string | null;
+  cancelReason?:
+    | 'user_cancel'
+    | 'admin_kill'
+    | 'timeout'
+    | 'budget_exceeded'
+    | 'supervisor_cancel'
+    | null;
+  cancelReasonDetail?: string | null;
   totalSteps: number;
   totalTokensIn: number;
   totalTokensOut: number;
