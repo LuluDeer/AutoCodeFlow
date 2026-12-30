@@ -857,9 +857,13 @@ test.describe('UX browser-real R103 dangerPopconfirm & unsaved guard', () => {
     await expect(popover, 'dangerPopconfirm 应渲染确认弹层').toBeVisible({ timeout: 10_000 });
     await expect(popover).toContainText('Confirm delete');
     await expect(popover).toContainText(`Delete user "${username}"? This cannot be undone.`);
-    // antd zoom 动画期间可能量到 0 宽；等待真实几何落定后再断言，判据不放松。
-    await expect.poll(async () => (await popover.boundingBox())?.width ?? 0, { timeout: 10_000 }).toBeGreaterThan(80);
-    const box = await popover.boundingBox();
+    // antd zoom 动画期间可能量到 0 宽；等待真实几何落定并复用同一份量测，避免二次读取再次撞上动画期，判据不放松。
+    let measuredBox: Awaited<ReturnType<typeof popover.boundingBox>> = null;
+    await expect.poll(async () => {
+      measuredBox = await popover.boundingBox();
+      return (measuredBox?.width ?? 0) > 80 ? measuredBox : null;
+    }, { timeout: 10_000 }).toBeTruthy();
+    const box = measuredBox;
     expect(box, '弹层应有非零几何（真实像素定位，非 jsdom 0 矩形）').not.toBeNull();
     const viewport = page.viewportSize();
     expect(viewport, '应能取到视口尺寸').not.toBeNull();
