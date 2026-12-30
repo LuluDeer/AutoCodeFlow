@@ -137,6 +137,26 @@ const metrics = loadTsModule(resolve(here, 'components', 'ExecutorMetrics.tsx'),
   '../../pages/status/status-helpers': { summarizeToday },
 }).default;
 
+const shellSidebar = loadTsModule(resolve(here, '..', 'components', 'shell', 'Sidebar.tsx'), {
+  react: reactStub,
+  'lucide-react': iconStub,
+  '../../ui': { ...uiStub, StatusDot },
+  '../../assets/acf-fox.png': { __esModule: true, default: 'fox.png' },
+  './ModeSwitch': { __esModule: true, default: () => null },
+  './employee-attention': { useEmployeeAttentionBadge: () => null },
+  '../../local-agent/components/ExecutorMetrics': { __esModule: true, default: 'executor-metrics-stub' },
+  '../../i18n': { createCfgTexts: () => T, resolveRendererLocale: () => 'zh' },
+  '../../shortcuts/platform': { shortcutLabel: (key) => key },
+  './nav': { SIDEBAR_WIDTH: 260, SIDEBAR_COLLAPSED_WIDTH: 60 },
+}).ShellSidebar;
+
+function metricsPropsOn(tab, collapsed, onSelect) {
+  const sidebar = shellSidebar({ tab, collapsed, onSelect, groups: [], systemNavItems: [], themeMode: 'light' });
+  const slot = walk(sidebar).find((node) => node.type === 'executor-metrics-stub');
+  assert.ok(slot, '侧栏保留执行器摘要');
+  return slot.props;
+}
+
 function fakeBridge(status = { status: 'online', running: true }) {
   const calls = { status: 0, history: 0, onStatus: 0, onHistory: 0, offStatus: 0, offHistory: 0 };
   const timers = { intervals: 0, ms: 0, tick: null, cleared: 0 };
@@ -304,6 +324,39 @@ async function main() {
     assert.equal(calls.offHistory, 1);
     assert.equal(timers.cleared, 1);
   });
+  await check('ShellSidebar：状态监控页只展示执行器摘要，展开和折叠均不抢焦点', async () => {
+    for (const collapsed of [false, true]) {
+      fakeBridge();
+      const props = metricsPropsOn('status', collapsed, () => assert.fail('不应导航'));
+      const { element, cleanup } = await renderWithEffects(metrics, props);
+      const summary = byTestId(element, 'executor-metrics')[0];
+      assert.equal(summary.type, 'div');
+      assert.equal(summary.props.role, 'group');
+      for (const prop of ['tabIndex', 'onClick', 'aria-live']) assert.equal(summary.props[prop], undefined);
+      assert.doesNotMatch(summary.props.className, /cursor-pointer|hover:/);
+      assert.equal(summary.props['aria-label'], `${T('executorMetrics.state.online')} · ${T('executorMetrics.detail', 4, 2, 1, 1)}`);
+      assert.equal(summary.props.title, summary.props['aria-label']);
+      assert.equal(byTestId(element, 'status-dot')[0].props['data-tone'], 'success');
+      assert.equal(byTestId(element, 'executor-metrics-success').length, collapsed ? 0 : 1);
+      cleanup();
+    }
+  });
+
+  await check('ShellSidebar：其他执行器分区仍可通过展开或折叠按钮返回状态监控', async () => {
+    for (const collapsed of [false, true]) {
+      fakeBridge();
+      const selected = [];
+      const props = metricsPropsOn('logs', collapsed, (tab) => selected.push(tab));
+      const { element, cleanup } = await renderWithEffects(metrics, props);
+      const button = byTestId(element, 'executor-metrics')[0];
+      assert.equal(button.type, 'button');
+      assert.equal(button.props.type, 'button');
+      button.props.onClick();
+      assert.deepEqual(selected, ['status']);
+      cleanup();
+    }
+  });
+
 
   await check('ExecutorMetrics：启动中=琥珀且脉冲，停止=灰', async () => {
     const first = fakeBridge({ status: 'pending', running: true });

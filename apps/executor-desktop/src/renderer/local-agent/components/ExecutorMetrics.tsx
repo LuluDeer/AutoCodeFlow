@@ -11,7 +11,8 @@ import { lt, type LtKey } from '../texts';
 import { summarizeToday, type TodaySummaryRecord } from '../../pages/status/status-helpers';
 
 export interface ExecutorMetricsProps {
-  onOpenExecutor(): void;
+  /** 不提供跳转时只显示摘要（已在状态监控）。 */
+  onOpenExecutor?: () => void;
   /** 折叠后的图标轨只保留状态颜色点，不再把整条读数挤成一团。 */
   collapsed?: boolean;
 }
@@ -134,31 +135,39 @@ export default function ExecutorMetrics({ onOpenExecutor, collapsed = false }: E
     ? lt('executorMetrics.detail', summary.total, summary.success, summary.failed, summary.running)
     : lt(bridgeMissing ? 'executorMetrics.bridgeMissing' : 'executorMetrics.unavailable')}`;
   const dash = '—';
+  const Container = onOpenExecutor ? 'button' : 'div';
+  const containerProps = onOpenExecutor
+    ? { type: 'button' as const, onClick: onOpenExecutor }
+    : { role: 'group' as const };
 
   if (collapsed) {
     return (
-      <button
-        type="button"
+      <Container
+        {...containerProps}
         aria-label={detail}
         title={detail}
         data-testid="executor-metrics"
         data-collapsed="true"
-        onClick={onOpenExecutor}
-        className="app-no-drag inline-flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-menu-hover cursor-pointer"
+        className={cn(
+          'app-no-drag inline-flex size-8 items-center justify-center rounded-lg',
+          onOpenExecutor && 'transition-colors hover:bg-menu-hover cursor-pointer',
+        )}
       >
         <StatusDot tone={STATE_TONE[state]} pulse={state === 'starting'} className="size-2 shrink-0" />
-      </button>
+      </Container>
     );
   }
 
   return (
-    <button
-      type="button"
+    <Container
+      {...containerProps}
       aria-label={detail}
       title={detail}
       data-testid="executor-metrics"
-      onClick={onOpenExecutor}
-      className="app-no-drag inline-flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-border-subtle/80 bg-card/70 px-2 text-ui-xs text-fg-primary transition-colors hover:bg-menu-hover/70 cursor-pointer"
+      className={cn(
+        'app-no-drag inline-flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-border-subtle/80 bg-card/70 px-2 text-ui-xs text-fg-primary',
+        onOpenExecutor && 'transition-colors hover:bg-menu-hover/70 cursor-pointer',
+      )}
     >
       <span className="flex min-w-0 items-center gap-1.5">
         <StatusDot tone={STATE_TONE[state]} pulse={state === 'starting'} className="size-1.5 shrink-0" />
@@ -173,6 +182,6 @@ export default function ExecutorMetrics({ onOpenExecutor, collapsed = false }: E
         <Metric testId="executor-metrics-running" label={lt('executorMetrics.metric.running')}
           value={summary ? String(summary.running) : dash} className="bg-warning-soft text-warning" />
       </span>
-    </button>
+    </Container>
   );
 }

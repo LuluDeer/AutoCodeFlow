@@ -257,8 +257,8 @@ export function ShellSidebar({
           collapsed ? 'items-center px-1.5 py-2' : 'px-2 py-2',
         )}
       >
-        {/* 与工作台一致的「执行器状态 + 数值胶囊」，点击回到状态监控 */}
-        <ExecutorMetrics collapsed={collapsed} onOpenExecutor={() => onSelect('status')} />
+        {/* 已在状态监控时仅展示摘要；其他分区可从这里返回。 */}
+        <ExecutorMetrics collapsed={collapsed} onOpenExecutor={tab === 'status' ? undefined : () => onSelect('status')} />
 
         <div
           className={cn(
