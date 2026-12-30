@@ -567,6 +567,117 @@ test.describe('UX browser-real R101 workbench restore state', () => {
 });
 
 /**
+ * R116-D2：真栈级别 4 验证结构化取消归因（迁移 1790000000465 + R115-C2 UI）。
+ * 真 PG + 真 admin-api dist + 真 Chromium：真实 kill 写面落 cancelled_by/cancel_reason，
+ * 详情页展示「谁取消 + 原因」且未取消/null 行不臆造归因。
+ */
+test.describe('UX browser-real R116 structured cancellation attribution', () => {
+  test('真后端 kill 落真实取消人/原因并在详情展示，null 行不臆造归因', async ({ page }) => {
+    const suffix = `${Date.now()}`;
+    const killedTaskName = `ux_e2e_r116_kill_${suffix}`;
+    const intactTaskName = `ux_e2e_r116_intact_${suffix}`;
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const pageErrors: string[] = [];
+    const apiFailures: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+    page.on('response', (res) => {
+      const p = pathnameOf(res.url());
+      if (p.startsWith('/api/') && res.status() >= 400) {
+        apiFailures.push(`${res.request().method()} ${p} -> ${res.status()}`);
+      }
+    });
+
+    const createTask = async (name: string): Promise<string> => {
+      const res = await page.request.post('/api/tasks', {
+        headers,
+        data: { name, triggerType: 'manual', status: 'paused' },
+      });
+      expect(res.status(), `创建任务失败: ${await res.text()}`).toBeLessThan(400);
+      const body = (await res.json()) as { id?: string; data?: { id?: string } };
+      const id = body.id ?? body.data?.id;
+      expect(id, '创建响应应含任务 id').toBeTruthy();
+      return id!;
+    };
+    const triggerTask = async (taskId: string): Promise<string> => {
+      const res = await page.request.post(`/api/tasks/${taskId}/trigger`, {
+        headers,
+        data: {},
+      });
+      expect(res.status(), `触发任务失败: ${await res.text()}`).toBeLessThan(400);
+      const body = (await res.json()) as {
+        executionId?: string;
+        id?: string;
+        execution?: { id?: string };
+        data?: { executionId?: string; id?: string; execution?: { id?: string } };
+      };
+      const execId = body.executionId ?? body.id ?? body.execution?.id
+        ?? body.data?.executionId ?? body.data?.id ?? body.data?.execution?.id;
+      expect(execId, '触发响应应含执行 id').toBeTruthy();
+      return execId!;
+    };
+
+    const killedTaskId = await createTask(killedTaskName);
+    const killedExecId = await triggerTask(killedTaskId);
+
+    const killRes = await page.request.post(
+      `/api/tasks/${killedTaskId}/executions/${killedExecId}/kill`,
+      { headers },
+    );
+    expect(killRes.status(), `kill 失败: ${await killRes.text()}`).toBeLessThan(400);
+    const killBody = (await killRes.json()) as {
+      success?: boolean;
+      cancelledBy?: string | null;
+      cancelReason?: string | null;
+      data?: { cancelledBy?: string | null; cancelReason?: string | null };
+    };
+    expect(killBody.cancelledBy ?? killBody.data?.cancelledBy, 'kill 响应应含真实取消人').toBe(USERNAME);
+    expect(killBody.cancelReason ?? killBody.data?.cancelReason, 'kill 响应应为 admin_kill').toBe('admin_kill');
+
+    const detailRes = await page.request.get(
+      `/api/tasks/${killedTaskId}/executions/${killedExecId}`,
+      { headers },
+    );
+    expect(detailRes.status(), '执行详情接口应成功').toBeLessThan(400);
+    const detailBody = (await detailRes.json()) as {
+      cancelledBy?: string | null;
+      cancelReason?: string | null;
+      data?: { cancelledBy?: string | null; cancelReason?: string | null };
+    };
+    expect(detailBody.cancelledBy ?? detailBody.data?.cancelledBy, '库中应持久化真实取消人').toBe(USERNAME);
+    expect(detailBody.cancelReason ?? detailBody.data?.cancelReason, '库中应持久化 admin_kill').toBe('admin_kill');
+
+    await page.goto(`/tasks/${killedTaskId}/executions/${killedExecId}`);
+    const attribution = page.getByTestId('cancel-attribution');
+    await expect(attribution, '详情页应展示结构化取消归因').toBeVisible({ timeout: 20_000 });
+    await expect(attribution).toHaveAttribute('data-cancel-reason', 'admin_kill');
+    await expect(attribution).toContainText('Cancellation attribution');
+    await expect(attribution).toContainText('Admin kill');
+    await expect(attribution).toContainText(`Cancelled by: ${USERNAME}`);
+    await expect(attribution, 'kill 未写 detail 时不得臆造详情').not.toContainText('Reason detail:');
+
+    const intactTaskId = await createTask(intactTaskName);
+    const intactExecId = await triggerTask(intactTaskId);
+    await page.goto(`/tasks/${intactTaskId}/executions/${intactExecId}`);
+    await expect(page.getByTestId('execution-detail-tabs'), '未取消执行详情应加载').toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('cancel-attribution'), 'null 取消归因不应渲染').toHaveCount(0);
+
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
+  });
+});
+
+/**
  * R103-Q4：真栈覆盖 R102-P3 dangerPopconfirm 与 R102-P2 未保存草稿护栏（级别 4）。
  * ① 用户管理页删除用户：真实像素定位的 dangerPopconfirm 弹层在视口内、danger 按钮可点；
  *    取消不删（API 复核）；确认后 DELETE 真落库并从列表消失。
@@ -764,4 +875,3 @@ test.describe('UX browser-real R103 dangerPopconfirm & unsaved guard', () => {
     expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
   });
 });
-
