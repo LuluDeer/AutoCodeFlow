@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 77 验收与对照：ui-audit 三口径全绿 / 通知保留期接线 / 审批交互对照 / 真浏览器 e2e 跑通）
+
+- **编排**：R90 收口后 lead 立 Round 91（E1–E4 四路并行：验收回归 + C4 遗留 + 参考库对照 + 真浏览器尝试）；lead 自跑 admin-web tsc、vitest、lint:i18n、size-caps 后分 2 个提交（5862e381c E2 · b77cd789b E4）。
+- **E1 ui-audit 三口径全量回归**：默认 204 例 0 err / 0 warn（与基线一致，compare-audits Δ全 0）；`LOCALE=en DATA=stress NARROW=1` 104 例 0 err / 0 warn（基线 8 warn → 更好）；`EXTENDED=1 INTERACTIONS=1` 458 例 0 err / 0 warn（基线 6 warn → 更好）；`ui-audit-selftest` 25/25；新增 err/warn 0 → 无源码改动、未改 probe 阈值；baseline 重签（204 / err0 / warn0 / info 344）。narrow 的 consoleError 2 = fixtures stress 对 GET /mcp-servers 刻意 500（已判定设计如此）。
+- **E2 通知保留期接运行路径**：`selectRenderableItems` 加第 4 参 `now = Date.now()`，内部先 `pruneNotifications(entries, now)` 再 `canRenderEntry`（NotificationBell 的 visibleListState 已调用 → 生产路径生效：7 天内全留、更早只留最新 100 条已读、源不可读不画）；`notification-bell.test.tsx` 夹具 `createdAt` 由固定 2026-12-10 改 `new Date(Date.now()-3600_000)`（不削弱规则）；红 3 failed/19 passed → 绿 2 files/23 passed；回归 14 files/128 passed。
+- **E3 参考库对照（权限 / 审批 / 破坏性确认交互）**：`opensource/notes/r91-approval-ux-patterns.md`（91 行 / 25 条范式 / 8 主题 / 8 条切片候选）。A 级范式：R13 行内审批键盘 Enter 批准 Esc 拒绝 + 已撤销/被替换请求禁答单锁 + 默认未勾选「记住我的选择」；R6 `summarizeApprovalScope` 一句人话范围 + 限长；R6 allow-always 只认精确命令指纹 `=command:<sha256 前 16>`；R16 唯一 `confirmDanger` 入口（我方 693 处 Modal.confirm/Popconfirm 无统一 helper）；R16「不再询问」偏好；R16 撤销 toast 8s + 一次撤销锁 + 找回入口；R16 回滚幂等。
+- **E4 真浏览器 e2e（Playwright 离线套件：真 Chromium + 真实构建产物）**：`playwright.smoke.config.ts`（navigation+pages）9 passed 31.6s EXIT 0；`playwright.agent.config.ts` agent-session-journey 首跑 9 passed/1 failed（既有夹具漂移：USER 角色 GET /api/executors/mine 无离线响应）→ `e2e/agent-session-journey.spec.ts` 补 `case '/api/executors/mine': return reply(route, [])`（+2 行）→ 复跑 10 passed 1.3m EXIT 0。
+- **lead 复核**：admin-web tsc 0；vitest（notification-center + notification-bell）5 files / 33 passed；`npm run lint:i18n` EXIT 0；`check-size-caps` 非豁免 0；leak-check 0 命中。
+- **未覆盖 / 后续**：未独跑 `SCROLL_SWEEP=1`；真后端 playwright（`playwright.ux-real.config.ts` 需起 admin-api 3107 + `autoflow_ux_e2e` 库）未跑；其余 20+ playwright 配置未跑；size-caps 941 条 ALLOW 存量。**Round 92 已派发**：F1 confirmDanger 统一入口、F2 行内审批键盘与 m:ss 倒计时、F3 summarizeApprovalScope + allow-always 精确指纹、F4 撤销 toast 8s + 倒计时 + 回滚目标版本（范式源 `opensource/notes/r91-approval-ux-patterns.md`）。
 ## 本次交接（2026-12-30 · Wave 76 工作台信息架构续：启动预取 / 搜索快捷筛选 / fresh-keep / 主题预览卡）
 
 - **编排**：R89 收口后 lead 立 Round 90（D1–D4 四路并行，范式来源 `opensource/notes/r88-workbench-ia-patterns.md`）；lead 自跑 admin-web tsc、vitest 8 files/78 passed + 扩面 41 files/337 passed、lint:i18n、size-caps 后分 4 个提交（558d92077 / 1c5f3832c / 5b6a31600 / 40754f769）。
