@@ -88,8 +88,10 @@ import {
   applyEntryBudget,
   computeSections,
   GROUP_ORDER,
+  IDLE_RESULTS,
   WORKSPACE_ENTITY_KINDS,
 } from './palette-sections';
+import { resolvePaletteInput } from './command-palette-mode';
 import {
   getWorkspacePaletteLabels,
   PALETTE_GROUP_ICON,
@@ -336,7 +338,10 @@ export default function CommandPalette({
   const workspaceLabels = useMemo(() => getWorkspacePaletteLabels(i18n.language, t), [i18n.language, t]);
   const sessionTitlesRef = useRef<Promise<Map<string, string>> | null>(null);
   const [keyword, setKeyword] = useState('');
-  const debouncedKeyword = useDebounce(keyword, DEBOUNCE_MS);
+  // R89-C1：`>` 前缀 = 命令模式（只筛命令、不跑实体搜索）；其余 = 搜索模式（与既有完全一致）。
+  const paletteInput = useMemo(() => resolvePaletteInput(keyword), [keyword]);
+  const isCommandMode = paletteInput.mode === 'command';
+  const debouncedKeyword = useDebounce(isCommandMode ? '' : keyword, DEBOUNCE_MS);
   const [recentEntries, setRecentEntries] = useState<PaletteRecentEntry[]>(() =>
     readRecentVisits(user?.id, isAdmin),
   );
@@ -368,7 +373,7 @@ export default function CommandPalette({
     [focusSearch],
   );
 
-  const isFacetedQuery = hasFacetToken(debouncedKeyword);
+  const isFacetedQuery = !isCommandMode && hasFacetToken(debouncedKeyword);
   const faceted = useFacetedPaletteSearch(debouncedKeyword, retryToken, open);
   const { results, totals, resetEntitySearch } = usePaletteEntitySearch({
     debouncedKeyword,
@@ -418,7 +423,9 @@ export default function CommandPalette({
   /** 手动重试：只重跑当前关键词的四路请求，不清空输入。 */
   const retrySearch = useCallback(() => setRetryToken((n) => n + 1), []);
 
-  const kwLower = debouncedKeyword.trim().toLowerCase();
+  const kwLower = isCommandMode
+    ? paletteInput.query.trim().toLowerCase()
+    : debouncedKeyword.trim().toLowerCase();
   const facetedKeywords = useMemo(
     () => faceted.parsedFacets?.keywords?.trim() || extractFacetKeywords(keyword),
     [faceted.parsedFacets?.keywords, keyword],
@@ -432,6 +439,14 @@ export default function CommandPalette({
     () => getStaticActions(t, isAdmin).filter((a) => !a.adminOnly || isAdmin),
     [isAdmin, t],
   );
+
+  // R89-C1 命令模式：按命令词筛选静态动作（操作分组平时不参与关键词过滤，命令模式要筛）。
+  const commandActions = useMemo(() => {
+    if (!isCommandMode) return visibleActions;
+    const q = paletteInput.query.trim().toLowerCase();
+    if (!q) return visibleActions;
+    return visibleActions.filter((a) => (a.title + ' ' + a.description).toLowerCase().includes(q));
+  }, [isCommandMode, paletteInput.query, visibleActions]);
 
   // P1-6：静态页面导航——角色过滤后始终出现在「管理页面」分组；
   // 有关键词时再按标题/描述客户端包含匹配收窄，零输入时列出全部可达页面。
@@ -456,13 +471,27 @@ export default function CommandPalette({
   const sections = useMemo<Section[]>(
     () =>
       applyEntryBudget(
-        computeSections({ results, kwLower, visibleActions, pageNavActions, workspaceLabels }),
+        computeSections({
+          results: isCommandMode ? IDLE_RESULTS : results,
+          kwLower,
+          visibleActions: isCommandMode ? commandActions : visibleActions,
+          pageNavActions: isCommandMode ? [] : pageNavActions,
+          workspaceLabels,
+        }),
       ),
-    [results, kwLower, visibleActions, pageNavActions, workspaceLabels],
+    [
+      results,
+      kwLower,
+      visibleActions,
+      pageNavActions,
+      workspaceLabels,
+      isCommandMode,
+      commandActions,
+    ],
   );
 
   const highlightQuery = keyword.trim();
-  const showRecentSection = !kwLower && recentEntries.length > 0;
+  const showRecentSection = !isCommandMode && !kwLower && recentEntries.length > 0;
 
   /** 高频工作区命令：主题 / 侧边栏 / 语言 / 快捷键速查 / 新建工作台会话。 */
   const workspaceCommands = useMemo<WorkspaceCommand[]>(
@@ -505,9 +534,9 @@ export default function CommandPalette({
         facetedOk: faceted.status === 'ok',
         facetedItems: faceted.items,
         sections,
-        results,
+        results: isCommandMode ? IDLE_RESULTS : results,
         showRecentSection,
-        recentEntries,
+        recentEntries: isCommandMode ? [] : recentEntries,
         filteredWorkspaceCommands,
       }),
     [
@@ -519,12 +548,13 @@ export default function CommandPalette({
       showRecentSection,
       recentEntries,
       filteredWorkspaceCommands,
+      isCommandMode,
     ],
   );
 
   const { flatItems, groupStarts } = useMemo(
-    () => flattenPaletteRenderBlocks(renderBlocks, results),
-    [renderBlocks, results],
+    () => flattenPaletteRenderBlocks(renderBlocks, isCommandMode ? IDLE_RESULTS : results),
+    [renderBlocks, results, isCommandMode],
   );
 
   const safeActiveIndex = flatItems.length > 0 ? Math.min(activeIndex, flatItems.length - 1) : 0;
@@ -977,6 +1007,8 @@ export default function CommandPalette({
   );
   const hasEntityResults = sections.some((s) => !STATIC_KINDS.has(s.kind) && s.items.length > 0);
   const showGlobalEmpty = !isFacetedQuery && allSettled && !hasError && !hasEntityResults && Boolean(kwLower);
+  // R89-C1 命令模式空态：命令词没有命中任何命令（实体搜索不参与命令模式）。
+  const showCommandEmpty = isCommandMode && flatItems.length === 0;
 
   return (
     <Modal
@@ -1011,8 +1043,14 @@ export default function CommandPalette({
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           onKeyDown={onInputKeyDown}
-          placeholder={t('palette.placeholder')}
-          prefix={<SearchOutlined style={{ color: token.colorTextTertiary }} />}
+          placeholder={t(isCommandMode ? 'palette.placeholderCommand' : 'palette.placeholder')}
+          prefix={
+            isCommandMode ? (
+              <ThunderboltOutlined style={{ color: token.colorPrimary }} />
+            ) : (
+              <SearchOutlined style={{ color: token.colorTextTertiary }} />
+            )
+          }
           allowClear
           aria-label={t('palette.aria.search')}
           role="combobox"
@@ -1115,11 +1153,20 @@ export default function CommandPalette({
               {t('palette.noResults')}
             </Text>
           )}
+          {showCommandEmpty && (
+            <Text
+              role="status"
+              type="secondary"
+              style={{ display: 'block', textAlign: 'center', padding: '16px 0', fontSize: 13 }}
+            >
+              {t('palette.commandEmpty')}
+            </Text>
+          )}
         </div>
         {isWide && (
           <PalettePreviewPane
             entry={activePreview}
-            query={isFacetedQuery ? facetedKeywords : highlightQuery}
+            query={isFacetedQuery ? facetedKeywords : isCommandMode ? paletteInput.query.trim() : highlightQuery}
           />
         )}
       </div>

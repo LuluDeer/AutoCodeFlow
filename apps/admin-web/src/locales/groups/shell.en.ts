@@ -364,6 +364,9 @@ export default {
   'palette.paused': 'Paused',
   'palette.placeholder':
     'Search pages, tasks, runs, executors, applications, or type a command…',
+  'palette.placeholderCommand':
+    'Type a command (actions & workspace commands) — delete > to search…',
+  'palette.commandEmpty': 'No matching commands',
   'palette.resumed': 'Resumed',
   'palette.retry': 'Retry',
   'palette.facetDegraded.reasonTimeout': 'Query timed out',

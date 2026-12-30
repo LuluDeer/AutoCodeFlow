@@ -344,6 +344,8 @@ export default {
   'palette.pageNav.workbenchDesc': '自然语言工作台（描述需求、预览方案）',
   'palette.paused': '已暂停',
   'palette.placeholder': '搜索页面、任务、执行记录、执行器、应用，或输入指令…',
+  'palette.placeholderCommand': '输入命令（操作与工作区命令），删掉 > 回到搜索…',
+  'palette.commandEmpty': '没有匹配的命令',
   'palette.resumed': '已恢复',
   'palette.retry': '重试',
   'palette.facetDegraded.reasonTimeout': '查询超时',
