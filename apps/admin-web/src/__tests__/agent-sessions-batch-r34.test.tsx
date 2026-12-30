@@ -624,10 +624,12 @@ describe('R34-C2 可选性与选择', () => {
     fireEvent.click(confirmBtn); // 同拍重复点击：同步 ref 闸兜住
 
     await waitFor(() => expect(agentApi.cancelSession).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect((screen.getByTestId('session-batch-cancel') as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByTestId('session-batch-cancel').className).toContain('ant-btn-loading');
-    expect(rowCheckbox('s-a').disabled).toBe(true);
-    expect(rowCheckbox('s-b').disabled).toBe(true);
+    await waitFor(() => {
+      expect((screen.getByTestId('session-batch-cancel') as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId('session-batch-cancel').className).toContain('ant-btn-loading');
+      expect(rowCheckbox('s-a').disabled).toBe(true);
+      expect(rowCheckbox('s-b').disabled).toBe(true);
+    });
 
     fireEvent.click(screen.getByTestId('session-batch-cancel'));
     fireEvent.click(screen.getByTestId('session-batch-select-all'));
