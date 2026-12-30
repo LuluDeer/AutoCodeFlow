@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R92 / Wave 78 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R93 / Wave 79 收口 · 交接版 · ≤50 行）
 
-**基线**：25692ba2e（develop）· 代码工作树干净（未提交的 docs 即本台账）· 未 push · R79–R92 累计约 67 个提交（自 df5772ebd 起）。
+**基线**：56b6865a9（develop）· 代码工作树干净（未提交的 3 个 docs 即本台账）· 未 push · R79–R93 累计约 70 个提交（自 df5772ebd 起）。
 
-## Round 79–91（已提交，摘要）
+## Round 79–92（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -16,27 +16,26 @@
 - R89 Wave 75：命令面板 `>` 模式 · 快捷键速查键位搜索 · 页签三档+持久化契约 · 通知中心单一事实源。
 - R90 Wave 76：启动预取 bootstrap · 搜索快捷筛选+分组上限常量 · fresh/keep 5s+快捷打开上下文 · 主题预览卡+侧栏固定纯函数。
 - R91 Wave 77：ui-audit 三口径全绿（0 err 0 warn，baseline 重签 204/0/0）· 通知保留期接运行路径 · 审批交互参考库对照 · Playwright 离线套件 10 passed。
+- R92 Wave 78：confirmDanger 统一入口 · 行内审批键盘+禁答单锁+m:ss 倒计时 · summarizeApprovalScope+精确指纹 spec · 撤销 toast 8s+找回入口。
 
-## Round 92（Wave 78，已提交）
+## Round 93（Wave 79，已提交 + G4 证据）
 | 片 | 改了什么 | 证据 |
 |---|---|---|
-| F1 | confirmDanger 统一入口（Promise<boolean> 单次 settle、默认 danger=true、不用 window.confirm）；迁入 RuleManagement / UserManagementPage / settings/index 三处；EmployeeGrantsPanel 因既有测试语义冲突未迁 | confirm-danger.test.tsx 6 例；扩面 32 files/348 passed |
-| F2 | 行内审批键盘 Enter 批准 / Esc 拒绝（输入控件不抢键）+ canAnswerApproval 单锁 + 记住选择默认未勾选 + ApprovalUrgencyBadge m:ss 倒计时（过期未知 null） | approval-keyboard-r92.test.tsx 22 例；回归 22 files/169 passed |
-| F3 | summarizeApprovalScope（缺省→null、超 120→null）+ 审批「范围」列；admin-api 本会话同参免审核对已是精确指纹 → 只加 spec 钉死 | approval-scope-summary 10 例；agent-session-grant-fingerprint 5 例 |
-| F4 | 撤销 toast 8s + 2px 倒计时 hover/focus 暂停 + findAgain 找回入口；回滚弹窗版本已显示未改 | ux-density-undo-toast 21 例；回归 19 files/154 passed |
-
+| G1 | 桌面 approvalRules 精确参数指纹 sha256(tool+归一化 detail)[:16]；旧 tool 名规则读取即丢弃；审批单增 ruleFingerprint | 两条 mutation 反证；main/renderer tsc 0、test:main 0 |
+| G2 | change-ledger RollbackModal 显示目标版本 + 单飞锁；后端回滚本已幂等只补 3 测试 | web 2 files/12 passed；api 3 suites/55 passed |
+| G3 | GrantScope 三档 + reach 清单接入 EmployeeGrantsPanel；不再询问偏好（未知按问、完整快照才给选项） | 新测 26 例；回归 5 files/55 passed |
+| G4 | 真后端 Playwright 跑通（真 Chromium + 真 admin-api dist + 真 PG/Redis） | playwright.ux-real.config.ts 1 passed 10.8s（级别 4） |
 ## 验收（lead 自跑）
-- admin-web tsc 0；vitest 4 files/59 passed；lint:i18n EXIT 0（静态键 9547 ↔ zh/en 12013）；admin-api tsc 0；jest 1 suite/5 passed；size-caps 非豁免 0。
-- 提交：4cb12db66（F1）· d89f86048（F2+F3）· 25692ba2e（F4）。PLAN-CLAIMS 184006B → 压缩 0093/0089 并归档原文 → 加 Wave 78 后 183160B。
-
+- admin-web tsc 0；vitest change-ledger/employee-grants-panel/confirm-danger 4 files/40 + G3 新测 2 files/26；lint:i18n EXIT 0（静态键 9553 ↔ zh/en 12019）；admin-api tsc 0 + jest change-ledger 3 suites/55；desktop main tsc 0、typecheck:renderer 0、test:main 0；check-size-caps 非豁免 0；leak-check 0。
+- 提交：fc1364d00（G1）· 585bbd6a3（G2）· 56b6865a9（G3）；G4 仅 artifacts 证据。PLAN-CLAIMS 183160B → 加 Wave 79 后 184118B（余 202B）。
 ## 未结项（如实）
-- 未跑真浏览器/ui-audit（新「范围」列宽 200 未实测）；~690 处 Modal.confirm 未迁；EmployeeGrantsPanel 未迁；approval-center ApprovalItem 无 scope 未接；change-ledger RollbackModal 不显示版本；desktop approvalRules 按 tool 名（→ G1）；size-caps 941 条 ALLOW 存量；真后端 playwright 未跑。
-
-## 下轮第一步（Round 93 · 已派发）
-1. G1 桌面 approvalRules 精确参数指纹（runner.ts:983-990 / session-store.ts:507）
-2. G2 回滚幂等 + change-ledger RollbackModal 显示目标版本
-3. G3 权限 GrantScope + reach 可触达列表 + 「不再询问」偏好
-4. G4 真后端 Playwright 尝试（playwright.ux-real.config.ts）
+- **真栈 e2e 前置必须先 `npm run build`**：旧 `apps/admin-api/dist` 会造成 404/42P01 假失败（G4 实测）；尚未写进脚本/文档。
+- G1 写域外 `renderer/dev-mock/local-agent-channels.ts` 与 `approval-scope.selftest.mjs` 仍按 tool 名写规则；G3 两处未接线（PermissionGrantCard / confirmDanger preferenceKey）；~690 处 Modal.confirm 未迁；size-caps 941 条 ALLOW 存量；其余 20+ real-stack playwright 配置与真 Electron 未跑。
+## 下轮第一步（Round 94 · 已派发）
+1. H1 桌面 dev-mock 与 approval-scope.selftest 同步精确指纹。
+2. H2 真栈 e2e 前置 `npm run build` 保障（脚本/文档显式提示）。
+3. H3 G3 两处未接线收口（PermissionGrantCard / confirmDanger preferenceKey）。
+4. H4 工具风险三档（auto/session/confirm，R11 范式）。
 
 ## 方法学
 - 569 中文测试标题会被 i18n-scan 判「新增硬编码中文」——测试标题一律英文。
@@ -46,3 +45,5 @@
 - 573 PLAN-CLAIMS 180KB 预算下每次加行前先量余量；压缩历史行必须把原文逐字归档到 archive。
 - 574 证伪式验证（还原到 HEAD 跑红 / mutation 后还原）是多数子代理拿红证据的实际手法；「已实现未接线」的测试必须在实现前就红。
 - 575 既有测试若用「同一次 confirm 先 onCancel 再 onOk」的假语义，迁移到单次 settle 的真实 helper 前先回退该文件、别改测试语义。
+- 576 真栈 e2e 前先重建 `apps/admin-api/dist` 并跑新迁移：dist 陈旧会造成 404（缺新模块）或 42P01（旧 migration-lock-cli）假失败。
+- 577 权限规则从宽匹配收紧到精确指纹时，旧宽规则必须「读取即丢弃」，不得补默认指纹静默放大权限。
