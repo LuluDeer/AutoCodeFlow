@@ -88,6 +88,8 @@ import { AddExecutionDispatchOverride1790000000374 } from "../src/migrations/179
 import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
 import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
 import { CreateApprovalCosignDecisions1790000000327 } from "../src/migrations/1790000000327-CreateApprovalCosignDecisions";
+import { AddStructuredCancellationFields1790000000465 } from "../src/migrations/1790000000465-AddStructuredCancellationFields";
+import { AddAgentApprovalModifiedArgs1790000000454 } from "../src/migrations/1790000000454-AddAgentApprovalModifiedArgs";
 
 jest.setTimeout(180_000);
 
@@ -161,6 +163,8 @@ const migrations = [
   new AddAgentSessionTitleMeta1790000000347(),
   new CreateApprovalCosignDecisions1790000000327(),
   new AddAgentSessionReviewDedup1790000000206(),
+  new AddAgentApprovalModifiedArgs1790000000454(),
+  new AddStructuredCancellationFields1790000000465(),
 ];
 
 let admin: DataSource;

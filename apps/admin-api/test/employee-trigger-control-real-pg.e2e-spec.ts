@@ -127,6 +127,7 @@ import { AddMemoryVitality1790000000341 } from "../src/migrations/1790000000341-
 import { AddAgentSessionAssignedToUser1790000000376 } from "../src/migrations/1790000000376-AddAgentSessionAssignedToUser";
 import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
 import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
+import { AddStructuredCancellationFields1790000000465 } from "../src/migrations/1790000000465-AddStructuredCancellationFields";
 
 jest.setTimeout(180_000);
 
@@ -261,6 +262,7 @@ beforeAll(async () => {
     new AddSubagentTimeoutAt1790000000337(),
     new AddAgentSessionTitleMeta1790000000347(),
     new AddAgentSessionReviewDedup1790000000206(),
+    new AddStructuredCancellationFields1790000000465(),
   ]) {
     await migration.up(h.qr);
   }

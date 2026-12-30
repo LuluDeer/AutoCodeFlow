@@ -76,6 +76,7 @@ import { AddTaskExecutionsClaimAck1790000000367 } from "../src/migrations/179000
 import { AddExecutionDispatchOverride1790000000374 } from "../src/migrations/1790000000374-AddExecutionDispatchOverride";
 import { AddSubagentTimeoutAt1790000000337 } from "../src/migrations/1790000000337-AddSubagentTimeoutAt";
 import { AddAgentSessionTitleMeta1790000000347 } from "../src/migrations/1790000000347-AddAgentSessionTitleMeta";
+import { AddStructuredCancellationFields1790000000465 } from "../src/migrations/1790000000465-AddStructuredCancellationFields";
 
 jest.setTimeout(180_000);
 
@@ -142,6 +143,7 @@ const migrations = [
   new AddSubagentTimeoutAt1790000000337(),
   new AddAgentSessionTitleMeta1790000000347(),
   new AddAgentSessionReviewDedup1790000000206(),
+  new AddStructuredCancellationFields1790000000465(),
 ];
 
 let admin: DataSource;

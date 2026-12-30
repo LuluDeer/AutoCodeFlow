@@ -57,9 +57,11 @@
  *     断言**有索引服务 + Index Cond 落在 executorId 上**（不钉死 Bitmap/Index
  *     节点类型），第一臂只保留"有界 + 谓词内联 + Limit"三条恒真断言；若统计
  *     信息让第二臂退回 Seq Scan，断言会红——这是索引退化信号，不是 flaky。
- *   · **单臂（fail-closed，未绑定任何设备）**：只剩 `NOT EXISTS`，planner 选
- *     `Nested Loop + Index Only Scan idx_app_deployments_applicationId*`（每应用一次
- *     索引探针）⇒ 这一形态仍断言"零 Seq Scan"。
+ *   · **无绑定设备（fail-closed）**：只剩 `NOT EXISTS`（带 user.id 时 ADR-013 还会
+ *     追加 `application_shares` 臂）。planner 在「Nested Loop + 每应用一次索引探针」
+ *     与「NOT EXISTS 做一次 hashed subplan 全表扫」之间随统计信息漂移 ⇒ 自然计划
+ *     只断言恒真三条（Limit / 可见性在库内 / 部署表访问有界），索引可用性在
+ *     `enable_seqscan=off` 下断言（与 ①-3 同口径）。
  *
  * ## 反证（没有反证的 EXPLAIN 断言等于没断言）
  *
@@ -800,7 +802,7 @@ describe("R1：/applications 非管理员列表可见性下推（计划 + 对拍
     ).not.toThrow();
   });
 
-  it("①-4 fail-closed 单臂（未绑定设备）：部署表零 Seq Scan + Limit", async () => {
+  it("①-4 fail-closed 无绑定设备：部署表访问有界 + Limit（自然计划），索引可用（seqscan-off）", async () => {
     const { result, statements } = await captureQueries(() =>
       makeApplicationService([]).findAll(undefined, {
         id: 1,
@@ -810,12 +812,19 @@ describe("R1：/applications 非管理员列表可见性下推（计划 + 对拍
     const plan = await explain(statements[0].sql, statements[0].params);
     console.log(`[R1] plan(单臂/自然):\n${renderPlan(plan)}`);
 
-    // 只有 NOT EXISTS 一条臂时 planner 选 Nested Loop + 每应用一次索引探针。
-    expect(() => assertNoSeqScan(plan, "app_deployments")).not.toThrow();
+    // 第一臂 NOT EXISTS 可能被 planner 收成一次 hashed subplan 全表扫（随统计信息
+    // 漂移），故自然计划只钉恒真三条；索引可用性用 seqscan-off 单独证明。
     expect(() => assertPlanIsBounded(plan)).not.toThrow();
+    expect(() => assertVisibilityEvaluatedInDb(plan)).not.toThrow();
+    expect(() =>
+      assertDeploymentAccessBounded(plan, deploymentRows),
+    ).not.toThrow();
+    const indexPlan = await explain(statements[0].sql, statements[0].params, {
+      seqscanOff: true,
+    });
     expect(() =>
       assertIndexServed(
-        plan,
+        indexPlan,
         "app_deployments",
         /idx_app_deployments_applicationId/,
       ),
