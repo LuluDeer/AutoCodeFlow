@@ -26,7 +26,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `ci.yml` | push/PR（main、develop）、手动、cron | 52 个 job 的全量质量门禁（下表） |
+| `ci.yml` | push/PR（main、develop）、手动、cron | 56 个 job 的全量质量门禁（下表） |
 | `release.yml` | `push tags v*` | `version-guard`（6 处核对）→ npm 3 包（`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）+ PyPI（`autoflow-sdk`，OIDC）发布 → `demote-sdk-release` |
 | `release-desktop.yml` | `push tags desktop-v*` | 桌面端安装包（NSIS/dmg/AppImage/deb + `latest*.yml` + `SHA256SUMS.txt`）三平台构建与 GitHub Release `latest` 发布，与平台 4 包发布解耦 |
 | `release-please.yml` | push main | 汇总 conventional commits → 单一 root 条目（`.`）开/更新 Release PR（自动广播 4 包 + 文档版本 + 根 `CHANGELOG.md`），合并后自动打 `v*` tag |
@@ -40,14 +40,14 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 ## CI 面板（.github/workflows/ci.yml）
 
 - 触发：push/PR 到 `main`、`develop`；`workflow_dispatch`；定时 `schedule`（nightly 迁移漂移/长程演练——schedule 触发时常规 push/PR 套件按 `if: github.event_name != 'schedule'` 旁路，仅跑 schedule 专项检查）。
-- 并发组：`ci-${{ github.ref }}`，同分支旧跑自动取消。共 **52 个 job**：
+- 并发组：`ci-${{ github.ref }}`，同分支旧跑自动取消。共 **56 个 job**：
 
 | 分组 | Job（要点） |
 |---|---|
 | 改动面筛选 | `changes`（2026-12-23）：按 first-parent diff 把改动归到 api / web / node / cli / mcp / node-sdk / python / py-packages / registry / desktop / docs / deps / deps-py / images / e2e / selftests / scripts 等分类；`scripts/`、workflow、根 `package*.json` 或 diff 不可得时一律 fail-open 全为 true（非 PR/push 事件同样全 true）。各包级 job 用它做 `needs` + `if` 裁剪，避免「改 1 个 lockfile 跑全量 50 job」；`run:` 文本一条不删，接线类守卫（check-guards-wired / ci-chain-parity）判据不变 |
 | 分支拓扑 | `branch-topology-guard`（PR/schedule 事件下验远端 develop 存在 + ci.yml `push.branches` 含 develop，防 auto-delete 误删 develop 导致 push 触发器与 coverage 门静默失效；2026-11-24） |
 | 镜像闸 | `docker-multiarch-build`：admin-api / executor-node / executor-python 三镜像 matrix，`linux/amd64+arm64` **只 build 不 push**（BUG-20） |
-| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移）；`admin-api-e2e-shard`（3 分片、各自独立库 + `jest --shard=N/3 --runInBand`）与 `admin-api-e2e-extra`（heartbeat/pg race、agent realtime、attemptseq、hardening、audit-verify）；`admin-api-migrations`（空库全链 404 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
+| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest 4 分片单测+迁移）；`admin-api-coverage`（4 分片 `jest --shard=N/4 --coverage --coverageReporters=json`，各片阈值临时置 `{}`）+ `admin-api-coverage-merge`（`scripts/merge-admin-api-coverage.mjs` 按 Istanbul 并集合并后判与 `apps/admin-api/package.json` 的 `jest.coverageThreshold.global` 同源的全局阈值；develop push / schedule 触发）；`admin-api-e2e-shard`（3 分片、各自独立库 + `jest --shard=N/3 --runInBand`）与 `admin-api-e2e-extra`（heartbeat/pg race、agent realtime、attemptseq、hardening、audit-verify）；`admin-api-migrations`（空库全链 404 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
 | Node 包 | `executor-node-test`、`acf-cli-test`、`mcp-server-test`、`autocodeflow-node-sdk-test`（coverage）、`admin-web-build`（lint+build） |
 | admin-web | `admin-web-build`（lint+i18n+tsc+build，上传 `admin-web-dist`）；PR 门 `admin-web-test` 四分片；develop push 的 `admin-web-coverage-shard` 四分片（`--coverage --coverage.reporter=json`，各片阈值临时置 0）+ `admin-web-coverage` 合并 job（`scripts/merge-admin-web-coverage.mjs` 按 Istanbul 并集合并后判与 `vite.config.ts` 同源的全局阈值）；`admin-web-lighthouse` 性能审计 |
 | 安全 | `npm-audit`（5 项目 matrix，moderate 红灯，GHSA 豁免清单 fail-closed）；`lockfile-integrity`（8 项目含 `packages/docs-site` 执行 `npm ci --dry-run --ignore-scripts` 防锁文件漂移）；`secret-scan`（gitleaks 全量历史） |
@@ -55,7 +55,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 | 桌面端 | `desktop-bundle-drift`（ncc 重打 bundle 与入库产物 diff，W-18）；`desktop-linux-bundle`（AppImage+deb，PR/手动）；`desktop-e2e-smoke`（Playwright _electron 8 例，windows，**每次 develop push**） |
 | Windows 基线 | `windows-node-tests`（executor-node/acf-cli/mcp-server matrix）、`windows-admin-web` |
 | E2E 全链 | `e2e-full`（ubuntu，入口口径 **52 例** Playwright = `e2e-full.spec.js` 48 + `e2e-python-executor.spec.js` 1 + `e2e-ui09-mobile.spec.js` 2 + `e2e-release-chain-fullstack.spec.js` 1，PG 15432/Redis 16379，`SKIP_DOCKER=1` 走 `scripts/e2e-full.sh`；逐文件点数见 [07-testing/e2e-testing.md](../07-testing/e2e-testing.md)）；`north-star-real-e2e`（真后端 + 真 PG + Playwright 校验北极星看板与生产启用路径）；`e2e-full-windows`（windows，PR/手动/schedule，预装 PG 服务 + portable Redis） |
-| 契约/杂项 | `check-migrations`（时间戳分配表 + **157 步**静态守卫聚合链 `scripts/guards-chain-steps.json`）；`selftests-*`（行为自检按实测拆 5 组并行：arch31 / pull+qa05+compose / nginx-sse+oidc / race / 其余离线自检）；`private-registry-contract`（bug18 selftest `--dry-run`）；`docs-site-build`（DOC-09 sync-check 9 面 + VitePress build 死链 fail）；`api-types-drift`（重导 openapi.json / api-types.ts 并 git diff，见 [README 生成链](../05-interfaces/README.md)） |
+| 契约/杂项 | `static-guards-1/2/3` + `guard-liveness`（2026-12-31 由原 `check-migrations` 单 job 按耗时拆成 3 个静态守卫分片 + 独立 V8 liveness job；每片末尾 `Static guard outcomes summary` 用 `scripts/ci-static-gate.mjs` 按 `${{ github.job }}` 校验本片 static-g 登记名单，时间戳分配表 + 静态守卫聚合链 `scripts/guards-chain-steps.json` 原样保留）；`selftests-*`（行为自检按实测拆 5 组并行：arch31 / pull+qa05+compose / nginx-sse+oidc / race / 其余离线自检）；`private-registry-contract`（bug18 selftest `--dry-run`）；`docs-site-build`（DOC-09 sync-check 9 面 + VitePress build 死链 fail）；`api-types-drift`（重导 openapi.json / api-types.ts 并 git diff，见 [README 生成链](../05-interfaces/README.md)） |
 
 ## 发版链（release.yml + release-please.yml + release-desktop.yml）
 

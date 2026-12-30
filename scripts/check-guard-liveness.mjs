@@ -48,14 +48,22 @@
  *   同理，新增的判据若通过**动态名**读环境变量（`process.env[name]`），`envSurface` 抓不到，
  *   必须显式 `CACHE_VERSION + 1` 并把它加进底线集合。
  *
+ *   ⚠️ 并发执行（2026-12-31）：旧实现逐脚本 `spawnSync`（~120 个脚本 × 2 入口 = ~240 个子进程**串行**，
+ *   CI 实测 435s / schedule 528s，是 check 段最长单项）。子进程彼此独立、判据只读各自的 coverage 目录 ⇒
+ *   改成有界并发池（`checkParallel` / `deadJudgesInParallel`，默认 `min(8, max(2, 可用核数))`，可被
+ *   `ACF_LIVENESS_CONCURRENCY` 覆盖）；每个脚本内部仍按原顺序跑 `--selftest` → 主跑，聚合口径
+ *   （`collectDeadJudges`）与 errors 文案与串行版**共用同一份**（`summarizeLiveness`），结果逐字等价。
+ *   同步的 `check()` / `deadJudgesIn()` 原样保留（selftest 用例是同步 `reportCases`，依赖它们）。
+ *
  * ## 用法
  *   node scripts/check-guard-liveness.mjs [--selftest] [--no-cache] [--cache-status]
+ *   ACF_LIVENESS_CONCURRENCY=8 node scripts/check-guard-liveness.mjs   # 覆盖并发度（只影响墙钟）
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join, resolve, dirname } from "node:path";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from "./lib/guard-selftest.mjs";
 import { printCoverageBanner } from "./lib/agent-coverage.mjs";
@@ -390,16 +398,59 @@ function sweepStaleLiveDirs(maxAgeMs = 30 * 60_000) {
   } catch { /* base 不可读：结构红会由后续 mkdtemp 失败兜住 */ }
 }
 
+/** coverage 临时目录：优先 coverageTmpRoot()（CI 上是 /dev/shm），不可写时回落 tmpdir() 并先扫一次陈年残留。 */
+function makeCoverageDir() {
+  try {
+    return mkdtempSync(join(coverageTmpRoot(), "acf-live-"));
+  } catch {
+    sweepStaleLiveDirs();
+    return mkdtempSync(join(tmpdir(), "acf-live-"));
+  }
+}
+
+/** 并发度旋钮：默认 `min(8, max(2, 可用核数))`；env 覆盖只影响墙钟，不改任何判据。 */
+export const LIVENESS_CONCURRENCY_ENV = "ACF_LIVENESS_CONCURRENCY";
+export function livenessConcurrency(env = process.env) {
+  const raw = Number.parseInt(env[LIVENESS_CONCURRENCY_ENV] ?? "", 10);
+  if (Number.isInteger(raw) && raw >= 1) return Math.min(raw, 16);
+  return Math.max(2, Math.min(8, availableParallelism()));
+}
+
+/** 把目录里两次入口产出的 coverage JSON 聚合成「零执行判据函数」（同步/并发两条入口共用同一份口径）。 */
+function collectDeadJudges(dir, script, abs) {
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  if (files.length === 0) return { skipped: `没有产出 coverage（可能无 --selftest 或崩溃）` };
+  const src = readFileSync(abs, "utf8");
+  // **跨多次运行聚合**：`--selftest` 与 `main()` 各产出一份 coverage，
+  // 某函数可能只在前者或后者里被执行 ⇒ 必须取**最大值**再判死（R73 实测：只看单次会误报 `check`）。
+  const counts = new Map();
+  for (const f of files) {
+    const cov = JSON.parse(readFileSync(join(dir, f), "utf8"));
+    for (const entry of cov.result ?? []) {
+      if (!String(entry.url ?? "").endsWith(`/scripts/${script}`)) continue;
+      for (const fn of entry.functions ?? []) {
+        const name = String(fn.functionName ?? "");
+        if (!name || name === "anonymous") continue;
+        if (!JUDGE_NAME_RE.test(name)) continue;
+        const count = (fn.ranges ?? []).reduce((a, r) => a + (r.count ?? 0), 0);
+        const line = lineOf(src, fn.ranges?.[0]?.startOffset ?? 0);
+        const prev = counts.get(name);
+        counts.set(name, {
+          count: Math.max(count, prev?.count ?? 0),
+          line: prev?.line ?? line,
+        });
+      }
+    }
+  }
+  const dead = [...counts.entries()]
+    .filter(([, v]) => v.count === 0)
+    .map(([name, v]) => ({ name, line: v.line }));
+  return { dead };
+}
+
 /** 跑一个脚本的 selftest 并返回其 coverage 里的"零执行判据函数"。 */
 export function deadJudgesIn(root, script) {
-  let dir;
-  try {
-    dir = mkdtempSync(join(coverageTmpRoot(), "acf-live-"));
-  } catch {
-    // /dev/shm 不可写（容器裁剪等）→ 回落 tmpdir()，并先扫一次陈年残留
-    sweepStaleLiveDirs();
-    dir = mkdtempSync(join(tmpdir(), "acf-live-"));
-  }
+  const dir = makeCoverageDir();
   try {
     const abs = join(root, "scripts", script);
     if (!existsSync(abs)) return { skipped: `脚本不存在：${script}` };
@@ -413,53 +464,53 @@ export function deadJudgesIn(root, script) {
         timeout: 90_000,
       });
     }
-    const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
-    if (files.length === 0) return { skipped: `没有产出 coverage（可能无 --selftest 或崩溃）` };
-    const src = readFileSync(abs, "utf8");
-    // **跨多次运行聚合**：`--selftest` 与 `main()` 各产出一份 coverage，
-    // 某函数可能只在前者或后者里被执行 ⇒ 必须取**最大值**再判死（R73 实测：只看单次会误报 `check`）。
-    const counts = new Map();
-    for (const f of files) {
-      const cov = JSON.parse(readFileSync(join(dir, f), "utf8"));
-      for (const entry of cov.result ?? []) {
-        if (!String(entry.url ?? "").endsWith(`/scripts/${script}`)) continue;
-        for (const fn of entry.functions ?? []) {
-          const name = String(fn.functionName ?? "");
-          if (!name || name === "anonymous") continue;
-          if (!JUDGE_NAME_RE.test(name)) continue;
-          const count = (fn.ranges ?? []).reduce((a, r) => a + (r.count ?? 0), 0);
-          const line = lineOf(src, fn.ranges?.[0]?.startOffset ?? 0);
-          const prev = counts.get(name);
-          counts.set(name, {
-            count: Math.max(count, prev?.count ?? 0),
-            line: prev?.line ?? line,
-          });
-        }
-      }
-    }
-    const dead = [...counts.entries()]
-      .filter(([, v]) => v.count === 0)
-      .map(([name, v]) => ({ name, line: v.line }));
-    return { dead };
+    return collectDeadJudges(dir, script, abs);
   } finally {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }
 
-export function check(root = REPO_ROOT, options = {}) {
-  const inventory = inventoryProblems(root, options);
-  if (inventory.length > 0) {
-    inventory.meta = inventory.meta ?? {};
-    inventory.meta.registered = Object.keys(options.registry ?? UNCOVERED_REGISTRY).length;
-    return inventory;
+/** Promise 版单次子进程：与 `spawnSync(..., { timeout: 90_000 })` 同语义（超时 SIGKILL；stdout/stderr 丢弃）。 */
+function spawnCoverageRun(abs, args, root, dir) {
+  return new Promise((done) => {
+    const child = spawn("node", [abs, ...args], {
+      cwd: root,
+      env: { ...process.env, NODE_V8_COVERAGE: dir },
+      stdio: "ignore",
+    });
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch { /* ignore */ }
+    }, 90_000);
+    const finish = () => {
+      clearTimeout(timer);
+      done();
+    };
+    child.on("error", finish);
+    child.on("close", finish);
+  });
+}
+
+/** `deadJudgesIn` 的并发版（同一份 `collectDeadJudges` 判据，只把两次 spawn 换成 Promise）。 */
+export async function deadJudgesInParallel(root, script) {
+  const dir = makeCoverageDir();
+  try {
+    const abs = join(root, "scripts", script);
+    if (!existsSync(abs)) return { skipped: `脚本不存在：${script}` };
+    for (const args of [["--selftest"], []]) {
+      await spawnCoverageRun(abs, args, root, dir);
+    }
+    return collectDeadJudges(dir, script, abs);
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
-  const registry = options.registry ?? UNCOVERED_REGISTRY;
+}
+
+/** 由逐脚本结果汇总 errors（`check` 与 `checkParallel` 共用；meta 口径逐字一致）。 */
+function summarizeLiveness(results, meta) {
   const errors = [];
-  const COVERED = options.covered ?? coveredList(root);
   let covered = 0;
   const skipped = [];
-  for (const script of COVERED) {
-    const res = deadJudgesIn(root, script);
+  for (const { script, res } of results) {
     if (res.skipped) {
       // 旧实现把它当软跳过 —— 正是「覆盖面 20/104 却报绿」的成因之一。
       errors.push(
@@ -477,14 +528,53 @@ export function check(root = REPO_ROOT, options = {}) {
     }
   }
   if (covered === 0) errors.push(`没有任何脚本产出可用覆盖率 —— 判据面为空（不许静默跳过）`);
-  errors.meta = {
-    covered,
-    skipped,
+  errors.meta = { covered, skipped, ...meta };
+  return errors;
+}
+
+/** 盘点即红时的统一返回（check / checkParallel 共用）。 */
+function inventoryFailure(inventory, options) {
+  inventory.meta = inventory.meta ?? {};
+  inventory.meta.registered = Object.keys(options.registry ?? UNCOVERED_REGISTRY).length;
+  return inventory;
+}
+
+export function check(root = REPO_ROOT, options = {}) {
+  const inventory = inventoryProblems(root, options);
+  if (inventory.length > 0) return inventoryFailure(inventory, options);
+  const registry = options.registry ?? UNCOVERED_REGISTRY;
+  const COVERED = options.covered ?? coveredList(root);
+  const results = COVERED.map((script) => ({ script, res: deadJudgesIn(root, script) }));
+  return summarizeLiveness(results, {
     universe: inventory.meta.universe,
     ratio: inventory.meta.ratio,
     registered: Object.keys(registry).length,
+  });
+}
+
+/** `check` 的并发版（CLI 主跑用）：有界并发池跑逐脚本子进程，errors/meta 与串行版逐字一致。 */
+export async function checkParallel(root = REPO_ROOT, options = {}, { concurrency = livenessConcurrency() } = {}) {
+  const inventory = inventoryProblems(root, options);
+  if (inventory.length > 0) return inventoryFailure(inventory, options);
+  const registry = options.registry ?? UNCOVERED_REGISTRY;
+  const COVERED = options.covered ?? coveredList(root);
+  const results = new Array(COVERED.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next;
+      next += 1;
+      if (i >= COVERED.length) return;
+      results[i] = { script: COVERED[i], res: await deadJudgesInParallel(root, COVERED[i]) };
+    }
   };
-  return errors;
+  const pool = Math.max(1, Math.min(concurrency, COVERED.length));
+  await Promise.all(Array.from({ length: pool }, worker));
+  return summarizeLiveness(results, {
+    universe: inventory.meta.universe,
+    ratio: inventory.meta.ratio,
+    registered: Object.keys(registry).length,
+  });
 }
 
 /* ─────────────────────────── 内容哈希缓存（P3） ─────────────────────────── */
@@ -716,7 +806,11 @@ export function runCheck(root = REPO_ROOT, options = {}, cache = null) {
 
 /** runCheck + 只在**全绿**时落盘（失败结果绝不进缓存）。 */
 export function runCheckAndCache(root = REPO_ROOT, options = {}, cache = null) {
-  const res = runCheck(root, options, cache);
+  return persistGreenCache(cache, runCheck(root, options, cache));
+}
+
+/** 全绿且真跑（miss）时把结论写盘；其余原样返回。同步/并发两条入口共用。 */
+function persistGreenCache(cache, res) {
   if (cache && res.errors.length === 0 && res.cache.state === "miss") {
     const record = {
       schema: CACHE_SCHEMA,
@@ -733,6 +827,26 @@ export function runCheckAndCache(root = REPO_ROOT, options = {}, cache = null) {
     res.cache = { ...res.cache, written: writeCache(cache.dir, record), record };
   }
   return res;
+}
+
+/** `runCheck` 的并发版（CLI 主跑用）：盘点/缓存路径同 `runCheck`，判据换成 `checkParallel`。 */
+export async function runCheckParallel(root = REPO_ROOT, options = {}, cache = null) {
+  const inventory = inventoryProblems(root, options);
+  if (inventory.length > 0) {
+    return { errors: inventoryFailure(inventory, options), meta: inventory.meta, cache: { state: "skipped-red", reason: "盘点即红：缓存不参与结构/覆盖面判据" } };
+  }
+  if (cache) {
+    const hit = readCache(cache.dir, cache.key);
+    if (hit) return { errors: [], meta: pickMeta(hit.meta), cache: { state: "hit", record: hit } };
+  }
+  const t0 = Date.now();
+  const errors = await checkParallel(root, options);
+  return { errors, meta: errors.meta ?? {}, cache: { state: cache ? "miss" : "off", elapsedMs: Date.now() - t0 } };
+}
+
+/** `runCheckAndCache` 的并发版：同样只在全绿时落盘。 */
+export async function runCheckAndCacheParallel(root = REPO_ROOT, options = {}, cache = null) {
+  return persistGreenCache(cache, await runCheckParallel(root, options, cache));
 }
 
 const fmtS = (ms) => `${(Number(ms) / 1000).toFixed(1)}s`;
@@ -1081,7 +1195,7 @@ function runSelftest() {
   process.exit(failed === 0 ? 0 : 1);
 }
 
-function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2)) {
   if (argv.includes("--cache-status")) {
     for (const line of cacheStatusReport(REPO_ROOT)) console.log(line);
     return 0;
@@ -1099,7 +1213,7 @@ function main(argv = process.argv.slice(2)) {
       else cache = { dir, key: info.key, head: info.head, manifest: info.manifest };
     }
   }
-  const res = runCheckAndCache(REPO_ROOT, {}, cache);
+  const res = await runCheckAndCacheParallel(REPO_ROOT, {}, cache);
   const meta = res.meta ?? {};
   if (res.errors.length === 0) {
     console.log(
@@ -1130,5 +1244,12 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && isMainEntry(import.meta.url)) {
-  process.exit(process.argv.includes("--selftest") ? runSelftest() : main());
+  if (process.argv.includes("--selftest")) process.exit(runSelftest());
+  main().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(`✘ 死判据守卫并发执行失败：${err?.stack ?? err}`);
+      process.exit(1);
+    },
+  );
 }

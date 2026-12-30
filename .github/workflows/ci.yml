@@ -254,13 +254,14 @@ jobs:
   # ── Node.js services & packages ──────────────────────────
   # U-2（审计修复）：2961 例单 runner 串行已逼近 30min 上限。拆成三个职责：
   #   * admin-api-test       —— 单元测试 4 片并行（jest --shard 1/4..4/4）
-  #   * admin-api-coverage   —— 全量覆盖率门（coverageThreshold 是**全局**口径，
-  #                            分片下各片覆盖率必然部分，不能随片跑，否则必红；
+  #   * admin-api-coverage   —— 覆盖率门（2026-12-31 起：4 片 `--shard=N/4 --coverage`
+  #                            各产 coverage-final.json → admin-api-coverage-merge 合并后判
+  #                            与 package.json 同源的全局阈值；原单 job 全量跑 ~20min 已拆）
   #                            NETOPT-1⑪: 仅 develop push 与 schedule 触发，
   #                            PR 只跑分片门，避免全量套件每 push 实跑 5 遍）
   #   * admin-api-e2e        —— 迁移链 + 三套 e2e（原属同一 job，串行消除
   #                            users_email_key 竞态）
-  # 三者并行启动；总墙钟 = max(单片 ~8min, 覆盖率 ~20min, e2e ~5min)。
+  # 三者并行启动；总墙钟 = max(单片 ~3-4min, 覆盖率分片+合并 ~5min, e2e ~5min)。
   admin-api-test:
     needs: changes
     runs-on: ubuntu-24.04
@@ -372,15 +373,24 @@ jobs:
         run: npx --node-options=--experimental-vm-modules jest --shard=${{ matrix.shard }}/4
         working-directory: apps/admin-api
 
-  # 覆盖率门：全量跑一遍 + coverageThreshold（这是分片化之后唯一不变的全局口径）。
-  # NETOPT-1⑪: 该 job 无分片无重试，是 CI 最长尾且唯一 flake 暴露点——每次 push
-  # 全量套件已在 admin-api-test 实跑 4 遍（分片），coverage 再跑第 5 遍纯属重复。
-  # 收窄触发：PR 只跑分片门；develop push 与 schedule（每日迁移演练）跑 coverage。
+  # 覆盖率门（2026-12-31 分片化）：原单 job 全量 `jest --coverage --maxWorkers=2`，CI 实测中位
+  # 12.8m、最长 19.9m —— 是 develop push / schedule 的最长尾（比 admin-api-test 的 4 个分片加起来
+  # 还长）。现改为：4 片各自 `jest --shard=N/4 --coverage --coverageReporters=json
+  # --coverageThreshold='{}'`（分片只产出 coverage-final.json，阈值临时置空——全局阈值是百分比，
+  # 单片只跑 1/4 用例、其余按 0% 进分母 ⇒ 必红，与 admin-web 分片改造同因）→ 合并 job 用
+  # scripts/merge-admin-api-coverage.mjs 按 Istanbul CoverageMap 合并后，判与
+  # apps/admin-api/package.json 的 jest.coverageThreshold.global **同源**的全局阈值。
+  # 合并口径与全量单跑等价：同一语句任一片覆盖即算覆盖（并集）。
+  # 触发面不变：PR 只跑分片单测门；develop push 与 schedule（每日迁移演练）跑 coverage。
   admin-api-coverage:
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     if: (needs.changes.outputs.api == 'true') && (github.event_name == 'schedule' || github.ref == 'refs/heads/develop')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: ${{ github.run_attempt == '1' && 'docker.io' || 'public.ecr.aws/docker' }}/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -453,10 +463,56 @@ jobs:
       # 已知残差：PR 事件下 github.ref = refs/pull/N/merge，永远不等于
       # refs/heads/develop，所以 PR 上仍不跑覆盖率门（见审计 CIR-01 ②：
       # 分片 + json reporter + nyc merge 的合并方案，成本压到不增加第 5 遍）。
-      - run: npx jest --coverage --maxWorkers=2 --workerIdleMemoryLimit=1536MB
+      # 2026-12-31：该方案已落地为「4 片 --shard=N/4 + coverage-final.json → 合并 job」。
+      # `--coverageDirectory=../coverage-shards/shard-N` 相对 rootDir（src）解析 ⇒
+      # 落到 apps/admin-api/coverage-shards/shard-N/coverage-final.json（与上传路径一致）。
+      # `--coverageThreshold='{}'` 覆盖 package.json 的 global 阈值（--showConfig 实测：
+      # global.coverageThreshold={}），分片只产 JSON、阈值统一由合并 job 判。
+      - name: Unit tests with coverage (shard ${{ matrix.shard }}/4)
+        run: >-
+          npx jest --shard=${{ matrix.shard }}/4 --coverage
+          --coverageReporters=json
+          --coverageDirectory=../coverage-shards/shard-${{ matrix.shard }}
+          --coverageThreshold='{}'
+          --maxWorkers=2 --workerIdleMemoryLimit=1536MB
         working-directory: apps/admin-api
         env:
           NODE_OPTIONS: --max-old-space-size=4096 --experimental-vm-modules
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: admin-api-coverage-shard-${{ matrix.shard }}
+          path: apps/admin-api/coverage-shards/shard-${{ matrix.shard }}/coverage-final.json
+          retention-days: 3
+          if-no-files-found: error
+
+  # 覆盖率合并门：下载 4 片 coverage-final.json → scripts/merge-admin-api-coverage.mjs
+  # 用 Istanbul CoverageMap 合并并按 jest.coverageThreshold.global（apps/admin-api/package.json）
+  # 同一份阈值判全局百分比；少片/空片/畸形 JSON/阈值缺项一律结构红（见脚本头注）。
+  admin-api-coverage-merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [admin-api-coverage, changes]
+    if: (needs.changes.outputs.api == 'true') && (github.event_name == 'schedule' || github.ref == 'refs/heads/develop')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: apps/admin-api/package-lock.json
+      # 合并脚本要 require istanbul-lib-coverage（apps/admin-api 的依赖树，不新增 npm 包）。
+      - run: npm ci
+        working-directory: apps/admin-api
+      - name: Download shard coverages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: admin-api-coverage-shard-*
+          path: apps/admin-api/coverage-shards
+      - name: Merge coverage and enforce global thresholds
+        run: |
+          node scripts/merge-admin-api-coverage.mjs --selftest
+          node scripts/merge-admin-api-coverage.mjs --dir apps/admin-api/coverage-shards --expect 4
 
   # 迁移链 + e2e 保持单一串行 job（并行时 admin seed 存在 users_email_key 竞态）。
   # ── admin-api 真栈 e2e（2026-12-23 拆 3 分片 + 独立真栈组）──────────────
@@ -1366,22 +1422,314 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ARCH-29：迁移时间戳唯一性 + 认领板分配表注册校验（撞号/漏登拦截）
-  check-migrations:
-    # 仅补 needs：本 job 仍全事件执行（静态守卫覆盖面不能按路径裁剪）；needs 只用于
-    # 读取 changes 输出，给 276s 的 check-guard-liveness 自检做「脚本未改动则跳过」。
-    needs: changes
+  # ── 2026-12-31 CI 提速：原 check-migrations 单 job（134 步）拆 3 个静态守卫分片 + liveness ──
+  # 实测（2026-12-28 绿 run 52295459768 的 step 计时，总墙钟 803s）：Guard liveness 435s、
+  # Guards are actually executed by CI 103s、Spec coupling 32s、MCP↔DTO reconcile 29s、
+  # Source size caps 11s，其余 ~125 步合计 ≈106s，setup 仅 ~20s —— 瓶颈是**单 job 串行**。
+  # 现按耗时 LPT 均分到 3 个并行 job（每片 ≈120s 等价权重）+ liveness 独立 job（子进程并发池，
+  # 见 scripts/check-guard-liveness.mjs），静态守卫段 10.9~16.6m → 预期 ~2.5~3m。
+  # · 守卫 step 的 name / id / continue-on-error / run 文本**逐字搬运**（check-guards-wired /
+  #   check-selftests-wired 等按 run: 文本判接线，不受 job 归属影响）；id: static-g-* 全局唯一；
+  # · 每个分片末尾都有 Static guard outcomes summary：scripts/ci-static-gate.mjs 按
+  #   ${{ github.job }} 读 ci.yml 里本 job 的 static-g 名单做期望值（并全文件交叉校验 id 唯一、
+  #   每个分片都挂门）⇒ 漏拆 / 错拆 / 串片一律结构红，不会静默少跑；
+  # · 原 job 头部的 prose（npm ci 缘由 / 为何必须 admin-api + executor-node 两棵依赖）逐条保留：
+  #   `check:ssrf-parity`、`check:cross-end-consistency` 等三端探针要经各自 node_modules 的
+  #   ts-node 跑真 TS 实现 ⇒ 每个分片仍装这两棵依赖（npm ci 实测 7s + 3s，并行付得起）。
+  # · 原 `needs: changes` 只为给 liveness 自检读 scripts 输出做门控；selftest 现在实测 ~2s，
+  #   门控已去掉 ⇒ 4 个 job 都不挂 needs，与 changes 同时起跑（省 ~15~20s 串行等待）。
+  static-guards-1:
     runs-on: ubuntu-24.04
-    # 5 → 10：本 job 里 `check:ssrf-parity` 的三端探针要真跑 admin-api / executor-node
-    # 的 TS 实现（经各自 node_modules 的 ts-node/register），故必须装这两个包的
-    # node_modules（见下方注释）。两个 `npm ci` 在 runner 上约 1~2 分钟。
-    # 10 → 15：check:cross-end-consistency 三端 ts-node 探针在 4 核 runner 上
-    # 实测 3~5.5 分钟（run 49810401229 全 121/121 守卫通过后仍被 10 分钟上限
-    # 截在 post-job 清理处 → conclusion=cancelled）。放宽上限，避免贴边抖动。
-    # 15 → 30：check-guard-liveness 的 110 个守卫 V8 覆盖率统计在 2~4 片并行
-    # CI 负载下曾耗时 >15min 被截在 post-job 清理（2026-12-28 PR #274 /
-    # develop push 52225659050、52240183731 均 conclusion=cancelled），
-    # 非守卫失败；放宽到 30min 消除 CPU 竞争下的误取消。
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # R192：`check-upgrade-notes` 要用 `git cat-file -e <sha>` 核实
+          # `docs/UPGRADING.md` 头部「核实基线」里的 sha **真实存在**。
+          # 默认的浅克隆（fetch-depth: 1）拿不到历史提交 ⇒ 那些 sha 全部
+          # 「不可解析」⇒ 守卫结构红（本地全绿、CI 恒红 —— 又一处「本地 ≠ CI」）。
+          # 已在 CI 上实测复现（run 42494920391 的 check-migrations job）。
+          # 完整历史也让 `git log` 类判据（核实基线的先后关系）可判。
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          # 本 job 要装 admin-api / executor-node 两棵依赖（5 分钟级守卫的固定开销），
+          # 此前漏配 cache ⇒ 每次全量下载；补上与其他 job 同款的 npm 缓存。
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - name: Admin-api manifest/lock TypeScript parity
+        # run 46136854131：manifest=^5.9.3 与 lock 根 ^6.0.3 漂移 ⇒ npm ci ERESOLVE
+        # （@nestjs/schematics@12.0.17 peer typescript@^6.0.0）。零依赖、装依赖前先跑。
+        run: npm run check:admin-api-lock-consistency
+      # 2026-11-08 修接线缺陷：本 job 里的 `check:ssrf-parity`（第 ~995 行）三端探针
+      # **需要真依赖**——admin / node 两臂各用**自己 node_modules 的** `ts-node/register`
+      # 跑真 TS 实现（见 scripts/ssrf-category-matrix.mjs 的 spawn 调用）。本 job 此前
+      # 没有任何 `npm ci`，于是 CI 上必然 `Cannot find module 'ts-node/register'`
+      # ⇒ 「三端矩阵采集失败（探针跑不起来）」⇒ 结构红，而本地（有 node_modules）
+      # 全绿——这正是「本地门禁 ≠ CI」的典型形态，已实测复现（把 ts-node 目录移走后
+      # 报错逐字一致）。
+      # 为什么不把该 step 挪到已有依赖的 selftests job：两者当前都红，挪过去只会
+      # 让失败换个地方出现且被别的红掩盖；补齐依赖后本 job 才可能真的变绿。
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/executor-node
+      # CIR-05（第二步）：上面那条钉的是 workflow 里的 action，这条钉的是 compose / Dockerfile
+      # 里的**镜像**——同一个供应链问题在另一个面上。`image: postgres:16-alpine` 的 tag 是
+      # 可变引用：上游重推同名 tag 后，同一份 compose 在同一 commit 上拉起的是另一份字节，
+      # CI 与生产全程无信号。37 条镜像引用（compose/Dockerfile 26 + CI services 11）现全部固定到
+      # manifest list digest（2026-10-30：扫描面从 compose/Dockerfile 扩到 workflow 的
+      # `services:`/`container:` —— 测试数据库镜像 tag 漂移会直接改变测试结果）。（2026-10-29：
+      # 日志对象存储服务端由 minio/minio 换成 rustfs/rustfs:1.0.4，并新增它的 chown 助手
+      # alpine:3.20——两者都钉 digest。旧 minio/minio「Docker Hub 已下线 → 保留原样 +
+      # `# ALLOW_UNPINNED: 理由` 登记」的豁免随服务端替换一并删除，现无豁免项）。判据带扫描面下界
+      # （compose ≥4、镜像条目 ≥10）与「读不到 / 缺 services: → 结构红」，防目录改名/正则
+      # 失配后的「零命中全绿」；--selftest 跑真子进程 18 条用例（多数是红例，逐条断言
+      # 退出码 + file:line 文本）。离线、秒级、不拉镜像。
+      - name: Third-party images in compose are pinned to digests
+        id: static-g-14
+        continue-on-error: true
+        run: |
+          node scripts/check-image-pinned.mjs --selftest
+          node scripts/check-image-pinned.mjs
+      # 对外示例是文档的一部分，但没人跑它们：四份 task.example.json 曾同时含有
+      # DTO 白名单外的键、缺必填 triggerType、以及 6 段 cron（后端只要 5 段）。
+      # 本闸用 CreateTaskDto 的真实装饰器反推必填项与枚举，双向对账。
+      - name: Example task payloads match CreateTaskDto
+        id: static-g-17
+        continue-on-error: true
+        run: npm run check:task-examples
+      # A8-①：治「不在发布线的包谁也不管」。实测：version.txt=2.1.0，而
+      # packages/autocodeflow-{ai,db,http,notify} 的 pyproject 停在 0.3.2（tag *-v0.3.2 真实存在），
+      # 且不在 release.yml 的 version-guard / publish 矩阵里 —— 于是「版本一致性」这一整类
+      # 判据对它们**完全不存在**。本闸把「不在主线上」从「安静」变成「登记 + 有复核期限」。
+      # T4 反证：过期登记 / 缺 owner / 包目录塌到下界 / 登记表腐烂 / 清单解析失败 / 缺 version.txt。
+      - name: Every package is on the version line or registered off-line
+        id: static-g-26
+        continue-on-error: true
+        run: |
+          node scripts/check-version-line.mjs --selftest
+          node scripts/check-version-line.mjs
+      # A8-④：治跨实现漂移的最后一格 —— protocol.json 里「运行时零消费、手抄 N 份」的常量
+      # 必须在各实现里**字面相等**。抽不到锚点即结构红（不许静默跳过，见
+      # check-publishable-wiring.mjs:29-31 的教训）。
+      - name: Handwritten copies of protocol constants still match the source of truth
+        id: static-g-29
+        continue-on-error: true
+        run: |
+          node scripts/check-handwritten-copies.mjs --selftest
+          node scripts/check-handwritten-copies.mjs
+      # 浏览器 CI-SKIP 头注时效守卫：带豁免头注的 spec 必须登记 review_by 与理由，
+      # 到期即红（ledger TEST-03）。
+      - name: E2E skip-header review_by guard
+        id: static-g-121
+        continue-on-error: true
+        run: |
+          node scripts/check-e2e-skip-headers.mjs --selftest
+          node scripts/check-e2e-skip-headers.mjs
+      # strict 迁移棘轮（BUILD-01/04，ledger S3-6）：admin-api noImplicitAny/strictNullChecks
+      # 不得悄悄关回；tsconfig.e2e.json 存在且结构合规。
+      - name: Strictness ratchet guard
+        id: static-g-116
+        continue-on-error: true
+        run: |
+          node scripts/check-strictness.mjs --selftest
+          node scripts/check-strictness.mjs
+      # overrides 单一事实源（DEP-09，ledger S4-3）：8 单元 package.json overrides 与 scripts/overrides.json 逐字一致。
+      - name: Overrides single-source guard
+        id: static-g-118
+        continue-on-error: true
+        run: |
+          node scripts/check-overrides-single-source.mjs --selftest
+          node scripts/check-overrides-single-source.mjs
+      # 守卫的守卫：脚本存在但没人跑 = 它保护不了任何东西，且**完全静默**
+      # （本地能跑、README 里可能还写着它，CI 从不执行）。本仓踩过同型的
+      # 「测试写了但没被 include」（.spec.ts 放错目录不被收集）。
+      - name: Guards are actually executed by CI
+        id: static-g-41
+        continue-on-error: true
+        run: node scripts/check-guards-wired.mjs
+      # R118-F2 i18n 占位符一致性守卫：已随 apps/admin-web lint:i18n 跑主判据，
+      # 这里补根守卫链 CI 面（--selftest 8/8 + 主跑），满足 check-guards-wired 双面接线。
+      - name: i18n placeholder parity guard (zh/en placeholder sets)
+        id: static-g-122
+        continue-on-error: true
+        run: npm run check:i18n-placeholders
+      # CI 链段调用者守卫（自举）：任何 workflow 都不跑 test:guards:chain，CI 是逐条
+      # npm run check:*。没有这条守卫，「文件名不带 check-/agent-、只加进 chain」的
+      # 守卫会在 CI 静默裸奔（已发生 2 次：mcp-doc-params / execution-status-enum）。
+      # 本 step 既跑守卫自身，也是新 chain 段 `npm run check:ci-chain-parity` 的 CI 调用者。
+      - name: Chain segments all have CI callers
+        id: static-g-45
+        continue-on-error: true
+        run: npm run check:ci-chain-parity
+      # NETOPT-3（第二轮深潜）：实体显式命名 @Index ⊆ 迁移 DDL 静态守卫——
+      # task_executions 两个声明索引从未落进迁移的 PK-10 同型漂移兜底。
+      - name: Index drift guard (NETOPT-3)
+        id: static-g-52
+        continue-on-error: true
+        run: |
+          node scripts/check-index-drift.mjs --selftest
+          node scripts/check-index-drift.mjs
+      # R10：agent 域 23505 **按约束名归因**后，三个索引名成了 load-bearing 的东西 ——
+      # 名字写错或被迁移改名而 util 没跟 ⇒ 归因落 `unknown` ⇒ **按约束名收窄静默失效**
+      # （不会误判成别的冲突，但也不再变严）。`check-index-drift` 比对的是「实体声明 ↔
+      # 迁移 DDL」的**集合与列**，而 agent 这三条索引是 **raw SQL 迁移**里建的、不在实体
+      # 声明里 ⇒ 名字一致性**从未被覆盖**。判据见 scripts/check-agent-index-names.mjs。
+      - name: Agent unique-constraint names match migrations
+        id: static-g-53
+        continue-on-error: true
+        run: |
+          node scripts/check-agent-index-names.mjs --selftest
+          node scripts/check-agent-index-names.mjs
+      # LANG-ERR-01 的**回退守卫**：上一步只验「码表 ↔ 前端词条 ↔ 生成物」一致，
+      # **不扫描调用点**——新写一处 throw new BadRequestException("中文…") 它照样绿，
+      # 而响应体因此少掉 errorCode，英文用户看到「英文外壳 + 中文报错」。
+      # 本闸把 admin-api 生产代码的裸内置异常 throw 钉在 0（AppError 是唯一允许形态）。
+      - name: Error-code migration regression guard (LANG-ERR-01)
+        id: static-g-60
+        continue-on-error: true
+        run: |
+          node scripts/check-error-migration.mjs --selftest
+          node scripts/check-error-migration.mjs
+      # R224：`typecheck:all` 必须覆盖「spec 层」（`tsc -p tsconfig.spec.json`）。
+      # 事故形态（R222/R223）：构造器加**必填**参数 ⇒ 用定位参数装配的 spec **整个套件编译失败**；
+      # 而 `tsc --noEmit`（typecheck:api）用的是 **build tsconfig、不含 spec**，
+      # Jest 汇总行又只写 `Tests: 26 passed`（失败套件的用例按 0 计）⇒ 所有局部信号全绿。
+      # 判据：脚本已定义 + 已串进 typecheck:all + 真的用 tsconfig.spec.json + CI 有跑。
+      - name: Typecheck covers specs guard (R224)
+        id: static-g-65
+        continue-on-error: true
+        run: |
+          node scripts/check-typecheck-covers-specs.mjs --selftest
+          node scripts/check-typecheck-covers-specs.mjs
+      # OBS-02：告警入站的**加签侧车**自检（零依赖、无网络出口；真实起 HTTP
+      # 服务走真实 TCP）。判据包含金向量（接收侧用 WebCrypto 独立复核）、与
+      # admin-api webhook-hmac.util.ts 的源码级契约对账、上游状态码原样回传
+      # （Alertmanager 的重试语义不能被抹平）、以及 secret 未配置即 fail-closed。
+      # 接线理由同上方守卫族：脚本存在 ≠ 在门禁里跑（写了但没接上）。
+      - name: Alertmanager HMAC proxy selftest (OBS-02)
+        id: static-g-69
+        continue-on-error: true
+        run: node scripts/alertmanager-hmac-proxy.selftest.mjs
+      # ── R06（2026-11-05）：破坏性变更公告守卫 ──
+      # R05 把执行器出站姿态按契约收口（内网执行器需显式开开关、同机回环恒拒），
+      # 而 docs/UPGRADING.md 的 §9 当时仍写「破坏性变更：无」⇒ 存量部署升级后会
+      # **静默**失去全部派发能力。判据四条：段落存在 / 症状是**实测行** /
+      # 两条修法与回滚齐全 / 启动期可操作告警真的接线（`executorPostureWarning`
+      # 被 main.ts 调用）。零依赖、纯静态，秒级。
+      - name: Upgrade notes guard (R06)
+        id: static-g-72
+        continue-on-error: true
+        run: npm run check:upgrade-notes
+      # ── R251：`*.selftest.*` 命名即接线契约（方法学 468/469/470）──
+      # 每个 selftest 要么**可达**（被某个入口真的执行），要么**在它自己的头注里**
+      # 写明「为什么不能进链」（needs-env / docker / 分钟级…）。
+      # 为什么不放进豁免清单：469 —— 理由要留在**被执行的对象旁边**，
+      # 打开脚本就能看到，且与代码同生共死（挪走脚本，理由跟着走）。
+      - name: Selftests wired guard (R251)
+        id: static-g-76
+        continue-on-error: true
+        run: |
+          node scripts/check-selftests-wired.mjs --selftest
+          node scripts/check-selftests-wired.mjs
+      - name: Platform logs config & layer-race offline selftests
+        id: static-g-76b
+        continue-on-error: true
+        run: |
+          node scripts/platform-logs-config.selftest.mjs
+          node scripts/executor-protocol-layer-race-selftest.mjs --selftest
+
+      - name: Optional-dep silent no-op guard (R126)
+        id: static-g-82
+        continue-on-error: true
+        run: |
+          node scripts/check-optional-dep-silent-noop.mjs --selftest
+          node scripts/check-optional-dep-silent-noop.mjs
+
+      - name: Destructive global commands guard (R114)
+        id: static-g-83
+        continue-on-error: true
+        run: |
+          node scripts/check-destructive-global-commands.mjs --selftest
+          node scripts/check-destructive-global-commands.mjs
+      - name: ExecutionStatus enum vs frontend mappings guard (chain-only → CI)
+        id: static-g-88
+        continue-on-error: true
+        run: npm run check:execution-status-enum
+
+      - name: Posture matrix tables guard (R68)
+        id: static-g-92
+        continue-on-error: true
+        run: |
+          node scripts/check-posture-matrix-tables.mjs --selftest
+          node scripts/check-posture-matrix-tables.mjs
+      # ── 2026-11-01：桌面升级-回退路径守卫（OSS-recon S6-6-5）──────────────
+      # 本仓不做自动降级，但「下旧包重装」这条路必须有守卫钉住且文档可照抄：
+      # artifactName 含 ${version}（能定位上一版）→ 文档逐字给出三平台旧包名 +
+      # gh release download + 覆盖安装 + **装完验证** → 配置在 userData 下（回退不丢）。
+      # 不检查真实下载/安装与发布侧是否漏传资产（明确的能力边界）。
+      - name: Desktop upgrade rollback path guard (OSS-recon S6-6-5)
+        id: static-g-100
+        continue-on-error: true
+        run: |
+          node scripts/check-desktop-rollback-path.mjs --selftest
+          node scripts/check-desktop-rollback-path.mjs
+      # ── 2026-11-02：跨面脱敏一致性守卫（候选 N8）─────────────────────────
+      # `notification.service.ts` 曾是 util 的内联复制，而通知侧的 util 只认全大写 env /
+      # Bearer / 32+hex / 40+b64 ⇒ 小写凭据（token= / apiKey=）**明文外发**。
+      # 现收成一份实现（src/common/utils/sanitize-secrets.util.ts），四个面都 import 它；
+      # 本守卫要求 3 个运行时入口逐字一致 + 服务面不得内联第二份规则字面量。
+      - name: Cross-surface sanitize parity guard (N8)
+        id: static-g-104
+        continue-on-error: true
+        run: |
+          node scripts/check-sanitize-parity.mjs --selftest
+          node scripts/check-sanitize-parity.mjs
+      # ── 2026-11-02：事件尺寸上限一致性守卫（候选 N13）──────────────────
+      # 批字节上限的推导（32 条 × 2 KiB × 2 倍转义 < 256 KiB）**只写在注释里**，
+      # 改了单条/条数上限它就失效且不报错 ⇒ 本守卫把它变成机械保证。
+      - name: Agent event size-limit coherence guard (N13)
+        id: static-g-109
+        continue-on-error: true
+        run: |
+          node scripts/check-agent-event-limits.mjs --selftest
+          node scripts/check-agent-event-limits.mjs
+      # ── 2026-10-23：compose 服务地址注入守卫 ──────────────────────────────
+      # 「包注册中心」的 PyPI/npm 列表在所有 Docker 部署下必然 502：controller 读
+      # PYPI_REGISTRY_URL / NPM_REGISTRY_URL / REGISTRY_USER / REGISTRY_PASS，
+      # 而 admin-api 服务块一个都没注入 → 容器内回落 localhost:8003（指向自己）。
+      # 单测显式注入 env 所以一直绿——「mock 不等于能跑」的典型。
+      # 本守卫把「controller 读的键必须在 compose 的 admin-api 里有出处」钉死。
+      # T4：--selftest 改跑真脚本子进程并逐条断言退出码 + 报错文本（11 条）。反证
+      # 四处历史假绿：① 兄弟服务头带尾注/锚点时旧解析器结束不了 admin-api 的块，
+      # 兄弟服务的 environment 顶包；② `KEY: ""` / `${X:-}` 空值算「已注入」；
+      # ③ 注释掉的 config.get 算数；④ PYPI_REGISTRY_URL 的豁免不校验派生源。
+      # 另有事实源缺失（compose / controller）与扫描面下界（服务数 / env 键数 /
+      # controller 键数）的结构红。
+      - name: Compose service address injection guard
+        id: static-g-110
+        continue-on-error: true
+        run: |
+          node scripts/check-compose-service-env.mjs --selftest
+          node scripts/check-compose-service-env.mjs
+      - name: Health-snapshot selftest (Tier A)
+        id: static-g-114
+        continue-on-error: true
+        run: npm run test:health-snapshot-selftest
+      - name: Static guard outcomes summary
+        if: always()
+        env:
+          STATIC_GUARD_OUTCOMES: ${{ toJSON(steps) }}
+          STATIC_GUARD_JOB: ${{ github.job }}
+        run: node scripts/ci-static-gate.mjs
+
+  static-guards-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1427,18 +1775,6 @@ jobs:
         run: |
           node scripts/check-migrations.mjs --selftest
           node scripts/check-migrations.mjs
-      # T3（第 4 轮测试质量审计）：迁移 up()/down() 对称性棘轮。
-      # 审计实测：122 个迁移里 68 个无 spec；有 spec 的 54 个里 51 个的 down 只做
-      # 文本断言（`expect(typeof down).toBe("function")` 之类），仅 3 个真正执行
-      # down——「写了 down 但跑不通」在测试面基本看不见。判据：up 造出的可逆对象
-      # （表/索引/列/类型/函数/触发器）必须在 down 有对应 DROP；CONCURRENTLY 必须
-      # 两边一致（否则回滚会锁表）；纯数据迁移与分区子表显式豁免；down 显式
-      # throw「不可逆」的须带理由并计入清单。存量违规走基线棘轮
-      # （scripts/migration-symmetry-baseline.json：只允许变好，修好不删也红）。
-      - name: Migration up/down symmetry ratchet
-        id: static-g-02
-        continue-on-error: true
-        run: npm run check:migration-symmetry
       # DOC-GOV：文档仓库守卫（死链 / 孤儿文档 / 根目录洁癖）。
       # 为什么挂在这里：零依赖、秒级、与迁移守卫同属「结构纪律」。
       # 治理前实测 51 条死链、77 篇孤儿文档、13 份一次性报告堆在仓库根目录，
@@ -1452,18 +1788,6 @@ jobs:
         id: static-g-03
         continue-on-error: true
         run: npm run test:docs
-      # BRAND-DRIFT（2026-11-02）：品牌资产的「事实源 → 产物」一致性。
-      # 为什么要它：品牌有两段流水线（矢量六边形 + 位图狐狸），每段都有「源」与
-      # 「落地副本」——favicon、文档站 logo、桌面 icon.{png,ico,icns}。这类资产的
-      # 腐烂**全是静默的**：改了源图忘了重出 PNG（线上还是旧图，且没人会发现，
-      # 因为图「看着还行」）；手改落地副本（下次出图被冲掉，中间那段时间线上跑着
-      # 一份仓库里没有源的图）；两条流水线抢同一个 logo.svg——`npm run brand:svg`
-      # 曾把文档站 logo 静默冲回六边形（真发生过，本轮修掉并加判据④钉住）。
-      # 零依赖 node 脚本，秒级；自检 10 条（每条都有「该红时真的红」的负例）。
-      - name: Brand assets drift guard (BRAND-DRIFT)
-        id: static-g-04
-        continue-on-error: true
-        run: npm run check:brand-drift
       # DOC-GUARD（2026-10-29，AGENT-SWARM-PLAYBOOK §7 backlog 的 doc-guard 项）：
       # 设计文档承诺的指标名 ↔ 运行时注册表**双向**比对。两个方向都真实发生过，
       # 且都不报错、不影响构建，只能靠人读出来：
@@ -1481,22 +1805,6 @@ jobs:
         run: |
           node scripts/check-metric-docs.mjs --selftest
           node scripts/check-metric-docs.mjs
-      # SDK 文档真实性（ROADMAP P0-2）：README 的 SDK 示例曾写成「任务里直接就有 ctx」，
-      # 而真实语义是**必须显式引入 SDK**、且 **Glue 脚本不安装 requirements**。
-      # 「照抄官方示例跑不通」是最伤首次成功的一类文档漂移，而且没有任何东西会读它。
-      # 判据 A/B/C + 负向夹具见 scripts/check-sdk-docs-truthfulness.mjs --selftest。
-      # T4（第 4 轮守卫自检审计）：--selftest 改在临时 fixture 树上跑**真子进程**，
-      # 逐条断言退出码 + 报错文本，反证三处「判据变永真」的假绿——围栏口径塌方
-      # （`~~~` → 解析出 0 个围栏）、围栏未闭合（三反引号数为奇数 → 最后一块吞全文）、
-      # 某篇 0 个「含 ctx.* 的围栏」（判据 A 在该文档上一条也扫不到）。
-      # 两行写法与 package.json 的 check:sdk-docs-truthfulness 同义，写在这里便于
-      # 看日志时一眼分辨「自检挂了」还是「文档真漂了」。
-      - name: SDK docs truthfulness guard (P0-2)
-        id: static-g-06
-        continue-on-error: true
-        run: |
-          node scripts/check-sdk-docs-truthfulness.mjs --selftest
-          node scripts/check-sdk-docs-truthfulness.mjs
       # 审计动作清单漂移：audit.md 的「谁在写审计」曾是手写清单，于是自然落后于代码
       # （SOP 加了 10 个动作、文档里一个字都没有，头部还写着「task 模块（下一批次）」）。
       # 这类文档的危害是**看起来像权威清单**，读的人会以为「审计只覆盖这几个域」。
@@ -1509,13 +1817,6 @@ jobs:
         run: |
           node scripts/check-audit-actions-doc.mjs --selftest
           node scripts/check-audit-actions-doc.mjs
-      # api-reference.md 的端点表同样是手写清单：实测 openapi 有 194 个路径、文档缺 47 个
-      # （整个 SOP 面、agent-collab、agent sessions、通知静默…）。API 参考缺端点比缺形容词严重——
-      # 读的人会以为「这个能力没有接口」。附录由 openapi 生成，本守卫要求逐字节一致。
-      - name: API reference endpoints vs OpenAPI guard
-        id: static-g-08
-        continue-on-error: true
-        run: node scripts/gen-api-reference-appendix.mjs --check
       # R178：上面那道只管**端点附录**（生成的），不管「**错误响应格式**」那段散文 ——
       # 而实测那段**漏了 `errorCode` 与 `params`**（正是整套错误本地化的入口）⇒ 照文档实现的
       # 第三方等于「错误本地化不存在」。本守卫把「文档示例的字段名」与「过滤器真实产出的字段」
@@ -1524,26 +1825,6 @@ jobs:
         id: static-g-09
         continue-on-error: true
         run: npm run check:api-error-format
-      # CLI 命令地图：每节标题带手写计数、标题里再写死总数，没有任何东西校验 → 必然漂。
-      # R69 实测它整节漏掉了 acf mutex（4 个子命令），而「63」恰好就是漏掉那 4 个的数。
-      # T4：--selftest 在临时 fixture 树上跑真脚本，反证「缺节 / 计数不符 / 标题格式变 /
-      # 父命令解析失败 / 扫描面塌了」这五种形态，防止判据在重构中退化成「0 错全绿」。
-      - name: CLI command map vs code guard
-        id: static-g-10
-        continue-on-error: true
-        run: |
-          node scripts/check-cli-doc.mjs --selftest
-          node scripts/check-cli-doc.mjs
-      # 「文件存在 ≠ 在链路里」的第四个载体：packages 下有 pyproject/package.json 却没接进 release.yml
-      # 的包，版本守卫与发布矩阵都覆盖不到（实测四个 Python 库版本冻结在 0.2.3、仓内零消费者）。
-      # T4：--selftest 反证「packages/foo 被 packages/foo-legacy 冒充接线 / 注释掉的发布项算接线 /
-      # 坏 package.json 静默跳过 / --report 吞掉结构错误」，并钉住基线双向（已接线、已不存在）。
-      - name: Publishable packages are wired into release.yml
-        id: static-g-11
-        continue-on-error: true
-        run: |
-          node scripts/check-publishable-wiring.mjs --selftest
-          node scripts/check-publishable-wiring.mjs
       # 枚举扩了、手抄清单没跟（NF-05 加 feishu 后白名单与 swagger enum 各漏一处）。
       # 两类判据：数组清单必须含枚举全集；同名声明（enum / 字符串联合）值集合必须一致。
       # T4：--selftest 反证「清单漏值 / 同名声明集合不一致 / 只比尾成员 / 登记表被清空 /
@@ -1554,38 +1835,6 @@ jobs:
         run: |
           node scripts/check-enum-consumers.mjs --selftest
           node scripts/check-enum-consumers.mjs
-      # CIR-05（第 3 轮审计）：`uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4` 里的 v4 是**可变引用**——上游
-      # 移动 tag（发布事故/账号被盗/仓库被接管）时，CI **在无代码变更的情况下**执行另一份
-      # 代码，而这些 job 里都有 secrets 与 GITHUB_TOKEN（发布、PyPI、Pages、docker push）。
-      # 106 处现全部固定到 40 位 SHA（保留 `# v7` 注释便于升级）。附带两条反漂移：
-      # 同一 action 被固定成两个 SHA → warn；pull_request_target 需 `# allow-prt: 理由`。
-      # T4：--selftest 由「内存 fixture + 只数 errors.length」改成**真子进程**（`--root`
-      # 指向临时树），反证注释里的 uses 被算数、读不出的 workflow 被静默跳过、
-      # `.github/actions/**` 扫描面塌方、以及「0 处 uses = 全部已固定」的结构假绿。
-      - name: Third-party actions are pinned to commit SHAs
-        id: static-g-13
-        continue-on-error: true
-        run: |
-          node scripts/check-workflow-actions-pinned.mjs --selftest
-          node scripts/check-workflow-actions-pinned.mjs
-      # CIR-05（第二步）：上面那条钉的是 workflow 里的 action，这条钉的是 compose / Dockerfile
-      # 里的**镜像**——同一个供应链问题在另一个面上。`image: postgres:16-alpine` 的 tag 是
-      # 可变引用：上游重推同名 tag 后，同一份 compose 在同一 commit 上拉起的是另一份字节，
-      # CI 与生产全程无信号。37 条镜像引用（compose/Dockerfile 26 + CI services 11）现全部固定到
-      # manifest list digest（2026-10-30：扫描面从 compose/Dockerfile 扩到 workflow 的
-      # `services:`/`container:` —— 测试数据库镜像 tag 漂移会直接改变测试结果）。（2026-10-29：
-      # 日志对象存储服务端由 minio/minio 换成 rustfs/rustfs:1.0.4，并新增它的 chown 助手
-      # alpine:3.20——两者都钉 digest。旧 minio/minio「Docker Hub 已下线 → 保留原样 +
-      # `# ALLOW_UNPINNED: 理由` 登记」的豁免随服务端替换一并删除，现无豁免项）。判据带扫描面下界
-      # （compose ≥4、镜像条目 ≥10）与「读不到 / 缺 services: → 结构红」，防目录改名/正则
-      # 失配后的「零命中全绿」；--selftest 跑真子进程 18 条用例（多数是红例，逐条断言
-      # 退出码 + file:line 文本）。离线、秒级、不拉镜像。
-      - name: Third-party images in compose are pinned to digests
-        id: static-g-14
-        continue-on-error: true
-        run: |
-          node scripts/check-image-pinned.mjs --selftest
-          node scripts/check-image-pinned.mjs
       # 多副本下「@Cron 忘了 leader 门禁」= N 个实例各跑一遍（重复扫描/重复置态/N 倍配额），
       # 且只在多副本时显形、单机开发永远看不到。25 处目前全有门禁，此闸防新增时漏写。
       # T4：--selftest 改跑**真脚本子进程**并逐条断言退出码 + 报错文本，反证四处历史假绿
@@ -1597,34 +1846,6 @@ jobs:
         run: |
           node scripts/check-cron-leader-gate.mjs --selftest
           node scripts/check-cron-leader-gate.mjs
-      # 同一族缺陷的另一半（rt-5）：@Cron 回调不被 await，方法体裸奔时一次瞬态
-      # DB 错误 = unhandledRejection → gracefulFatalShutdown → 整实例 exit(1)。
-      # 首跑就抓出 7 处（含审计漏算的 30s 级 markStaleOffline）。
-      # T4：--selftest 反证「注释里的 try/guardedCron 算闸」「try/finally 无 catch 算闸」
-      # 「解析不了的 @Cron 被 continue 静默跳过」「排除前缀没写 / 导致外溢」+ 扫描面塌方/
-      # 事实源缺失/guardTick 未委托 guardedCron 的结构红。
-      - name: Every @Cron body has a top-level exception guard
-        id: static-g-16
-        continue-on-error: true
-        run: |
-          node scripts/check-cron-guard.mjs --selftest
-          node scripts/check-cron-guard.mjs
-      # 对外示例是文档的一部分，但没人跑它们：四份 task.example.json 曾同时含有
-      # DTO 白名单外的键、缺必填 triggerType、以及 6 段 cron（后端只要 5 段）。
-      # 本闸用 CreateTaskDto 的真实装饰器反推必填项与枚举，双向对账。
-      - name: Example task payloads match CreateTaskDto
-        id: static-g-17
-        continue-on-error: true
-        run: npm run check:task-examples
-      # atlas 的「N 个 X」自述同样会腐烂：迁移数曾停在 60（实际 103）、模块索引漏了 agent。
-      # T4：--selftest 反证四条判据（迁移数/首尾、模块表双向、应用数、「下一批次」标记）+
-      # 两处数字/名字前缀误配的假绿 + 事实源被清空/改名时的结构红。
-      - name: Atlas self-declared counts vs code
-        id: static-g-18
-        continue-on-error: true
-        run: |
-          node scripts/check-atlas-counts.mjs --selftest
-          node scripts/check-atlas-counts.mjs
       # 同一族（手写数字）在部署文档里的落点：`06-infra/deployment-and-ci.md` 在 DT-04
       # 审计时四个数字全错（workflow 5→10、job 37→38、deploy.sh 129→1963 行、迁移 25→119），
       # 而 check-docs / atlas-counts / cli-doc / api-reference 四道守卫全绿
@@ -1654,17 +1875,6 @@ jobs:
         id: static-g-21
         continue-on-error: true
         run: npm run check:ssrf-parity
-      # 凭据类值不得用 ===/== 比较。这条纪律被实现了 4 遍（4 app / 12 文件），
-      # 但没有任何东西阻止某处退化成 === —— 那种退化功能上完全等价，只有时序不同，
-      # 测试不会红、review 也难看出。R81 起把它变成静态判据。
-      # T4：--selftest 反证「同一行第二处比较」「注释里出现 timingSafeEqual 即放行」
-      # 两处假绿 + 豁免标记/长度判+timingSafeEqual 的合法形态 + 分母下界。
-      - name: Constant-time credential comparison guard
-        id: static-g-22
-        continue-on-error: true
-        run: |
-          node scripts/check-constant-time-compare.mjs --selftest
-          node scripts/check-constant-time-compare.mjs
       # CIR-07（2026-10-30）：runner 标签不许用 `-latest`。GitHub 2026-10-19 起把
       # `ubuntu-latest` 从 24.04 迁到 26（actions/runner-images#14748）——与「action
       # 用可变 tag」「镜像用可变 tag」是同一条供应链问题的第三处：仓库零改动，某天 CI
@@ -1672,91 +1882,6 @@ jobs:
       # 取值必须是固定版本；windows/macos 走带复查日的 ALLOW（腐烂即红）；扫描面下界防假绿。
       - name: Runner labels pinned (no `-latest`)
         run: npm run check:runner-labels
-      # WORKFLOW-YAML（2026-11-04）：**本守卫守的是"检查还能不能跑"**。
-      # 事故：`14209744` 加的 step 名里含 `report-only: plan`（未加引号的纯量含 `: `）
-      # ⇒ 整个 ci.yml 解析失败 ⇒ GitHub 侧 38 个 job 全不跑，而当天**所有守卫仍然全绿**
-      # （因为没有任何守卫读 workflow 的 YAML 语法）。判据见 scripts/check-workflow-yaml.mjs：
-      # ①语法层（**零新增依赖**：按 js-yaml → PyYAML → yq → Ruby Psych 顺序探测
-      #   **机器上已有**的解析器；本 job 无 npm ci ⇒ node_modules 不存在，js-yaml 在
-      #   这里不可用，而 runner 镜像自带 yq 与 Ruby(Psych) ⇒ 至少一个总在；
-      #   一个都找不到 ⇒ 结构红，绝不降级为「只做针对性检查」而报绿）；
-      # ②针对性层（点名「未加引号的值含冒号+空格」的行并给出可直接照抄的修法）。
-      - name: Workflow files are parseable YAML
-        id: static-g-23
-        continue-on-error: true
-        run: npm run check:workflow-yaml
-      # JEST-FLAG（静默无效 flag 守卫）：Jest 会把不认识的 `--xxx` 静默忽略（EXIT 0、
-      # 不报 unrecognized option），`--retryTimes=2` 就是这样长期写在 CI 命令里却从未生效。
-      # 本守卫从 `jest --help` 解析真实支持的长选项面，加带理由的白名单（如
-      # workerIdleMemoryLimit：配置期权、--showConfig 实测生效但未列入 help），扫 ci.yml 与
-      # coverage-snapshot.mjs 里 jest 命令的 `--flag=` / `--flag ` token：未支持且未登记
-      # 即点名 file:line 判红；扫描面/help 解析塌了也判红（反永真）。零依赖、秒级；
-      # --selftest 用真子进程 + 临时夹具自检。找不到 admin-api 的 jest 二进制时优雅 SKIP，
-      # 不让未装该端依赖的守卫 job 稳定红。
-      - name: Jest CLI flags are real (no silently-ignored flags)
-        id: static-g-24
-        continue-on-error: true
-        run: npm run check:jest-cli-flags
-      # SHELL-RUNTIME（R3 交接）：executor-node 的 alpine 运行时镜像必须装 bash —— POSIX
-      # shell 任务在 execute.ts:2849 硬编码 spawn('bash')，python 端 execute.py:1226 也是
-      # bash -c；缺 bash 时任务 ENOENT/exit 127。守卫按最后一个 FROM 只判运行时 stage，
-      # 拒绝 builder-only、注释里的包、`|| true` 吞失败、bash-completion 近似名和两端
-      # argv parity 漂移；--selftest 7 例真子进程夹具，零依赖、离线、秒级。
-      - name: Executor shell runtime has bash in image
-        id: static-g-25
-        continue-on-error: true
-        run: npm run check:executor-shell-runtime
-      # A8-①：治「不在发布线的包谁也不管」。实测：version.txt=2.1.0，而
-      # packages/autocodeflow-{ai,db,http,notify} 的 pyproject 停在 0.3.2（tag *-v0.3.2 真实存在），
-      # 且不在 release.yml 的 version-guard / publish 矩阵里 —— 于是「版本一致性」这一整类
-      # 判据对它们**完全不存在**。本闸把「不在主线上」从「安静」变成「登记 + 有复核期限」。
-      # T4 反证：过期登记 / 缺 owner / 包目录塌到下界 / 登记表腐烂 / 清单解析失败 / 缺 version.txt。
-      - name: Every package is on the version line or registered off-line
-        id: static-g-26
-        continue-on-error: true
-        run: |
-          node scripts/check-version-line.mjs --selftest
-          node scripts/check-version-line.mjs
-      # A8-②：治「零清单包从判据里消失」。既有判据的入口是「有清单且非 private」，
-      # 于是数据包（executor-protocol / contract-fixtures）与 private 包（docs-site）
-      # 同时从所有判据里消失，「不适用」与「合规」在报告里长得一样。
-      # 反证：只被注释提到不算 import / consumer 文件不存在 / consumer 里对不上 / 登记腐烂。
-      - name: Every package has a provable consumer (or is registered)
-        id: static-g-27
-        continue-on-error: true
-        run: |
-          node scripts/check-package-adoption.mjs --selftest
-          node scripts/check-package-adoption.mjs
-      # A8-③：治「无上限的增长」（**不是拆分指令**）。阈值故意宽松，基线只减不增：
-      # 超 ceiling ⇒ 红；全部度量回到阈值内 ⇒ 红（要求删条目）；条数上限 = 97，不许新增。
-      # 反证：注释不算行数 / 基线内继续变大 / 基线腐烂 / ALLOW 缺理由 / 扫描面塌方。
-      - name: Source size caps (non-comment lines, function bodies, DI ctor arity)
-        id: static-g-28
-        continue-on-error: true
-        run: |
-          node scripts/check-size-caps.mjs --selftest
-          node scripts/check-size-caps.mjs
-      # A8-④：治跨实现漂移的最后一格 —— protocol.json 里「运行时零消费、手抄 N 份」的常量
-      # 必须在各实现里**字面相等**。抽不到锚点即结构红（不许静默跳过，见
-      # check-publishable-wiring.mjs:29-31 的教训）。
-      - name: Handwritten copies of protocol constants still match the source of truth
-        id: static-g-29
-        continue-on-error: true
-        run: |
-          node scripts/check-handwritten-copies.mjs --selftest
-          node scripts/check-handwritten-copies.mjs
-      # R4-登记：治「spec 用正则读实现源码文本」这一类 —— 它让「搬常量/搬函数/改
-      # 别名」从零风险重构变成**破坏测试**，且**在类型系统里完全静默**（tsc 绿、
-      # 运行时也绿，只有恰好跑到那条 spec 才红）。判据四条：结构 / needle 漂移即红
-      # （±20 行）/ reviewBy 过期即红 / **机器扫描出未登记的新项即红**。
-      # 登记的生成来源是**机器扫描**（人工只决定 tier 与 disposition）——人工清单
-      # 实测漏了 80%（12 vs 30），所以不许用「没登记」来表达「不存在」。
-      - name: Source-text contracts registry (specs reading implementation source)
-        id: static-g-30
-        continue-on-error: true
-        run: |
-          node scripts/check-source-text-contracts.mjs --selftest
-          node scripts/check-source-text-contracts.mjs
       # R2-1/P5：真三向检查 —— 一份契约向量 ⇒ **真跑两侧实现** ⇒ 规范化后比对。
       # 与上面那些静态守卫互补：静态 diff 看不出「协议写了 A、两端都实现成 B」
       # （**两端一起错**）。基准是**契约向量**而非端到端互比。
@@ -1788,13 +1913,6 @@ jobs:
         id: static-g-31
         continue-on-error: true
         run: npm run check:query-param-required
-
-      # R288：变异体残留扫描（扫未提交改动的 `+` 行；干净检出下恒绿，故只在有脏改动时有效，
-      # 这里放一份是为了让「这个守卫存在」在 CI 里可见）
-      - name: Mutation residue scan
-        id: static-g-32
-        continue-on-error: true
-        run: npm run check:mutation-residue
       # config reload 的 adminApiUrl→internal 派生跨端对拍：两端必须在 internal 未显式给时
       # 同步派生，否则 get_admin_api_base_url() 仍返回旧 internal，热更 success:true 而拓扑静默不变。
       - name: Config reload adminApiUrl internal parity
@@ -1807,28 +1925,12 @@ jobs:
         id: static-g-34
         continue-on-error: true
         run: npm run check:updatedapp-parity
-      # demo-headless-agent 的 workDir 清理契约是零依赖静态断言；此前只在头注里借
-      # 演示脚本的理由豁免，两边都没真跑。判据：失败路径/尾部 catch 必须先清理再 exit。
-      - name: Demo headless agent workDir cleanup selftest
-        id: static-g-35
-        continue-on-error: true
-        run: npm run check:demo-headless-agent-selftest
       - name: Protocol three-way check (real execution on both sides)
         id: static-g-36
         continue-on-error: true
         run: |
           node scripts/check-protocol-three-way.mjs --selftest
           node scripts/check-protocol-three-way.mjs
-      # B2：治「协作者内部直调自己的 public 方法」。Facade 转发层同时是 **spy 拦截面** ——
-      # 协作者 self-call 会让 Facade 上的 jest.spyOn 拦不到，**既有的实现级断言静默失效**
-      # （不报错、永远通过）。本项目实测过两次（B1a 的 recordDeploymentEvent、B2 的
-      # cleanupOldTaskExecutions）。判据含自证有牙：往真实协作者塞一个 self-call ⇒ 必须红。
-      - name: Collaborator self-call ban (facade must stay the spy boundary)
-        id: static-g-37
-        continue-on-error: true
-        run: |
-          node scripts/check-collaborator-self-call.mjs --selftest
-          node scripts/check-collaborator-self-call.mjs
       # T2-B4 方法学：spec 对被测 service 的**五种耦合形式**（直调 / spyOn·as-any /
       # **赋值式覆写** / 括号式访问 / 索引型断言）。**为什么必须成守卫而不是靠记性**：
       # B4 第二刀实测出三种「搬走成员后会**假过**（不是变红）」的形式——
@@ -1853,14 +1955,6 @@ jobs:
         run: |
           node scripts/check-api-e2e-collected.mjs --selftest
           node scripts/check-api-e2e-collected.mjs
-      # 浏览器 CI-SKIP 头注时效守卫：带豁免头注的 spec 必须登记 review_by 与理由，
-      # 到期即红（ledger TEST-03）。
-      - name: E2E skip-header review_by guard
-        id: static-g-121
-        continue-on-error: true
-        run: |
-          node scripts/check-e2e-skip-headers.mjs --selftest
-          node scripts/check-e2e-skip-headers.mjs
       # 供应链姿态守卫（DEP-01..04，ledger S3-4）：8 单元 min-release-age=7、
       # lock resolved 单一源白名单、双字段覆盖率 100%、install.sh 禁裸 npm install。
       - name: Supply-chain posture guard
@@ -1869,28 +1963,6 @@ jobs:
         run: |
           node scripts/check-supply-chain.mjs --selftest
           node scripts/check-supply-chain.mjs
-      # strict 迁移棘轮（BUILD-01/04，ledger S3-6）：admin-api noImplicitAny/strictNullChecks
-      # 不得悄悄关回；tsconfig.e2e.json 存在且结构合规。
-      - name: Strictness ratchet guard
-        id: static-g-116
-        continue-on-error: true
-        run: |
-          node scripts/check-strictness.mjs --selftest
-          node scripts/check-strictness.mjs
-      # 模块环守卫（ARCH-01/02/03，ledger S4-1）：三边界解耦后环数 ≤ 1（仅剩 scheduler↔task）。
-      - name: Module cycle guard
-        id: static-g-117
-        continue-on-error: true
-        run: |
-          node scripts/check-module-cycles.mjs --selftest
-          node scripts/check-module-cycles.mjs
-      # overrides 单一事实源（DEP-09，ledger S4-3）：8 单元 package.json overrides 与 scripts/overrides.json 逐字一致。
-      - name: Overrides single-source guard
-        id: static-g-118
-        continue-on-error: true
-        run: |
-          node scripts/check-overrides-single-source.mjs --selftest
-          node scripts/check-overrides-single-source.mjs
       # 事实源新鲜度（ROAD-06，ledger S4-5）：三份事实源头部「最后核对」不得早于正文最新事件日。
       - name: Fact-source freshness guard
         id: static-g-119
@@ -1904,71 +1976,17 @@ jobs:
         id: static-g-39
         continue-on-error: true
         run: npm run check:callback-contract-drift
-      # R250：MCP path 模板插值守卫。R249 修复了 API 响应 id 直拼 path，但逐调用点
-      # 约定无法阻止下一处复发；本地 check:mcp-path-safety 已含 --selftest + 主判据，
-      # 这里补 CI 面，满足 check-guards-wired 的双面接线判据。
-      - name: MCP path safety guard
-        id: static-g-40
-        continue-on-error: true
-        run: npm run check:mcp-path-safety
-      # 守卫的守卫：脚本存在但没人跑 = 它保护不了任何东西，且**完全静默**
-      # （本地能跑、README 里可能还写着它，CI 从不执行）。本仓踩过同型的
-      # 「测试写了但没被 include」（.spec.ts 放错目录不被收集）。
-      - name: Guards are actually executed by CI
-        id: static-g-41
-        continue-on-error: true
-        run: node scripts/check-guards-wired.mjs
-      # 第 4 轮守卫审计：本判据自己也曾误绿（注释掉的步骤算接线、npm run
-      # check:all 命中 check）。selftest 用临时假根复现这两种形态，防止
-      # 「守卫的守卫」在重构中退化成子串匹配。
-      - name: Guards-wired guard itself has teeth (selftest)
-        id: static-g-42
-        continue-on-error: true
-        run: node scripts/check-guards-wired.mjs --selftest
-      # zh 翻译质量守卫：判据与 apps/admin-web/src/__tests__/i18n-zh-translation-quality.test.ts
-      # 同源，但那份 spec 只在 test:web（vitest）里跑——若 test:web 被跳过就无人发现
-      # 「整句英文被原样复制进 zh 词条」。这里把零依赖 CLI 形态接到 CI 守卫面，
-      # 与本地 test:guards:repo 双面同跑；自检随 npm script 一并执行（--selftest && 主跑）。
-      - name: zh translation quality guard (no untranslated-English residue)
-        id: static-g-43
-        continue-on-error: true
-        run: npm run check:i18n-zh-translation
-      # R118-F2 i18n 占位符一致性守卫：已随 apps/admin-web lint:i18n 跑主判据，
-      # 这里补根守卫链 CI 面（--selftest 8/8 + 主跑），满足 check-guards-wired 双面接线。
-      - name: i18n placeholder parity guard (zh/en placeholder sets)
-        id: static-g-122
-        continue-on-error: true
-        run: npm run check:i18n-placeholders
       # 事件目录 7 面一致性守卫（后端 SUBSCRIBABLE_EVENTS ↔ api-types ↔ 前端选项 ↔ i18n ↔ openapi）；
       # 本地 caller 已进 test:guards:repo，此 step 是 CI 面（check-guards-wired 要求双面都真跑）。
       - name: Event catalog parity
         id: static-g-44
         continue-on-error: true
         run: npm run check:event-catalog-parity
-      # CI 链段调用者守卫（自举）：任何 workflow 都不跑 test:guards:chain，CI 是逐条
-      # npm run check:*。没有这条守卫，「文件名不带 check-/agent-、只加进 chain」的
-      # 守卫会在 CI 静默裸奔（已发生 2 次：mcp-doc-params / execution-status-enum）。
-      # 本 step 既跑守卫自身，也是新 chain 段 `npm run check:ci-chain-parity` 的 CI 调用者。
-      - name: Chain segments all have CI callers
-        id: static-g-45
-        continue-on-error: true
-        run: npm run check:ci-chain-parity
       # C0 日志净化自检（审计新增守卫；自检须本地与 CI 两面都真跑，见 //selftest-wiring）。
       - name: Log sanitization guard selftest
         id: static-g-46
         continue-on-error: true
         run: node scripts/check-log-sanitization.mjs --selftest
-      # desktop 的 selftest 必须被 test:main 执行：48 个文件里曾有 2 个（browser / package-candidate）
-      # 从未在 CI 跑过，而它们的头注都写着「Run via: npm run test:main」——文档说它跑，实际不跑。
-      # T4：--selftest 反证「npm run test:main:subset 被当成跑了 test:main」（前缀误配）、
-      # 「只在 schedule 上跑的 job 被当成随 push 运行」、执行点归属不到 job 时的静默跳过，
-      # 以及 src/main 消失 / 清单解析不到任何项的结构红。
-      - name: Desktop selftests are wired into test:main
-        id: static-g-47
-        continue-on-error: true
-        run: |
-          node scripts/check-desktop-selftests-wired.mjs --selftest
-          node scripts/check-desktop-selftests-wired.mjs
       # P1「安装包瘦身」T1/T4：安装包体积闸的**自检**面。主跑要在真产物目录上量
       # dmg/exe 字节数，CI 的这个 job 没有打包产物（release-desktop.yml 才有），
       # 故主跑留在发布链路；自检是 15 条临时 fixture 用例（不碰真产物、不跑
@@ -1978,16 +1996,6 @@ jobs:
         id: static-g-47b
         continue-on-error: true
         run: npm run check:desktop-installer-size:selftest
-      # R10 · task-43：桌面端此前**没有独立 i18n 守卫**——admin-web 的
-      # scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行；口径只靠
-      # texts-connect.ts 键位成对 + 手写 selftest 断言，漏 en 不会被发现（9 张表 395 键
-      # 全靠人眼）。判据：zh/en 键集合相等 / 9 个取值函数的静态引用键都存在 /
-      # 占位符下标两侧同集合 / 跨文件不重复 / 反永真下界。自检含「判据自身反证」。
-      # 单独一步而不是塞进 test:main：它要能独立红、独立归因。
-      - name: Desktop i18n key parity guard
-        id: static-g-48
-        continue-on-error: true
-        run: npm run check:desktop-i18n-keys
       # R12 · task-47：naive timestamp 列上禁止 ISO-8601 字符串绑定。
       # 背景：R11 真 PG 实测发现同一瞬间 claim 时刻与执行行 createdAt 相差 8 小时——
       # 两列都是 naive timestamp，但一个走 TypeORM 参数绑定写本地墙钟、一个走
@@ -2005,48 +2013,6 @@ jobs:
       # 显式豁免清单（每条必须写理由）。--selftest 含判据自身反证。
       - name: PG session timezone wiring guard (DataSource creation points)
         run: npm run check:pg-session-timezone-wiring
-      # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
-      # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
-      # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测
-      # 2026-09-27，见 docs/archive/reports/arch-28b-turbo-adoption.md §3）；报错文本还与被跑的
-      # 项目无关（在 executor-node 里跑，报的是 admin-api 的 ioredis/typeorm），
-      # 且部分列出时"红一半绿一半"最易被当 flake。故直接盯结构，不看退出码。
-      - name: No-hoisting install model guard (ARCH-28b/N-01)
-        id: static-g-50
-        continue-on-error: true
-        run: |
-          node scripts/check-no-hoisting.mjs --selftest
-          node scripts/check-no-hoisting.mjs
-      # PK-26（A8）：TS 枚举 ⊆ PG 枚举 静态守卫——防 scheduler 写路径枚举漂移
-      # （N2 教训第三次重演兜底）。零依赖 node 脚本，秒级。
-      # T4：--selftest 用**真实映射表**生成一棵自洽 fixture 树并以 `--root` 跑真子进程，
-      # 反证「漂移落在中间成员被漏掉」「--report 在扫描面塌了时仍 exit 0」
-      # 「migrations 目录缺失 = 0 个漂移」三处假绿，外加两条扫描面下界（12/30）。
-      - name: Enum drift guard (PK-26/A8)
-        id: static-g-51
-        continue-on-error: true
-        run: |
-          node scripts/check-enum-drift.mjs --selftest
-          node scripts/check-enum-drift.mjs
-      # NETOPT-3（第二轮深潜）：实体显式命名 @Index ⊆ 迁移 DDL 静态守卫——
-      # task_executions 两个声明索引从未落进迁移的 PK-10 同型漂移兜底。
-      - name: Index drift guard (NETOPT-3)
-        id: static-g-52
-        continue-on-error: true
-        run: |
-          node scripts/check-index-drift.mjs --selftest
-          node scripts/check-index-drift.mjs
-      # R10：agent 域 23505 **按约束名归因**后，三个索引名成了 load-bearing 的东西 ——
-      # 名字写错或被迁移改名而 util 没跟 ⇒ 归因落 `unknown` ⇒ **按约束名收窄静默失效**
-      # （不会误判成别的冲突，但也不再变严）。`check-index-drift` 比对的是「实体声明 ↔
-      # 迁移 DDL」的**集合与列**，而 agent 这三条索引是 **raw SQL 迁移**里建的、不在实体
-      # 声明里 ⇒ 名字一致性**从未被覆盖**。判据见 scripts/check-agent-index-names.mjs。
-      - name: Agent unique-constraint names match migrations
-        id: static-g-53
-        continue-on-error: true
-        run: |
-          node scripts/check-agent-index-names.mjs --selftest
-          node scripts/check-agent-index-names.mjs
       # python_task_multiversion（FR-08/D15）：failureReason 的**四方**清单对齐守卫。
       # 同一枚举同时存在于 protocol.json（事实源）、admin TS 枚举、autoflow-sdk
       # 的 Python 校验集、executor-node 可上报集。任何一处漏改都是**静默**故障：
@@ -2084,18 +2050,6 @@ jobs:
         id: static-g-56
         continue-on-error: true
         run: node scripts/check-failure-classifiers-reverse-proof.mjs
-      # P1-c（2026-11-03，契约源域）：协议**破坏性变更守卫**。
-      # protocol.json 的 versioning.evolutionRules 有 4 条文字规则却**无机械执行**。
-      # 判据语义借鉴 oasdiff（ERR/WARN/INFO + --fail-on）与 buf breaking 的规则名，
-      # 取 buf 的 **WIRE_JSON 档**（本仓是 JSON 线缆；WIRE 档会漏判 int→long 这类）。
-      # breaking 必红；needs-review（default/pattern/description）只列不红；
-      # 豁免走 --acknowledge <id>:<理由> + 入账文件（只增不删、理由必填）。
-      - name: Protocol breaking-change guard (P1-c)
-        id: static-g-57
-        continue-on-error: true
-        run: |
-          node scripts/check-protocol-breaking.mjs --selftest
-          node scripts/check-protocol-breaking.mjs
       # LANG-ZH-01（用户指令：所有面向用户的文字必须中文）：**面向用户英文文字**
       # 棘轮守卫。判据三面——openapi.json 的字段 description / 端点 summary
       # （API 文档面，前端类型注释也消费）、admin-api 的 `throw new *Exception|Error`
@@ -2115,47 +2069,6 @@ jobs:
         run: |
           node scripts/check-user-facing-language.mjs --selftest
           node scripts/check-user-facing-language.mjs
-      # LANG-ERR-01（用户决策「全量错误码化」）：**错误码 ↔ 前端词条**对齐守卫。
-      # 后端只抛稳定码 + 参数（AppError），文案由前端按当前语言渲染；同一句话
-      # 因此被拆到两个位置，必然有三种**静默**漂移：① 后端加了码前端没加词条 →
-      # 英文用户悄悄看到中文兜底（zh 用户完全正常，极难发现）；② zh 词条与后端
-      # 模板措辞不一致 → 同一失败在 API 文档与界面上两种说法；③ 孤儿词条 →
-      # 永远不可能渲染却一直要被翻译评审。三类都不报错、不影响构建，只能靠守卫。
-      - name: Error-code i18n alignment guard (LANG-ERR-01)
-        id: static-g-59
-        continue-on-error: true
-        run: |
-          node scripts/check-error-i18n.mjs --selftest
-          node scripts/gen-error-i18n.mjs --check
-          node scripts/check-error-i18n.mjs
-      # LANG-ERR-01 的**回退守卫**：上一步只验「码表 ↔ 前端词条 ↔ 生成物」一致，
-      # **不扫描调用点**——新写一处 throw new BadRequestException("中文…") 它照样绿，
-      # 而响应体因此少掉 errorCode，英文用户看到「英文外壳 + 中文报错」。
-      # 本闸把 admin-api 生产代码的裸内置异常 throw 钉在 0（AppError 是唯一允许形态）。
-      - name: Error-code migration regression guard (LANG-ERR-01)
-        id: static-g-60
-        continue-on-error: true
-        run: |
-          node scripts/check-error-migration.mjs --selftest
-          node scripts/check-error-migration.mjs
-      # ADR-026 静态守卫：**状态写必须条件化**的「只减不增」棘轮。
-      # 这类缺陷在测试里永远绿（单线程无并发时「无条件写」与「条件写」行为相同），
-      # 只能靠静态判据 + 基线拦。判据刻意保守，四类：①`.update({ id }, …)` 单键；
-      # ②`createQueryBuilder().update(X).set(…).where(…)` 链里 where 无状态谓词而 set
-      # 写了终态列；③裸 SQL `UPDATE … SET` 无状态谓词（**迁移目录豁免**）；
-      # ④整行 `save(<裸标识符>)` 走基线棘轮（只减不增，超基线才红）——
-      # 第 4 轮测试质量审计实测这几类此前 0 命中，而代码里躺着 118 个它看不见的写站点。
-      # 基线 = scripts/conditional-writes-baseline.json。
-      - name: Conditional state-write guard (ADR-026)
-        id: static-g-61
-        continue-on-error: true
-        run: |
-          node scripts/check-conditional-writes.mjs --selftest
-          node scripts/check-conditional-writes.mjs
-          # 整行 save 的候选清单：**可见性**用（脚本恒 exit 0）。审计指出此前
-          # `--report-saves` 从未在 CI 跑过 ⇒「已知盲区」连报告都没有；基线数字
-          # 已由上一步棘轮把关，这一步只是把候选打进日志，供评审逐条看。
-          node scripts/check-conditional-writes.mjs --report-saves
       # API-I18N（用户决策「openapi/文档站 API 文档双语」）：**API 文档中英齐备**守卫。
       # openapi.json 是入库生成物，其 description/summary 只写中文（产品默认），
       # 英文走 `x-i18n-en` 扩展键，由 `scripts/api-i18n/inject-openapi-en.mjs`
@@ -2182,20 +2095,6 @@ jobs:
           # 真实生成物的形态覆盖改由 API-I18N 的 --selftest 承担（它内含真实文档
           # 样本），故此处不再需要 jest；语言开关的**端到端**断言由
           # admin-api-test（有 npm ci + PG/Redis）里的 swagger-i18n-* spec 覆盖。
-      # 发布配置一致性守卫（改名发布 @autocodeflow/cli 时新增）。
-      # 本仓发版链路跨四份互不校验的配置：release-please-config.json 的
-      # packages / linked-versions，与 release.yml 的 version-guard /
-      # publish-npm 矩阵。任一处漏配都不报错，只会让某个包**静默地**永远发不
-      # 出去或永远不 bump 版本。真实缺陷：packages/acf-cli 早在 a4dad9b 就进了
-      # release-please 的 packages，却漏了 linked-versions，于是被管理却永远
-      # 卡在 1.0.0；同时因包名被 npm 第三方占用而从未发布，仓库里没有任何东西
-      # 会为此报警。零依赖，秒级。
-      - name: Release config consistency guard
-        id: static-g-62
-        continue-on-error: true
-        run: |
-          node scripts/check-release-config.mjs --selftest
-          node scripts/check-release-config.mjs
       # E-38（DEEP_REVIEW 0ef3bbe）：install.sh 单一事实源守卫——content.ts 由
       # scripts/install.sh 构建期生成。这里重跑生成器后用 git diff --exit-code 校验
       # 已提交产物与源同步：只改了 install.sh 忘了重生 content.ts（或反之）即红。
@@ -2218,29 +2117,6 @@ jobs:
         run: |
           node scripts/check-lint-gates.mjs --selftest
           node scripts/check-lint-gates.mjs
-      # R224：`typecheck:all` 必须覆盖「spec 层」（`tsc -p tsconfig.spec.json`）。
-      # 事故形态（R222/R223）：构造器加**必填**参数 ⇒ 用定位参数装配的 spec **整个套件编译失败**；
-      # 而 `tsc --noEmit`（typecheck:api）用的是 **build tsconfig、不含 spec**，
-      # Jest 汇总行又只写 `Tests: 26 passed`（失败套件的用例按 0 计）⇒ 所有局部信号全绿。
-      # 判据：脚本已定义 + 已串进 typecheck:all + 真的用 tsconfig.spec.json + CI 有跑。
-      - name: Typecheck covers specs guard (R224)
-        id: static-g-65
-        continue-on-error: true
-        run: |
-          node scripts/check-typecheck-covers-specs.mjs --selftest
-          node scripts/check-typecheck-covers-specs.mjs
-      # R229：9 个真机探针（r2*-probe.mjs）需要隔离 Redis/真 PG/分钟级 cron ⇒ **不能进 CI**。
-      # 代价：它们**退化时没有任何信号**（文件被删/入口接串/语法坏），而它们是唯一能证明
-      # 「真机行为成立」的资产（R208/R212/R213/R214/R216 的结论全靠它们）——
-      # 一个**默默失效、没人知道已经失效**的验证资产比没有更糟：它会让人以为「有覆盖」。
-      # 本守卫**只查静态可用性**，不连真机（跑一遍最坏 22 分钟，塞进 CI 只会被人注释掉）。
-      # 黑盒 selftest（scripts/check-live-probes-intact.selftest.mjs）原先只接在本地
-      # package.json；本 step 直接 node 调主脚本 ⇒ CI 侧漏跑。改走同一条 npm script，
-      # 让本地/CI 跑同一入口（check:guards-wired 判据③要求自检两面都真跑到）。
-      - name: Live probes intact guard (R229)
-        id: static-g-66
-        continue-on-error: true
-        run: npm run check:live-probes-intact
       # shell「变量名吞掉多字节字符」守卫（desktop-v1.6.0 补发实证）。
       # 裸 `$count` 紧跟全角「（」时，macOS runner 的 /bin/bash 3.2 在非 UTF-8
       # locale 下会把 0xEF 并进变量名 → set -u 下 `count�: unbound variable`
@@ -2255,38 +2131,6 @@ jobs:
         run: |
           node scripts/check-shell-multibyte-var.mjs --selftest
           node scripts/check-shell-multibyte-var.mjs
-      # 守卫接线（N-01 同批）：test:alerts 与 test:env-drift 在根 package.json 里
-      # 早已定义，却从未被任何 workflow 调用——同 E-41 的「写了但没接上」形态：
-      # 告警规则配置（config/monitoring/alerts.yml）的结构/指标名守卫与
-      # .env.example ↔ 三端 configuration 漂移守卫，只在有人记得本地手跑时才存在，
-      # 回归（如 alerts.yml 加了清单外指标、代码消费了未登记 env 键）CI 全绿放行。
-      # 两者均为零依赖 node 脚本，秒级，与上方守卫族同批执行。
-      - name: Alert rules guard
-        id: static-g-68
-        continue-on-error: true
-        run: |
-          node scripts/check-alerts-rules.mjs --selftest
-          node scripts/check-alerts-rules.mjs
-      # OBS-02：告警入站的**加签侧车**自检（零依赖、无网络出口；真实起 HTTP
-      # 服务走真实 TCP）。判据包含金向量（接收侧用 WebCrypto 独立复核）、与
-      # admin-api webhook-hmac.util.ts 的源码级契约对账、上游状态码原样回传
-      # （Alertmanager 的重试语义不能被抹平）、以及 secret 未配置即 fail-closed。
-      # 接线理由同上方守卫族：脚本存在 ≠ 在门禁里跑（写了但没接上）。
-      - name: Alertmanager HMAC proxy selftest (OBS-02)
-        id: static-g-69
-        continue-on-error: true
-        run: node scripts/alertmanager-hmac-proxy.selftest.mjs
-      # SECURITY §3.1：密码策略**后端 ⇔ 前端同源**守卫（零依赖）。判据不是文本
-      # 对比，而是把两侧正则从源码里抽出来**真正执行**：四规则字面量逐字相等 +
-      # 517 个探针上行为等价 + 前端合并正则与其四条规则合取同义。漂移的两种方向
-      # 都是静默故障（表单放行但后端 400 / 表单拒绝后端可接受的密码），且
-      # tsc/eslint/单测都看不见——各自以自己为基准。含 4 条反证的自检。
-      - name: Password policy sync guard (SECURITY §3.1)
-        id: static-g-70
-        continue-on-error: true
-        run: |
-          node scripts/check-password-policy-sync.mjs --selftest
-          node scripts/check-password-policy-sync.mjs
       # T4：--selftest 改跑真脚本子进程并逐条断言退出码 + 报错文本。反证三处历史假绿：
       # ① 动态键 helper（`parseDiskPercent('KEY')` 体内 `process.env[name]`）的实参
       #    对判据完全是个盲区；② pydantic 字段类型解析不了时静默丢弃（该键从判据消失）；
@@ -2298,16 +2142,6 @@ jobs:
         run: |
           node scripts/check-env-drift.mjs --selftest
           node scripts/check-env-drift.mjs
-      # ── R06（2026-11-05）：破坏性变更公告守卫 ──
-      # R05 把执行器出站姿态按契约收口（内网执行器需显式开开关、同机回环恒拒），
-      # 而 docs/UPGRADING.md 的 §9 当时仍写「破坏性变更：无」⇒ 存量部署升级后会
-      # **静默**失去全部派发能力。判据四条：段落存在 / 症状是**实测行** /
-      # 两条修法与回滚齐全 / 启动期可操作告警真的接线（`executorPostureWarning`
-      # 被 main.ts 调用）。零依赖、纯静态，秒级。
-      - name: Upgrade notes guard (R06)
-        id: static-g-72
-        continue-on-error: true
-        run: npm run check:upgrade-notes
       # ── R12（2026-11-05）：真机用例接线守卫 ──
       # R11/R12 的两条真机用例（注册接管 CAS / token 并发幂等）需要 docker + 分钟级，
       # 只能挂 `test:guards:selftests`；若有人加了 package.json 脚本却忘了往链里加，
@@ -2319,44 +2153,6 @@ jobs:
         run: |
           node scripts/check-race-selftests-wired.mjs --selftest
           node scripts/check-race-selftests-wired.mjs
-      # R249：运维脚本的**离线自检**。`reset-admin-password.selftest.sh` 头注原文
-      # 「exercises the dry-run path only, so it is safe in CI and never touches a database」
-      # —— 它自己写着「safe in CI」，却**两边都不跑**（它自 CI 建立以来就没被接过）。
-      # 判据：dry-run 输出的 SQL 含 pgcrypto + 撤销会话、且**密码必须被 <redacted>**；
-      # 短密码被拒。零依赖、秒级、不碰 DB。
-      - name: Reset admin password selftest (R249)
-        id: static-g-74
-        continue-on-error: true
-        run: |
-          bash scripts/reset-admin-password.selftest.sh
-      # R250：**`*.selftest.*` 命名即接线契约**（方法学 468）。本轮用可达性分析扫出
-      # 3 个「叫 selftest 却没人跑」的：demo-seed / demo-failure-seed / demo。
-      # 三者都自证「纯函数自检 / No Docker required, safe for CI」——
-      # 与 R249 同类：命名承诺了「会被跑」，实际从未被跑，比叫 demo.sh 更误导。
-      - name: Demo tooling selftests (R250)
-        id: static-g-75
-        continue-on-error: true
-        run: |
-          node scripts/demo-seed.selftest.mjs
-          node scripts/demo-failure-seed.selftest.mjs
-          bash scripts/demo.selftest.sh
-      # ── R251：`*.selftest.*` 命名即接线契约（方法学 468/469/470）──
-      # 每个 selftest 要么**可达**（被某个入口真的执行），要么**在它自己的头注里**
-      # 写明「为什么不能进链」（needs-env / docker / 分钟级…）。
-      # 为什么不放进豁免清单：469 —— 理由要留在**被执行的对象旁边**，
-      # 打开脚本就能看到，且与代码同生共死（挪走脚本，理由跟着走）。
-      - name: Selftests wired guard (R251)
-        id: static-g-76
-        continue-on-error: true
-        run: |
-          node scripts/check-selftests-wired.mjs --selftest
-          node scripts/check-selftests-wired.mjs
-      - name: Platform logs config & layer-race offline selftests
-        id: static-g-76b
-        continue-on-error: true
-        run: |
-          node scripts/platform-logs-config.selftest.mjs
-          node scripts/executor-protocol-layer-race-selftest.mjs --selftest
       # ── R15（2026-11-05）：运维手册段落 + 启动告警接线守卫 ──
       # 换派生密钥的语义/流程/失效半径写在 docs/operations.md；本守卫断言该节存在且三要素齐全、
       # main.ts 真的调用了 tokenDerivationPostureWarning()、UPGRADING 有交叉引用。
@@ -2367,16 +2163,6 @@ jobs:
         run: |
           node scripts/check-ops-runbook.mjs --selftest
           node scripts/check-ops-runbook.mjs
-      # ── R17（2026-11-05）：reservedSlots 消费点守卫 ──
-      # R16 修掉心跳改小 runningTaskCount 的超卖；同族列 reservedSlots 目前**无消费点**
-      # （派发/容量面零读者，其余 8 处是展示/透传/产生侧，已逐条登记）。
-      # 本守卫把这条事实钉住：容量面一旦出现读者即红，强迫补「不低服务端在途」的下限。
-      - name: Reserved-slots consumer guard (R17)
-        id: static-g-78
-        continue-on-error: true
-        run: |
-          node scripts/check-reserved-slots-consumer.mjs --selftest
-          node scripts/check-reserved-slots-consumer.mjs
       # ── R23（2026-11-05）：executor-node 侧 .env hermeticity ──
       # R04 在 admin-api 收掉三个 .env 入口；executor-node 侧一直没同等约束（main.ts 顶部无条件
       # dotenv.config）。本守卫断言：加载点只在 main.ts 且受 SELFTEST_SKIP_ENV_FILE 约束、
@@ -2387,16 +2173,6 @@ jobs:
         run: |
           node scripts/check-executor-node-env-hermetic.mjs --selftest
           node scripts/check-executor-node-env-hermetic.mjs
-      # ── R24（2026-11-05）：.env 读入面一次性清扫（四端）──
-      # admin-api（R04 三入口）/ executor-node（R23 main.ts）/ executor-python（R24 pydantic
-      # SettingsConfigDict env_file）三端都必须受 SELFTEST_SKIP_ENV_FILE 约束且只认 "1"；
-      # admin-web 断言**无运行期** dotenv 读入（vite 的构建期注入不算污染）。
-      - name: Env entry sweep guard (R24)
-        id: static-g-80
-        continue-on-error: true
-        run: |
-          node scripts/check-env-entry-sweep.mjs --selftest
-          node scripts/check-env-entry-sweep.mjs
       # ── R25（2026-11-05）：SELFTEST_SKIP_ENV_FILE 默认策略 ──
       # 约定三条款（docs/operations.md「自检环境隔离」）：夹具默认开 / 生产不得隐式默认开 /
       # 自检脚本必须显式经 hermeticEnv 传。本守卫断言的是**那个机制**，不是"碰巧没有 .env"。
@@ -2415,20 +2191,6 @@ jobs:
         run: |
           node scripts/check-coverage-floor.mjs --selftest
           node scripts/check-coverage-floor.mjs
-
-      - name: Optional-dep silent no-op guard (R126)
-        id: static-g-82
-        continue-on-error: true
-        run: |
-          node scripts/check-optional-dep-silent-noop.mjs --selftest
-          node scripts/check-optional-dep-silent-noop.mjs
-
-      - name: Destructive global commands guard (R114)
-        id: static-g-83
-        continue-on-error: true
-        run: |
-          node scripts/check-destructive-global-commands.mjs --selftest
-          node scripts/check-destructive-global-commands.mjs
 
       - name: Categories single-source guard (R92)
         id: static-g-84
@@ -2450,69 +2212,6 @@ jobs:
           node scripts/check-mcp-error-hints.mjs --selftest
           node scripts/check-mcp-error-hints.mjs
 
-      # ── R21/task-84：MCP 工具 schema ↔ admin DTO 的自动对账（第四个维度）
-      # 前三面（mcp-tools-probe 的 annotations/工具数、admin-hints 的 ADMIN only 前缀、
-      # check-mcp-error-hints 的错误码表）都不判「数值上限」与「参数在不在后端」——
-      # R20 的两个真错（content 8000 vs @MaxLength(4000)、note 幽灵参数）就是这样全绿通过的。
-      # 本步按 scripts/mcp-admin-dto-map.json 的显式映射逐条回读 controller/DTO 源码核对。
-      - name: MCP tool schema vs admin DTO reconcile (R21)
-        id: static-g-86
-        continue-on-error: true
-        run: |
-          node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
-          node scripts/check-mcp-admin-dto-reconcile.mjs
-
-      # ── 本地 chain-only 守卫补进 CI（owner-ci-guard-parity，2026-12-05）──────
-      # 这两个守卫的**脚本文件名刻意不带 check- 前缀**（mcp-doc-params-guard.mjs /
-      # execution-status-enum-guard.mjs），因此不在 check-guards-wired /
-      # check-guard-liveness 的扫描面里；此前只在本地 test:guards:chain
-      # （guards-chain-steps.json 第 133/134 行，链段 144/145）真跑，CI 从不执行
-      # —— 本地绿、CI 不设防。两条都是零依赖、离线、秒级（自检 15/9 例 + 主跑），
-      # 这里直接调 npm script 与本地链保持单一定义，不引入新依赖/新服务/新 action。
-      - name: MCP doc params vs tool schema guard (chain-only → CI)
-        id: static-g-87
-        continue-on-error: true
-        run: npm run check:mcp-doc-params
-      - name: ExecutionStatus enum vs frontend mappings guard (chain-only → CI)
-        id: static-g-88
-        continue-on-error: true
-        run: npm run check:execution-status-enum
-
-      - name: Cross-end posture consistency guard (R83)
-        id: static-g-89
-        continue-on-error: true
-        run: npm run check:cross-end-consistency
-
-      - name: Guard liveness (V8 coverage) guard (R73)
-        id: static-g-90
-        continue-on-error: true
-        run: |
-          # 自检（276s，PR 关键路径最大单项）只验证「守卫判据本身」：只有 scripts/ 或
-          # guard-selftest 判据库改动时才可能失效。scripts/ 未改动时跳过自检、主跑仍执行
-          # —— 这是**去冗余**而不是放开门禁：自检输入不含本 PR 的业务代码，且 develop push /
-          # schedule / 任何 scripts 改动都会重新跑它。
-          if [ "${{ needs.changes.outputs.scripts }}" = "true" ]; then
-            node scripts/check-guard-liveness.mjs --selftest
-          else
-            echo "::notice::scripts/ 未改动 —— 跳过 check-guard-liveness 自检（主跑仍执行）"
-          fi
-          node scripts/check-guard-liveness.mjs
-
-
-      - name: Live spec skip-gate wiring guard (LIVE-SPECS-WIRED)
-        id: static-g-91
-        continue-on-error: true
-        run: |
-          node scripts/check-live-specs-wired.mjs --selftest
-          node scripts/check-live-specs-wired.mjs
-
-      - name: Posture matrix tables guard (R68)
-        id: static-g-92
-        continue-on-error: true
-        run: |
-          node scripts/check-posture-matrix-tables.mjs --selftest
-          node scripts/check-posture-matrix-tables.mjs
-
       - name: Script main-guard guard (R46)
         id: static-g-93
         continue-on-error: true
@@ -2520,32 +2219,10 @@ jobs:
           node scripts/check-script-main-guard.mjs --selftest
           node scripts/check-script-main-guard.mjs
 
-      # R16 · task-61：跨 root 引共用件缺类型声明（R15 遗留形态）。apps/** / packages/**
-      # / examples/** 的 TS（含 import type / 动态 import / require）引用 scripts/lib/*.mjs
-      # 时，tsc -b 要求同目录 .d.mts/.d.ts；否则只有跑到那个 app 的 build 才红，极易漏。
-      # --selftest：有声明绿 / 缺声明红 / import type 也算 / 只被 .mjs 引用不误报 / 结构红。
-      - name: Shared lib type declarations across roots (R16)
-        id: static-g-94
-        continue-on-error: true
-        run: |
-          node scripts/check-shared-lib-declarations.mjs --selftest
-          node scripts/check-shared-lib-declarations.mjs
-
       - name: Env switch default policy guard (R25)
         run: |
           node scripts/check-env-switch-default-policy.mjs --selftest
           node scripts/check-env-switch-default-policy.mjs
-      # ── DEEP-AUDIT D2-P1-1：compose 部署路径 bwrap 启用守卫（批次 B 补挂）──
-      # test:compose-sandbox 在根 package.json 里早已定义，却从未被任何 workflow
-      # 调用（同 E-41 的「写了但没接上」形态）。纯静态读取（docker-compose.yml
-      # 的 executor-python environment 结构解析 + docs/deployment.md 安全承诺
-      # 是否保留），不需要 docker / npm ci，零依赖秒级，与上方守卫族同批执行。
-      - name: Compose sandbox guard (DEEP-AUDIT D2-P1-1)
-        id: static-g-95
-        continue-on-error: true
-        run: |
-          node scripts/check-compose-sandbox.mjs --selftest
-          node scripts/check-compose-sandbox.mjs
       # ── 2026-10-31：任务内存上限次序守卫（OSS 对照调研 S4-C1）──────────────
       # 任务上限（python RLIMIT_AS / node 进程树看门狗）必须**严格小于**容器
       # mem_limit。倒挂时任务级上限永不先触发，达到容器 cap 时由内核 cgroup OOM
@@ -2560,26 +2237,6 @@ jobs:
         run: |
           node scripts/check-sandbox-limit-order.mjs --selftest
           node scripts/check-sandbox-limit-order.mjs
-      # ── 2026-10-31：SOP 正文供应链扫描（OSS 对照调研 S6-6-1）───────────────
-      # 判据本体在 apps/admin-api/src/modules/sop/sop-body-scan.ts（publish 路径
-      # 调用，SOP_BODY_SCAN_MODE 默认 warn）；这里只跑同一判据的 CLI 自检
-      # （14 例真子进程 + 正例控制组）。**不扫仓内文档**：那会把「文档示例改了」
-      # 变成红灯，真正的裁决点是发布路径而不是 CI 扫仓库。
-      - name: SOP body scan selftest (OSS-recon S6-6-1)
-        id: static-g-97
-        continue-on-error: true
-        run: node scripts/sop-body-scan.mjs --selftest
-      # ── 2026-10-31：admin-web 手写类型「只减不增」棘轮（OSS-recon S3-C3/R11）──
-      # 生成链早已存在（gen:api-types + 本文件后段的双 diff 闸），真存量是
-      # src/api/*.ts 里 133 处局部视图模型（一部分是 OpenAPI 没有的，不该迁）。
-      # 本闸只冻基线（棘轮面 118 处）：新增手写类型即红；基线陈旧（类型被删而
-      # 基线没收紧）也红。结构红：API 目录/生成物缺失、扫描面塌到下界。
-      - name: Web hand-written type drift guard (OSS-recon S3-C3)
-        id: static-g-98
-        continue-on-error: true
-        run: |
-          node scripts/check-web-type-drift.mjs --selftest
-          node scripts/check-web-type-drift.mjs
       # ── 2026-11-03：admin-web 手写类型 ↔ 生成 schema 的**字段级**漂移（S3-C3 续）──
       # 上方那条只冻**名字集合**，看不见字段：`interface Executor` 与生成
       # `ExecutorResponseDto` 语义重复，但生成物有而手写版无 capabilities /
@@ -2595,28 +2252,6 @@ jobs:
         run: |
           node scripts/check-web-type-field-drift.mjs --selftest
           node scripts/check-web-type-field-drift.mjs
-      # ── 2026-11-01：桌面升级-回退路径守卫（OSS-recon S6-6-5）──────────────
-      # 本仓不做自动降级，但「下旧包重装」这条路必须有守卫钉住且文档可照抄：
-      # artifactName 含 ${version}（能定位上一版）→ 文档逐字给出三平台旧包名 +
-      # gh release download + 覆盖安装 + **装完验证** → 配置在 userData 下（回退不丢）。
-      # 不检查真实下载/安装与发布侧是否漏传资产（明确的能力边界）。
-      - name: Desktop upgrade rollback path guard (OSS-recon S6-6-5)
-        id: static-g-100
-        continue-on-error: true
-        run: |
-          node scripts/check-desktop-rollback-path.mjs --selftest
-          node scripts/check-desktop-rollback-path.mjs
-      # ── 2026-11-01：模板/Skill 分发契约守卫（OSS-recon S6-6-3）───────────────
-      # 每个技能目录必须有 manifest.json（name == 目录名、capabilities 复用 SOP 四值域、
-      # entrypoints 必须 canonicalize 后 startsWith(目录)），并与生成的 registry.json
-      # 双向比对（清单有而 registry 缺 ⇒ 缺登记；反之 ⇒ 陈旧）。
-      # 明确不做：清单不携带可执行 hook、不做目录自动遍历装载、不做热插拔。
-      - name: Template/skill manifest guard (OSS-recon S6-6-3)
-        id: static-g-101
-        continue-on-error: true
-        run: |
-          node scripts/check-template-manifest.mjs --selftest
-          node scripts/check-template-manifest.mjs
       # ── 2026-11-01：测试替身保真守卫（ADR-027 的机械落地）─────────────────
       # 事故驱动：G1 给 AgentSessionService 加了 tryAppendEvent，生产代码调它，
       # 但 `scripts/agent-runtime-check.mjs` 里手写的替身没跟上 ⇒ selftests job 报
@@ -2642,17 +2277,6 @@ jobs:
         run: |
           node scripts/check-windows-gui-script.mjs --selftest
           node scripts/check-windows-gui-script.mjs
-      # ── 2026-11-02：跨面脱敏一致性守卫（候选 N8）─────────────────────────
-      # `notification.service.ts` 曾是 util 的内联复制，而通知侧的 util 只认全大写 env /
-      # Bearer / 32+hex / 40+b64 ⇒ 小写凭据（token= / apiKey=）**明文外发**。
-      # 现收成一份实现（src/common/utils/sanitize-secrets.util.ts），四个面都 import 它；
-      # 本守卫要求 3 个运行时入口逐字一致 + 服务面不得内联第二份规则字面量。
-      - name: Cross-surface sanitize parity guard (N8)
-        id: static-g-104
-        continue-on-error: true
-        run: |
-          node scripts/check-sanitize-parity.mjs --selftest
-          node scripts/check-sanitize-parity.mjs
       # ── 2026-11-03：跨端共享缓存锁命名一致性守卫（H-4b）────────────────────
       # 同机两个执行器实例共享同一 WORK_DIR（scripts/install.sh:35 无实例维度）
       # ⇒ 进程内锁互不相干 ⇒ git 缓存被同时 clone 写坏、pkg 缓存 `.zip.part` 互踩。
@@ -2666,6 +2290,567 @@ jobs:
         run: |
           node scripts/check-shared-cache-lock.mjs --selftest
           node scripts/check-shared-cache-lock.mjs
+      # ── E-P2-P6：install.sh artifact sha256 校验回归自检（批次 B 补挂）────
+      # 与上方 install-script-sync 闸互补：sync 闸管「install.sh ↔ content.ts
+      # 单一事实源」，本自检管「install.sh 的 X-SHA256 校验块没被误删/改坏」
+      # （bash -n 语法 + 静态标记断言 + 合成响应头的三态行为回放）。纯静态
+      # 自检，无需网络与 admin-api；bash 在 ubuntu runner 原生可用。
+      - name: install.sh artifact sha256 selftest (E-P2-P6)
+        id: static-g-111
+        continue-on-error: true
+        run: bash scripts/install-artifact-sha256.selftest.sh
+      # ── Tier A（fix-ci-remainder 审计 / ci-chain-parity 补接线）────────────
+      # 这 3 段此前挂在 scripts/ci-chain-parity-guard.mjs 的 EXEMPTIONS 下
+      # （理由「辅助库自检、CI 无独立调用者」）。上轮 fix-ci-remainder 审计评为
+      # Tier A：有检出力、零依赖、秒级，应补 CI 调用者。补上后 EXEMPTIONS 同步删这 3 条，
+      # 否则陈旧豁免 ⇒ 红。三段均为已存在的 npm script，不引入新依赖 / action。
+      - name: Private-IP judge selftest (Tier A)
+        id: static-g-112
+        continue-on-error: true
+        run: npm run check:private-ip
+      - name: Static guard outcomes summary
+        if: always()
+        env:
+          STATIC_GUARD_OUTCOMES: ${{ toJSON(steps) }}
+          STATIC_GUARD_JOB: ${{ github.job }}
+        run: node scripts/ci-static-gate.mjs
+
+  static-guards-3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # R192：`check-upgrade-notes` 要用 `git cat-file -e <sha>` 核实
+          # `docs/UPGRADING.md` 头部「核实基线」里的 sha **真实存在**。
+          # 默认的浅克隆（fetch-depth: 1）拿不到历史提交 ⇒ 那些 sha 全部
+          # 「不可解析」⇒ 守卫结构红（本地全绿、CI 恒红 —— 又一处「本地 ≠ CI」）。
+          # 已在 CI 上实测复现（run 42494920391 的 check-migrations job）。
+          # 完整历史也让 `git log` 类判据（核实基线的先后关系）可判。
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          # 本 job 要装 admin-api / executor-node 两棵依赖（5 分钟级守卫的固定开销），
+          # 此前漏配 cache ⇒ 每次全量下载；补上与其他 job 同款的 npm 缓存。
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - name: Admin-api manifest/lock TypeScript parity
+        # run 46136854131：manifest=^5.9.3 与 lock 根 ^6.0.3 漂移 ⇒ npm ci ERESOLVE
+        # （@nestjs/schematics@12.0.17 peer typescript@^6.0.0）。零依赖、装依赖前先跑。
+        run: npm run check:admin-api-lock-consistency
+      # 2026-11-08 修接线缺陷：本 job 里的 `check:ssrf-parity`（第 ~995 行）三端探针
+      # **需要真依赖**——admin / node 两臂各用**自己 node_modules 的** `ts-node/register`
+      # 跑真 TS 实现（见 scripts/ssrf-category-matrix.mjs 的 spawn 调用）。本 job 此前
+      # 没有任何 `npm ci`，于是 CI 上必然 `Cannot find module 'ts-node/register'`
+      # ⇒ 「三端矩阵采集失败（探针跑不起来）」⇒ 结构红，而本地（有 node_modules）
+      # 全绿——这正是「本地门禁 ≠ CI」的典型形态，已实测复现（把 ts-node 目录移走后
+      # 报错逐字一致）。
+      # 为什么不把该 step 挪到已有依赖的 selftests job：两者当前都红，挪过去只会
+      # 让失败换个地方出现且被别的红掩盖；补齐依赖后本 job 才可能真的变绿。
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/executor-node
+      # T3（第 4 轮测试质量审计）：迁移 up()/down() 对称性棘轮。
+      # 审计实测：122 个迁移里 68 个无 spec；有 spec 的 54 个里 51 个的 down 只做
+      # 文本断言（`expect(typeof down).toBe("function")` 之类），仅 3 个真正执行
+      # down——「写了 down 但跑不通」在测试面基本看不见。判据：up 造出的可逆对象
+      # （表/索引/列/类型/函数/触发器）必须在 down 有对应 DROP；CONCURRENTLY 必须
+      # 两边一致（否则回滚会锁表）；纯数据迁移与分区子表显式豁免；down 显式
+      # throw「不可逆」的须带理由并计入清单。存量违规走基线棘轮
+      # （scripts/migration-symmetry-baseline.json：只允许变好，修好不删也红）。
+      - name: Migration up/down symmetry ratchet
+        id: static-g-02
+        continue-on-error: true
+        run: npm run check:migration-symmetry
+      # BRAND-DRIFT（2026-11-02）：品牌资产的「事实源 → 产物」一致性。
+      # 为什么要它：品牌有两段流水线（矢量六边形 + 位图狐狸），每段都有「源」与
+      # 「落地副本」——favicon、文档站 logo、桌面 icon.{png,ico,icns}。这类资产的
+      # 腐烂**全是静默的**：改了源图忘了重出 PNG（线上还是旧图，且没人会发现，
+      # 因为图「看着还行」）；手改落地副本（下次出图被冲掉，中间那段时间线上跑着
+      # 一份仓库里没有源的图）；两条流水线抢同一个 logo.svg——`npm run brand:svg`
+      # 曾把文档站 logo 静默冲回六边形（真发生过，本轮修掉并加判据④钉住）。
+      # 零依赖 node 脚本，秒级；自检 10 条（每条都有「该红时真的红」的负例）。
+      - name: Brand assets drift guard (BRAND-DRIFT)
+        id: static-g-04
+        continue-on-error: true
+        run: npm run check:brand-drift
+      # SDK 文档真实性（ROADMAP P0-2）：README 的 SDK 示例曾写成「任务里直接就有 ctx」，
+      # 而真实语义是**必须显式引入 SDK**、且 **Glue 脚本不安装 requirements**。
+      # 「照抄官方示例跑不通」是最伤首次成功的一类文档漂移，而且没有任何东西会读它。
+      # 判据 A/B/C + 负向夹具见 scripts/check-sdk-docs-truthfulness.mjs --selftest。
+      # T4（第 4 轮守卫自检审计）：--selftest 改在临时 fixture 树上跑**真子进程**，
+      # 逐条断言退出码 + 报错文本，反证三处「判据变永真」的假绿——围栏口径塌方
+      # （`~~~` → 解析出 0 个围栏）、围栏未闭合（三反引号数为奇数 → 最后一块吞全文）、
+      # 某篇 0 个「含 ctx.* 的围栏」（判据 A 在该文档上一条也扫不到）。
+      # 两行写法与 package.json 的 check:sdk-docs-truthfulness 同义，写在这里便于
+      # 看日志时一眼分辨「自检挂了」还是「文档真漂了」。
+      - name: SDK docs truthfulness guard (P0-2)
+        id: static-g-06
+        continue-on-error: true
+        run: |
+          node scripts/check-sdk-docs-truthfulness.mjs --selftest
+          node scripts/check-sdk-docs-truthfulness.mjs
+      # api-reference.md 的端点表同样是手写清单：实测 openapi 有 194 个路径、文档缺 47 个
+      # （整个 SOP 面、agent-collab、agent sessions、通知静默…）。API 参考缺端点比缺形容词严重——
+      # 读的人会以为「这个能力没有接口」。附录由 openapi 生成，本守卫要求逐字节一致。
+      - name: API reference endpoints vs OpenAPI guard
+        id: static-g-08
+        continue-on-error: true
+        run: node scripts/gen-api-reference-appendix.mjs --check
+      # CLI 命令地图：每节标题带手写计数、标题里再写死总数，没有任何东西校验 → 必然漂。
+      # R69 实测它整节漏掉了 acf mutex（4 个子命令），而「63」恰好就是漏掉那 4 个的数。
+      # T4：--selftest 在临时 fixture 树上跑真脚本，反证「缺节 / 计数不符 / 标题格式变 /
+      # 父命令解析失败 / 扫描面塌了」这五种形态，防止判据在重构中退化成「0 错全绿」。
+      - name: CLI command map vs code guard
+        id: static-g-10
+        continue-on-error: true
+        run: |
+          node scripts/check-cli-doc.mjs --selftest
+          node scripts/check-cli-doc.mjs
+      # 「文件存在 ≠ 在链路里」的第四个载体：packages 下有 pyproject/package.json 却没接进 release.yml
+      # 的包，版本守卫与发布矩阵都覆盖不到（实测四个 Python 库版本冻结在 0.2.3、仓内零消费者）。
+      # T4：--selftest 反证「packages/foo 被 packages/foo-legacy 冒充接线 / 注释掉的发布项算接线 /
+      # 坏 package.json 静默跳过 / --report 吞掉结构错误」，并钉住基线双向（已接线、已不存在）。
+      - name: Publishable packages are wired into release.yml
+        id: static-g-11
+        continue-on-error: true
+        run: |
+          node scripts/check-publishable-wiring.mjs --selftest
+          node scripts/check-publishable-wiring.mjs
+      # CIR-05（第 3 轮审计）：`uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4` 里的 v4 是**可变引用**——上游
+      # 移动 tag（发布事故/账号被盗/仓库被接管）时，CI **在无代码变更的情况下**执行另一份
+      # 代码，而这些 job 里都有 secrets 与 GITHUB_TOKEN（发布、PyPI、Pages、docker push）。
+      # 106 处现全部固定到 40 位 SHA（保留 `# v7` 注释便于升级）。附带两条反漂移：
+      # 同一 action 被固定成两个 SHA → warn；pull_request_target 需 `# allow-prt: 理由`。
+      # T4：--selftest 由「内存 fixture + 只数 errors.length」改成**真子进程**（`--root`
+      # 指向临时树），反证注释里的 uses 被算数、读不出的 workflow 被静默跳过、
+      # `.github/actions/**` 扫描面塌方、以及「0 处 uses = 全部已固定」的结构假绿。
+      - name: Third-party actions are pinned to commit SHAs
+        id: static-g-13
+        continue-on-error: true
+        run: |
+          node scripts/check-workflow-actions-pinned.mjs --selftest
+          node scripts/check-workflow-actions-pinned.mjs
+      # 同一族缺陷的另一半（rt-5）：@Cron 回调不被 await，方法体裸奔时一次瞬态
+      # DB 错误 = unhandledRejection → gracefulFatalShutdown → 整实例 exit(1)。
+      # 首跑就抓出 7 处（含审计漏算的 30s 级 markStaleOffline）。
+      # T4：--selftest 反证「注释里的 try/guardedCron 算闸」「try/finally 无 catch 算闸」
+      # 「解析不了的 @Cron 被 continue 静默跳过」「排除前缀没写 / 导致外溢」+ 扫描面塌方/
+      # 事实源缺失/guardTick 未委托 guardedCron 的结构红。
+      - name: Every @Cron body has a top-level exception guard
+        id: static-g-16
+        continue-on-error: true
+        run: |
+          node scripts/check-cron-guard.mjs --selftest
+          node scripts/check-cron-guard.mjs
+      # atlas 的「N 个 X」自述同样会腐烂：迁移数曾停在 60（实际 103）、模块索引漏了 agent。
+      # T4：--selftest 反证四条判据（迁移数/首尾、模块表双向、应用数、「下一批次」标记）+
+      # 两处数字/名字前缀误配的假绿 + 事实源被清空/改名时的结构红。
+      - name: Atlas self-declared counts vs code
+        id: static-g-18
+        continue-on-error: true
+        run: |
+          node scripts/check-atlas-counts.mjs --selftest
+          node scripts/check-atlas-counts.mjs
+      # 凭据类值不得用 ===/== 比较。这条纪律被实现了 4 遍（4 app / 12 文件），
+      # 但没有任何东西阻止某处退化成 === —— 那种退化功能上完全等价，只有时序不同，
+      # 测试不会红、review 也难看出。R81 起把它变成静态判据。
+      # T4：--selftest 反证「同一行第二处比较」「注释里出现 timingSafeEqual 即放行」
+      # 两处假绿 + 豁免标记/长度判+timingSafeEqual 的合法形态 + 分母下界。
+      - name: Constant-time credential comparison guard
+        id: static-g-22
+        continue-on-error: true
+        run: |
+          node scripts/check-constant-time-compare.mjs --selftest
+          node scripts/check-constant-time-compare.mjs
+      # WORKFLOW-YAML（2026-11-04）：**本守卫守的是"检查还能不能跑"**。
+      # 事故：`14209744` 加的 step 名里含 `report-only: plan`（未加引号的纯量含 `: `）
+      # ⇒ 整个 ci.yml 解析失败 ⇒ GitHub 侧 38 个 job 全不跑，而当天**所有守卫仍然全绿**
+      # （因为没有任何守卫读 workflow 的 YAML 语法）。判据见 scripts/check-workflow-yaml.mjs：
+      # ①语法层（**零新增依赖**：按 js-yaml → PyYAML → yq → Ruby Psych 顺序探测
+      #   **机器上已有**的解析器；本 job 无 npm ci ⇒ node_modules 不存在，js-yaml 在
+      #   这里不可用，而 runner 镜像自带 yq 与 Ruby(Psych) ⇒ 至少一个总在；
+      #   一个都找不到 ⇒ 结构红，绝不降级为「只做针对性检查」而报绿）；
+      # ②针对性层（点名「未加引号的值含冒号+空格」的行并给出可直接照抄的修法）。
+      - name: Workflow files are parseable YAML
+        id: static-g-23
+        continue-on-error: true
+        run: npm run check:workflow-yaml
+      # JEST-FLAG（静默无效 flag 守卫）：Jest 会把不认识的 `--xxx` 静默忽略（EXIT 0、
+      # 不报 unrecognized option），`--retryTimes=2` 就是这样长期写在 CI 命令里却从未生效。
+      # 本守卫从 `jest --help` 解析真实支持的长选项面，加带理由的白名单（如
+      # workerIdleMemoryLimit：配置期权、--showConfig 实测生效但未列入 help），扫 ci.yml 与
+      # coverage-snapshot.mjs 里 jest 命令的 `--flag=` / `--flag ` token：未支持且未登记
+      # 即点名 file:line 判红；扫描面/help 解析塌了也判红（反永真）。零依赖、秒级；
+      # --selftest 用真子进程 + 临时夹具自检。找不到 admin-api 的 jest 二进制时优雅 SKIP，
+      # 不让未装该端依赖的守卫 job 稳定红。
+      - name: Jest CLI flags are real (no silently-ignored flags)
+        id: static-g-24
+        continue-on-error: true
+        run: npm run check:jest-cli-flags
+      # SHELL-RUNTIME（R3 交接）：executor-node 的 alpine 运行时镜像必须装 bash —— POSIX
+      # shell 任务在 execute.ts:2849 硬编码 spawn('bash')，python 端 execute.py:1226 也是
+      # bash -c；缺 bash 时任务 ENOENT/exit 127。守卫按最后一个 FROM 只判运行时 stage，
+      # 拒绝 builder-only、注释里的包、`|| true` 吞失败、bash-completion 近似名和两端
+      # argv parity 漂移；--selftest 7 例真子进程夹具，零依赖、离线、秒级。
+      - name: Executor shell runtime has bash in image
+        id: static-g-25
+        continue-on-error: true
+        run: npm run check:executor-shell-runtime
+      # A8-②：治「零清单包从判据里消失」。既有判据的入口是「有清单且非 private」，
+      # 于是数据包（executor-protocol / contract-fixtures）与 private 包（docs-site）
+      # 同时从所有判据里消失，「不适用」与「合规」在报告里长得一样。
+      # 反证：只被注释提到不算 import / consumer 文件不存在 / consumer 里对不上 / 登记腐烂。
+      - name: Every package has a provable consumer (or is registered)
+        id: static-g-27
+        continue-on-error: true
+        run: |
+          node scripts/check-package-adoption.mjs --selftest
+          node scripts/check-package-adoption.mjs
+      # A8-③：治「无上限的增长」（**不是拆分指令**）。阈值故意宽松，基线只减不增：
+      # 超 ceiling ⇒ 红；全部度量回到阈值内 ⇒ 红（要求删条目）；条数上限 = 97，不许新增。
+      # 反证：注释不算行数 / 基线内继续变大 / 基线腐烂 / ALLOW 缺理由 / 扫描面塌方。
+      - name: Source size caps (non-comment lines, function bodies, DI ctor arity)
+        id: static-g-28
+        continue-on-error: true
+        run: |
+          node scripts/check-size-caps.mjs --selftest
+          node scripts/check-size-caps.mjs
+      # R4-登记：治「spec 用正则读实现源码文本」这一类 —— 它让「搬常量/搬函数/改
+      # 别名」从零风险重构变成**破坏测试**，且**在类型系统里完全静默**（tsc 绿、
+      # 运行时也绿，只有恰好跑到那条 spec 才红）。判据四条：结构 / needle 漂移即红
+      # （±20 行）/ reviewBy 过期即红 / **机器扫描出未登记的新项即红**。
+      # 登记的生成来源是**机器扫描**（人工只决定 tier 与 disposition）——人工清单
+      # 实测漏了 80%（12 vs 30），所以不许用「没登记」来表达「不存在」。
+      - name: Source-text contracts registry (specs reading implementation source)
+        id: static-g-30
+        continue-on-error: true
+        run: |
+          node scripts/check-source-text-contracts.mjs --selftest
+          node scripts/check-source-text-contracts.mjs
+
+      # R288：变异体残留扫描（扫未提交改动的 `+` 行；干净检出下恒绿，故只在有脏改动时有效，
+      # 这里放一份是为了让「这个守卫存在」在 CI 里可见）
+      - name: Mutation residue scan
+        id: static-g-32
+        continue-on-error: true
+        run: npm run check:mutation-residue
+      # demo-headless-agent 的 workDir 清理契约是零依赖静态断言；此前只在头注里借
+      # 演示脚本的理由豁免，两边都没真跑。判据：失败路径/尾部 catch 必须先清理再 exit。
+      - name: Demo headless agent workDir cleanup selftest
+        id: static-g-35
+        continue-on-error: true
+        run: npm run check:demo-headless-agent-selftest
+      # B2：治「协作者内部直调自己的 public 方法」。Facade 转发层同时是 **spy 拦截面** ——
+      # 协作者 self-call 会让 Facade 上的 jest.spyOn 拦不到，**既有的实现级断言静默失效**
+      # （不报错、永远通过）。本项目实测过两次（B1a 的 recordDeploymentEvent、B2 的
+      # cleanupOldTaskExecutions）。判据含自证有牙：往真实协作者塞一个 self-call ⇒ 必须红。
+      - name: Collaborator self-call ban (facade must stay the spy boundary)
+        id: static-g-37
+        continue-on-error: true
+        run: |
+          node scripts/check-collaborator-self-call.mjs --selftest
+          node scripts/check-collaborator-self-call.mjs
+      # 模块环守卫（ARCH-01/02/03，ledger S4-1）：三边界解耦后环数 ≤ 1（仅剩 scheduler↔task）。
+      - name: Module cycle guard
+        id: static-g-117
+        continue-on-error: true
+        run: |
+          node scripts/check-module-cycles.mjs --selftest
+          node scripts/check-module-cycles.mjs
+      # R250：MCP path 模板插值守卫。R249 修复了 API 响应 id 直拼 path，但逐调用点
+      # 约定无法阻止下一处复发；本地 check:mcp-path-safety 已含 --selftest + 主判据，
+      # 这里补 CI 面，满足 check-guards-wired 的双面接线判据。
+      - name: MCP path safety guard
+        id: static-g-40
+        continue-on-error: true
+        run: npm run check:mcp-path-safety
+      # 第 4 轮守卫审计：本判据自己也曾误绿（注释掉的步骤算接线、npm run
+      # check:all 命中 check）。selftest 用临时假根复现这两种形态，防止
+      # 「守卫的守卫」在重构中退化成子串匹配。
+      - name: Guards-wired guard itself has teeth (selftest)
+        id: static-g-42
+        continue-on-error: true
+        run: node scripts/check-guards-wired.mjs --selftest
+      # zh 翻译质量守卫：判据与 apps/admin-web/src/__tests__/i18n-zh-translation-quality.test.ts
+      # 同源，但那份 spec 只在 test:web（vitest）里跑——若 test:web 被跳过就无人发现
+      # 「整句英文被原样复制进 zh 词条」。这里把零依赖 CLI 形态接到 CI 守卫面，
+      # 与本地 test:guards:repo 双面同跑；自检随 npm script 一并执行（--selftest && 主跑）。
+      - name: zh translation quality guard (no untranslated-English residue)
+        id: static-g-43
+        continue-on-error: true
+        run: npm run check:i18n-zh-translation
+      # desktop 的 selftest 必须被 test:main 执行：48 个文件里曾有 2 个（browser / package-candidate）
+      # 从未在 CI 跑过，而它们的头注都写着「Run via: npm run test:main」——文档说它跑，实际不跑。
+      # T4：--selftest 反证「npm run test:main:subset 被当成跑了 test:main」（前缀误配）、
+      # 「只在 schedule 上跑的 job 被当成随 push 运行」、执行点归属不到 job 时的静默跳过，
+      # 以及 src/main 消失 / 清单解析不到任何项的结构红。
+      - name: Desktop selftests are wired into test:main
+        id: static-g-47
+        continue-on-error: true
+        run: |
+          node scripts/check-desktop-selftests-wired.mjs --selftest
+          node scripts/check-desktop-selftests-wired.mjs
+      # R10 · task-43：桌面端此前**没有独立 i18n 守卫**——admin-web 的
+      # scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行；口径只靠
+      # texts-connect.ts 键位成对 + 手写 selftest 断言，漏 en 不会被发现（9 张表 395 键
+      # 全靠人眼）。判据：zh/en 键集合相等 / 9 个取值函数的静态引用键都存在 /
+      # 占位符下标两侧同集合 / 跨文件不重复 / 反永真下界。自检含「判据自身反证」。
+      # 单独一步而不是塞进 test:main：它要能独立红、独立归因。
+      - name: Desktop i18n key parity guard
+        id: static-g-48
+        continue-on-error: true
+        run: npm run check:desktop-i18n-keys
+      # ARCH-28b（N-01）：no-hoisting 安装模型守卫。turbo 多包模式要求根 manifest
+      # 提供 workspace 发现面，而本仓一旦把 8 个子项目列进根 workspaces，npm 的
+      # prefix 就上移到仓库根，**8 个子项目的 npm ci 全部 ERESOLVE 失败**（实测
+      # 2026-09-27，见 docs/archive/reports/arch-28b-turbo-adoption.md §3）；报错文本还与被跑的
+      # 项目无关（在 executor-node 里跑，报的是 admin-api 的 ioredis/typeorm），
+      # 且部分列出时"红一半绿一半"最易被当 flake。故直接盯结构，不看退出码。
+      - name: No-hoisting install model guard (ARCH-28b/N-01)
+        id: static-g-50
+        continue-on-error: true
+        run: |
+          node scripts/check-no-hoisting.mjs --selftest
+          node scripts/check-no-hoisting.mjs
+      # PK-26（A8）：TS 枚举 ⊆ PG 枚举 静态守卫——防 scheduler 写路径枚举漂移
+      # （N2 教训第三次重演兜底）。零依赖 node 脚本，秒级。
+      # T4：--selftest 用**真实映射表**生成一棵自洽 fixture 树并以 `--root` 跑真子进程，
+      # 反证「漂移落在中间成员被漏掉」「--report 在扫描面塌了时仍 exit 0」
+      # 「migrations 目录缺失 = 0 个漂移」三处假绿，外加两条扫描面下界（12/30）。
+      - name: Enum drift guard (PK-26/A8)
+        id: static-g-51
+        continue-on-error: true
+        run: |
+          node scripts/check-enum-drift.mjs --selftest
+          node scripts/check-enum-drift.mjs
+      # P1-c（2026-11-03，契约源域）：协议**破坏性变更守卫**。
+      # protocol.json 的 versioning.evolutionRules 有 4 条文字规则却**无机械执行**。
+      # 判据语义借鉴 oasdiff（ERR/WARN/INFO + --fail-on）与 buf breaking 的规则名，
+      # 取 buf 的 **WIRE_JSON 档**（本仓是 JSON 线缆；WIRE 档会漏判 int→long 这类）。
+      # breaking 必红；needs-review（default/pattern/description）只列不红；
+      # 豁免走 --acknowledge <id>:<理由> + 入账文件（只增不删、理由必填）。
+      - name: Protocol breaking-change guard (P1-c)
+        id: static-g-57
+        continue-on-error: true
+        run: |
+          node scripts/check-protocol-breaking.mjs --selftest
+          node scripts/check-protocol-breaking.mjs
+      # LANG-ERR-01（用户决策「全量错误码化」）：**错误码 ↔ 前端词条**对齐守卫。
+      # 后端只抛稳定码 + 参数（AppError），文案由前端按当前语言渲染；同一句话
+      # 因此被拆到两个位置，必然有三种**静默**漂移：① 后端加了码前端没加词条 →
+      # 英文用户悄悄看到中文兜底（zh 用户完全正常，极难发现）；② zh 词条与后端
+      # 模板措辞不一致 → 同一失败在 API 文档与界面上两种说法；③ 孤儿词条 →
+      # 永远不可能渲染却一直要被翻译评审。三类都不报错、不影响构建，只能靠守卫。
+      - name: Error-code i18n alignment guard (LANG-ERR-01)
+        id: static-g-59
+        continue-on-error: true
+        run: |
+          node scripts/check-error-i18n.mjs --selftest
+          node scripts/gen-error-i18n.mjs --check
+          node scripts/check-error-i18n.mjs
+      # ADR-026 静态守卫：**状态写必须条件化**的「只减不增」棘轮。
+      # 这类缺陷在测试里永远绿（单线程无并发时「无条件写」与「条件写」行为相同），
+      # 只能靠静态判据 + 基线拦。判据刻意保守，四类：①`.update({ id }, …)` 单键；
+      # ②`createQueryBuilder().update(X).set(…).where(…)` 链里 where 无状态谓词而 set
+      # 写了终态列；③裸 SQL `UPDATE … SET` 无状态谓词（**迁移目录豁免**）；
+      # ④整行 `save(<裸标识符>)` 走基线棘轮（只减不增，超基线才红）——
+      # 第 4 轮测试质量审计实测这几类此前 0 命中，而代码里躺着 118 个它看不见的写站点。
+      # 基线 = scripts/conditional-writes-baseline.json。
+      - name: Conditional state-write guard (ADR-026)
+        id: static-g-61
+        continue-on-error: true
+        run: |
+          node scripts/check-conditional-writes.mjs --selftest
+          node scripts/check-conditional-writes.mjs
+          # 整行 save 的候选清单：**可见性**用（脚本恒 exit 0）。审计指出此前
+          # `--report-saves` 从未在 CI 跑过 ⇒「已知盲区」连报告都没有；基线数字
+          # 已由上一步棘轮把关，这一步只是把候选打进日志，供评审逐条看。
+          node scripts/check-conditional-writes.mjs --report-saves
+      # 发布配置一致性守卫（改名发布 @autocodeflow/cli 时新增）。
+      # 本仓发版链路跨四份互不校验的配置：release-please-config.json 的
+      # packages / linked-versions，与 release.yml 的 version-guard /
+      # publish-npm 矩阵。任一处漏配都不报错，只会让某个包**静默地**永远发不
+      # 出去或永远不 bump 版本。真实缺陷：packages/acf-cli 早在 a4dad9b 就进了
+      # release-please 的 packages，却漏了 linked-versions，于是被管理却永远
+      # 卡在 1.0.0；同时因包名被 npm 第三方占用而从未发布，仓库里没有任何东西
+      # 会为此报警。零依赖，秒级。
+      - name: Release config consistency guard
+        id: static-g-62
+        continue-on-error: true
+        run: |
+          node scripts/check-release-config.mjs --selftest
+          node scripts/check-release-config.mjs
+      # R229：9 个真机探针（r2*-probe.mjs）需要隔离 Redis/真 PG/分钟级 cron ⇒ **不能进 CI**。
+      # 代价：它们**退化时没有任何信号**（文件被删/入口接串/语法坏），而它们是唯一能证明
+      # 「真机行为成立」的资产（R208/R212/R213/R214/R216 的结论全靠它们）——
+      # 一个**默默失效、没人知道已经失效**的验证资产比没有更糟：它会让人以为「有覆盖」。
+      # 本守卫**只查静态可用性**，不连真机（跑一遍最坏 22 分钟，塞进 CI 只会被人注释掉）。
+      # 黑盒 selftest（scripts/check-live-probes-intact.selftest.mjs）原先只接在本地
+      # package.json；本 step 直接 node 调主脚本 ⇒ CI 侧漏跑。改走同一条 npm script，
+      # 让本地/CI 跑同一入口（check:guards-wired 判据③要求自检两面都真跑到）。
+      - name: Live probes intact guard (R229)
+        id: static-g-66
+        continue-on-error: true
+        run: npm run check:live-probes-intact
+      # 守卫接线（N-01 同批）：test:alerts 与 test:env-drift 在根 package.json 里
+      # 早已定义，却从未被任何 workflow 调用——同 E-41 的「写了但没接上」形态：
+      # 告警规则配置（config/monitoring/alerts.yml）的结构/指标名守卫与
+      # .env.example ↔ 三端 configuration 漂移守卫，只在有人记得本地手跑时才存在，
+      # 回归（如 alerts.yml 加了清单外指标、代码消费了未登记 env 键）CI 全绿放行。
+      # 两者均为零依赖 node 脚本，秒级，与上方守卫族同批执行。
+      - name: Alert rules guard
+        id: static-g-68
+        continue-on-error: true
+        run: |
+          node scripts/check-alerts-rules.mjs --selftest
+          node scripts/check-alerts-rules.mjs
+      # SECURITY §3.1：密码策略**后端 ⇔ 前端同源**守卫（零依赖）。判据不是文本
+      # 对比，而是把两侧正则从源码里抽出来**真正执行**：四规则字面量逐字相等 +
+      # 517 个探针上行为等价 + 前端合并正则与其四条规则合取同义。漂移的两种方向
+      # 都是静默故障（表单放行但后端 400 / 表单拒绝后端可接受的密码），且
+      # tsc/eslint/单测都看不见——各自以自己为基准。含 4 条反证的自检。
+      - name: Password policy sync guard (SECURITY §3.1)
+        id: static-g-70
+        continue-on-error: true
+        run: |
+          node scripts/check-password-policy-sync.mjs --selftest
+          node scripts/check-password-policy-sync.mjs
+      # R249：运维脚本的**离线自检**。`reset-admin-password.selftest.sh` 头注原文
+      # 「exercises the dry-run path only, so it is safe in CI and never touches a database」
+      # —— 它自己写着「safe in CI」，却**两边都不跑**（它自 CI 建立以来就没被接过）。
+      # 判据：dry-run 输出的 SQL 含 pgcrypto + 撤销会话、且**密码必须被 <redacted>**；
+      # 短密码被拒。零依赖、秒级、不碰 DB。
+      - name: Reset admin password selftest (R249)
+        id: static-g-74
+        continue-on-error: true
+        run: |
+          bash scripts/reset-admin-password.selftest.sh
+      # R250：**`*.selftest.*` 命名即接线契约**（方法学 468）。本轮用可达性分析扫出
+      # 3 个「叫 selftest 却没人跑」的：demo-seed / demo-failure-seed / demo。
+      # 三者都自证「纯函数自检 / No Docker required, safe for CI」——
+      # 与 R249 同类：命名承诺了「会被跑」，实际从未被跑，比叫 demo.sh 更误导。
+      - name: Demo tooling selftests (R250)
+        id: static-g-75
+        continue-on-error: true
+        run: |
+          node scripts/demo-seed.selftest.mjs
+          node scripts/demo-failure-seed.selftest.mjs
+          bash scripts/demo.selftest.sh
+      # ── R17（2026-11-05）：reservedSlots 消费点守卫 ──
+      # R16 修掉心跳改小 runningTaskCount 的超卖；同族列 reservedSlots 目前**无消费点**
+      # （派发/容量面零读者，其余 8 处是展示/透传/产生侧，已逐条登记）。
+      # 本守卫把这条事实钉住：容量面一旦出现读者即红，强迫补「不低服务端在途」的下限。
+      - name: Reserved-slots consumer guard (R17)
+        id: static-g-78
+        continue-on-error: true
+        run: |
+          node scripts/check-reserved-slots-consumer.mjs --selftest
+          node scripts/check-reserved-slots-consumer.mjs
+      # ── R24（2026-11-05）：.env 读入面一次性清扫（四端）──
+      # admin-api（R04 三入口）/ executor-node（R23 main.ts）/ executor-python（R24 pydantic
+      # SettingsConfigDict env_file）三端都必须受 SELFTEST_SKIP_ENV_FILE 约束且只认 "1"；
+      # admin-web 断言**无运行期** dotenv 读入（vite 的构建期注入不算污染）。
+      - name: Env entry sweep guard (R24)
+        id: static-g-80
+        continue-on-error: true
+        run: |
+          node scripts/check-env-entry-sweep.mjs --selftest
+          node scripts/check-env-entry-sweep.mjs
+
+      # ── R21/task-84：MCP 工具 schema ↔ admin DTO 的自动对账（第四个维度）
+      # 前三面（mcp-tools-probe 的 annotations/工具数、admin-hints 的 ADMIN only 前缀、
+      # check-mcp-error-hints 的错误码表）都不判「数值上限」与「参数在不在后端」——
+      # R20 的两个真错（content 8000 vs @MaxLength(4000)、note 幽灵参数）就是这样全绿通过的。
+      # 本步按 scripts/mcp-admin-dto-map.json 的显式映射逐条回读 controller/DTO 源码核对。
+      - name: MCP tool schema vs admin DTO reconcile (R21)
+        id: static-g-86
+        continue-on-error: true
+        run: |
+          node scripts/check-mcp-admin-dto-reconcile.mjs --selftest
+          node scripts/check-mcp-admin-dto-reconcile.mjs
+
+      # ── 本地 chain-only 守卫补进 CI（owner-ci-guard-parity，2026-12-05）──────
+      # 这两个守卫的**脚本文件名刻意不带 check- 前缀**（mcp-doc-params-guard.mjs /
+      # execution-status-enum-guard.mjs），因此不在 check-guards-wired /
+      # check-guard-liveness 的扫描面里；此前只在本地 test:guards:chain
+      # （guards-chain-steps.json 第 133/134 行，链段 144/145）真跑，CI 从不执行
+      # —— 本地绿、CI 不设防。两条都是零依赖、离线、秒级（自检 15/9 例 + 主跑），
+      # 这里直接调 npm script 与本地链保持单一定义，不引入新依赖/新服务/新 action。
+      - name: MCP doc params vs tool schema guard (chain-only → CI)
+        id: static-g-87
+        continue-on-error: true
+        run: npm run check:mcp-doc-params
+
+      - name: Cross-end posture consistency guard (R83)
+        id: static-g-89
+        continue-on-error: true
+        run: npm run check:cross-end-consistency
+
+
+      - name: Live spec skip-gate wiring guard (LIVE-SPECS-WIRED)
+        id: static-g-91
+        continue-on-error: true
+        run: |
+          node scripts/check-live-specs-wired.mjs --selftest
+          node scripts/check-live-specs-wired.mjs
+
+      # R16 · task-61：跨 root 引共用件缺类型声明（R15 遗留形态）。apps/** / packages/**
+      # / examples/** 的 TS（含 import type / 动态 import / require）引用 scripts/lib/*.mjs
+      # 时，tsc -b 要求同目录 .d.mts/.d.ts；否则只有跑到那个 app 的 build 才红，极易漏。
+      # --selftest：有声明绿 / 缺声明红 / import type 也算 / 只被 .mjs 引用不误报 / 结构红。
+      - name: Shared lib type declarations across roots (R16)
+        id: static-g-94
+        continue-on-error: true
+        run: |
+          node scripts/check-shared-lib-declarations.mjs --selftest
+          node scripts/check-shared-lib-declarations.mjs
+      # ── DEEP-AUDIT D2-P1-1：compose 部署路径 bwrap 启用守卫（批次 B 补挂）──
+      # test:compose-sandbox 在根 package.json 里早已定义，却从未被任何 workflow
+      # 调用（同 E-41 的「写了但没接上」形态）。纯静态读取（docker-compose.yml
+      # 的 executor-python environment 结构解析 + docs/deployment.md 安全承诺
+      # 是否保留），不需要 docker / npm ci，零依赖秒级，与上方守卫族同批执行。
+      - name: Compose sandbox guard (DEEP-AUDIT D2-P1-1)
+        id: static-g-95
+        continue-on-error: true
+        run: |
+          node scripts/check-compose-sandbox.mjs --selftest
+          node scripts/check-compose-sandbox.mjs
+      # ── 2026-10-31：SOP 正文供应链扫描（OSS 对照调研 S6-6-1）───────────────
+      # 判据本体在 apps/admin-api/src/modules/sop/sop-body-scan.ts（publish 路径
+      # 调用，SOP_BODY_SCAN_MODE 默认 warn）；这里只跑同一判据的 CLI 自检
+      # （14 例真子进程 + 正例控制组）。**不扫仓内文档**：那会把「文档示例改了」
+      # 变成红灯，真正的裁决点是发布路径而不是 CI 扫仓库。
+      - name: SOP body scan selftest (OSS-recon S6-6-1)
+        id: static-g-97
+        continue-on-error: true
+        run: node scripts/sop-body-scan.mjs --selftest
+      # ── 2026-10-31：admin-web 手写类型「只减不增」棘轮（OSS-recon S3-C3/R11）──
+      # 生成链早已存在（gen:api-types + 本文件后段的双 diff 闸），真存量是
+      # src/api/*.ts 里 133 处局部视图模型（一部分是 OpenAPI 没有的，不该迁）。
+      # 本闸只冻基线（棘轮面 118 处）：新增手写类型即红；基线陈旧（类型被删而
+      # 基线没收紧）也红。结构红：API 目录/生成物缺失、扫描面塌到下界。
+      - name: Web hand-written type drift guard (OSS-recon S3-C3)
+        id: static-g-98
+        continue-on-error: true
+        run: |
+          node scripts/check-web-type-drift.mjs --selftest
+          node scripts/check-web-type-drift.mjs
+      # ── 2026-11-01：模板/Skill 分发契约守卫（OSS-recon S6-6-3）───────────────
+      # 每个技能目录必须有 manifest.json（name == 目录名、capabilities 复用 SOP 四值域、
+      # entrypoints 必须 canonicalize 后 startsWith(目录)），并与生成的 registry.json
+      # 双向比对（清单有而 registry 缺 ⇒ 缺登记；反之 ⇒ 陈旧）。
+      # 明确不做：清单不携带可执行 hook、不做目录自动遍历装载、不做热插拔。
+      - name: Template/skill manifest guard (OSS-recon S6-6-3)
+        id: static-g-101
+        continue-on-error: true
+        run: |
+          node scripts/check-template-manifest.mjs --selftest
+          node scripts/check-template-manifest.mjs
       # ── 2026-11-02：主表写入点脱敏守卫（R2b 标本驱动）────────────────────
       # `agent-step.entity.ts` 注释写着「已脱敏」而 code 是 `content: input.content ?? null`
       # ——**原样写入、零脱敏**；工具行 errorMessage 的四个写入点同样如此。
@@ -2698,66 +2883,78 @@ jobs:
         run: |
           node scripts/check-credential-columns.mjs --selftest
           node scripts/check-credential-columns.mjs
-      # ── 2026-11-02：事件尺寸上限一致性守卫（候选 N13）──────────────────
-      # 批字节上限的推导（32 条 × 2 KiB × 2 倍转义 < 256 KiB）**只写在注释里**，
-      # 改了单条/条数上限它就失效且不报错 ⇒ 本守卫把它变成机械保证。
-      - name: Agent event size-limit coherence guard (N13)
-        id: static-g-109
-        continue-on-error: true
-        run: |
-          node scripts/check-agent-event-limits.mjs --selftest
-          node scripts/check-agent-event-limits.mjs
-      # ── 2026-10-23：compose 服务地址注入守卫 ──────────────────────────────
-      # 「包注册中心」的 PyPI/npm 列表在所有 Docker 部署下必然 502：controller 读
-      # PYPI_REGISTRY_URL / NPM_REGISTRY_URL / REGISTRY_USER / REGISTRY_PASS，
-      # 而 admin-api 服务块一个都没注入 → 容器内回落 localhost:8003（指向自己）。
-      # 单测显式注入 env 所以一直绿——「mock 不等于能跑」的典型。
-      # 本守卫把「controller 读的键必须在 compose 的 admin-api 里有出处」钉死。
-      # T4：--selftest 改跑真脚本子进程并逐条断言退出码 + 报错文本（11 条）。反证
-      # 四处历史假绿：① 兄弟服务头带尾注/锚点时旧解析器结束不了 admin-api 的块，
-      # 兄弟服务的 environment 顶包；② `KEY: ""` / `${X:-}` 空值算「已注入」；
-      # ③ 注释掉的 config.get 算数；④ PYPI_REGISTRY_URL 的豁免不校验派生源。
-      # 另有事实源缺失（compose / controller）与扫描面下界（服务数 / env 键数 /
-      # controller 键数）的结构红。
-      - name: Compose service address injection guard
-        id: static-g-110
-        continue-on-error: true
-        run: |
-          node scripts/check-compose-service-env.mjs --selftest
-          node scripts/check-compose-service-env.mjs
-      # ── E-P2-P6：install.sh artifact sha256 校验回归自检（批次 B 补挂）────
-      # 与上方 install-script-sync 闸互补：sync 闸管「install.sh ↔ content.ts
-      # 单一事实源」，本自检管「install.sh 的 X-SHA256 校验块没被误删/改坏」
-      # （bash -n 语法 + 静态标记断言 + 合成响应头的三态行为回放）。纯静态
-      # 自检，无需网络与 admin-api；bash 在 ubuntu runner 原生可用。
-      - name: install.sh artifact sha256 selftest (E-P2-P6)
-        id: static-g-111
-        continue-on-error: true
-        run: bash scripts/install-artifact-sha256.selftest.sh
-      # ── Tier A（fix-ci-remainder 审计 / ci-chain-parity 补接线）────────────
-      # 这 3 段此前挂在 scripts/ci-chain-parity-guard.mjs 的 EXEMPTIONS 下
-      # （理由「辅助库自检、CI 无独立调用者」）。上轮 fix-ci-remainder 审计评为
-      # Tier A：有检出力、零依赖、秒级，应补 CI 调用者。补上后 EXEMPTIONS 同步删这 3 条，
-      # 否则陈旧豁免 ⇒ 红。三段均为已存在的 npm script，不引入新依赖 / action。
-      - name: Private-IP judge selftest (Tier A)
-        id: static-g-112
-        continue-on-error: true
-        run: npm run check:private-ip
       - name: Strip-comments + regex-literal selftest (Tier A)
         id: static-g-113
         continue-on-error: true
         run: npm run check:strip-comments
-      - name: Health-snapshot selftest (Tier A)
-        id: static-g-114
-        continue-on-error: true
-        run: npm run test:health-snapshot-selftest
-      # 聚合收口：上面所有静态守卫都带 continue-on-error，失败不会中断 job；
-      # 本步读取各 step 的 outcome，一次列出全部失败项并让 job 变红。
       - name: Static guard outcomes summary
         if: always()
         env:
           STATIC_GUARD_OUTCOMES: ${{ toJSON(steps) }}
+          STATIC_GUARD_JOB: ${{ github.job }}
         run: node scripts/ci-static-gate.mjs
+
+  # ── V8 覆盖率死判据守卫（R73）：独立 job，子进程并发池 ──────────────────────
+  # 原来在 check-migrations 里串行跑 ~120 个脚本 × 2 入口（--selftest + 主跑），CI 实测
+  # 435s（schedule 528s）。现脚本内部用有界并发池（默认 min(8, max(2, 核数))），只影响
+  # 墙钟，判据 / 聚合口径 / errors 文案与串行版共用同一份实现；id static-g-90 原样保留。
+  guard-liveness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # R192：`check-upgrade-notes` 要用 `git cat-file -e <sha>` 核实
+          # `docs/UPGRADING.md` 头部「核实基线」里的 sha **真实存在**。
+          # 默认的浅克隆（fetch-depth: 1）拿不到历史提交 ⇒ 那些 sha 全部
+          # 「不可解析」⇒ 守卫结构红（本地全绿、CI 恒红 —— 又一处「本地 ≠ CI」）。
+          # 已在 CI 上实测复现（run 42494920391 的 check-migrations job）。
+          # 完整历史也让 `git log` 类判据（核实基线的先后关系）可判。
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          # 本 job 要装 admin-api / executor-node 两棵依赖（5 分钟级守卫的固定开销），
+          # 此前漏配 cache ⇒ 每次全量下载；补上与其他 job 同款的 npm 缓存。
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
+      - name: Admin-api manifest/lock TypeScript parity
+        # run 46136854131：manifest=^5.9.3 与 lock 根 ^6.0.3 漂移 ⇒ npm ci ERESOLVE
+        # （@nestjs/schematics@12.0.17 peer typescript@^6.0.0）。零依赖、装依赖前先跑。
+        run: npm run check:admin-api-lock-consistency
+      # 2026-11-08 修接线缺陷：本 job 里的 `check:ssrf-parity`（第 ~995 行）三端探针
+      # **需要真依赖**——admin / node 两臂各用**自己 node_modules 的** `ts-node/register`
+      # 跑真 TS 实现（见 scripts/ssrf-category-matrix.mjs 的 spawn 调用）。本 job 此前
+      # 没有任何 `npm ci`，于是 CI 上必然 `Cannot find module 'ts-node/register'`
+      # ⇒ 「三端矩阵采集失败（探针跑不起来）」⇒ 结构红，而本地（有 node_modules）
+      # 全绿——这正是「本地门禁 ≠ CI」的典型形态，已实测复现（把 ts-node 目录移走后
+      # 报错逐字一致）。
+      # 为什么不把该 step 挪到已有依赖的 selftests job：两者当前都红，挪过去只会
+      # 让失败换个地方出现且被别的红掩盖；补齐依赖后本 job 才可能真的变绿。
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/admin-api
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: apps/executor-node
+      - name: Guard liveness (V8 coverage) guard (R73)
+        id: static-g-90
+        continue-on-error: true
+        run: |
+          # 2026-12-31 提速：脚本内部把「逐脚本 spawnSync」换成有界并发池（默认
+          # min(8, max(2, 可用核数))，ACF_LIVENESS_CONCURRENCY 可覆盖；判据 / 聚合口径 / errors
+          # 文案与串行版共用同一份实现，结果逐字等价）。原串行实测 435s（schedule 528s）。
+          # selftest（fixture 子进程）实测仅 ~2s（旧注释写 276s 已过时）⇒ 去掉旧的
+          # «scripts==true 才跑自检» 门控，每次都跑：它静态盘点真仓库的覆盖面清单与未登记守卫。
+          node scripts/check-guard-liveness.mjs --selftest
+          node scripts/check-guard-liveness.mjs
+      - name: Static guard outcomes summary
+        if: always()
+        env:
+          STATIC_GUARD_OUTCOMES: ${{ toJSON(steps) }}
+          STATIC_GUARD_JOB: ${{ github.job }}
+        run: node scripts/ci-static-gate.mjs
+
 
   # ── A4（DEEP_REVIEW §七）：消费方路由面快照守卫（零依赖 node 脚本）──────
   # mcp-server 与 acf-cli 各自硬编码 70+ 条 admin-api 路由字符串，与 openapi

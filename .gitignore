@@ -53,6 +53,7 @@ lerna-debug.log
 
 # 测试和覆盖率
 coverage/
+coverage-shards/
 .nyc_output/
 .pytest_cache/
 
