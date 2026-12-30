@@ -14,6 +14,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-30 · Wave 75 工作台信息架构四片：命令面板 > 模式 / 快捷键搜索 / 页签三档与持久化契约 / 通知中心单一事实源）
+
+- **编排**：R88 收口后 lead 立 Round 89（C1–C4 四路并行，范式来源 `opensource/notes/r88-workbench-ia-patterns.md`）；lead 自跑 admin-web tsc、vitest 44 files/363 passed、lint:i18n、size-caps 后分 4 个提交（a65856472 / d0a316644 / 47e62d78e / f459e7722）。
+- **C1 命令面板 `>` 模式**：新 `components/command-palette-mode.ts`（resolvePaletteInput / switchPaletteMode 纯函数）+ `CommandPalette.tsx` 接入（`>` 开头 = 命令模式，只筛静态动作+工作区命令，不跑实体搜索/分面；删 `>` 回搜索且词保留；placeholder/前缀图标/空态 i18n）；shell 语言组各 +2 key（palette.placeholderCommand / palette.commandEmpty）；新 `command-palette-mode.test.tsx` 8 例；红 4 failed/4 passed → 绿 8 passed；套件 4 files/38 passed。
+- **C2 快捷键速查键位搜索**：新 `components/layout/shortcutSearch.ts`（normalize/filter：mod+/ ≡ Ctrl+/ ≡ ⌘/、⌥/Alt 等别名、和弦 + 与序列空格归一）+ `GlobalShortcutsCheatSheetModal` 接 filterShortcuts 与 Mod+/ 单实例 + `useGlobalHotkeys`（isEditableTarget 不触发、isOverlayOpen 让路）；新 `shortcut-search-r89.test.tsx` 7 例；相邻 4 files/40 passed。
+- **C3 页签三档 + 持久化契约**：新 `components/workbench/tab-density.ts`（≤60 icon、<132 compact、否则 full）+ `tab-persistence.ts`（createTabPersistence：load(fallback)/start(getSnapshot)→disposer/flush，200ms tick，基线不写）；WorkbenchTabStrip 实测宽度 data-tab-density + CSS compact/icon 规则；useWorkbenchTabs（sessionStorage 同 key 同 schema）与 WorkbenchShell（面板宽度 localStorage，flush 保同步写断言）改走契约；新 3 测试文件 11 例；vitest components/workbench + pages/workbench 38 files/308 passed；shell/tabs 回归 3 files/42 passed。
+- **C4 通知中心单一事实源**：新 `components/layout/notification-center.ts`（NOTIFICATION_RETENTION={days:7,readKeep:100}、normalizeNotification、markRead 同引用、mergeReadState 拒绝回退、markItemRead、pruneNotifications、canRenderEntry、selectRenderableItems）+ NotificationBell 接入（listState.status==='ready' 才把 user-notifications 放 readableSources，error 态不画）+ 新测试 10 例（mutation 红 2 failed/8 passed → 绿 10 passed）。
+- **lead 复核**：admin-web tsc 0；vitest（command-palette / CommandPalette / notification-center / shortcut-search-r89 / components/workbench / pages/workbench）44 files / 363 passed；`npm run lint:i18n` EXIT 0（静态键 9526 ↔ zh/en 11992）；`check-size-caps` 非豁免 0；leak-check 0 命中。
+- **未覆盖 / 后续**：未跑真浏览器 / ui-audit 几何探针（C3 三档实际几何未看）；C2 未做自定义录制/恢复快捷键与模糊匹配；C4 的 pruneNotifications 未接运行路径（既有夹具 createdAt=2026-12-10 会被 7 天窗口裁掉，待定）、后端仍单来源。**Round 90 已派发**：D1 启动预取（R4）、D2 全局搜索快捷筛选+分组上限常量、D3 命令面板 fresh/keep + 快捷打开上下文可用性、D4 设置页主题预览卡 + 侧栏固定纯函数推导。
 ## 本次交接（2026-12-30 · Wave 74 size-caps 非豁免清零：A/B/C 三组 11 文件）
 
 - **编排**：R87 收口后 lead 立 Round 88（B1/B2/B3 三组 size-caps 剩余 11 条 + B4 参考库对照，四路并行）。三路子代理多次在收尾前被截断（只回上下文摘要），lead 逐次 send_message 续跑并把上限由 14 提到 18/22；lead 自跑 size-caps、tsc、定向 jest/vitest、lint:i18n 后分 3 个提交（90fdcbed1 A 组 · 83bde8e21 B 组 · ad3086bcc C 组）。
