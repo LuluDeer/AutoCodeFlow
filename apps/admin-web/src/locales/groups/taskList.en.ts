@@ -72,6 +72,8 @@ export default {
   'taskList.batchTrigger.ask': 'This will create {{count}} execution(s). Trigger anyway?',
   'taskList.batchTriggerFail': 'Batch trigger failed',
   'taskList.cancelSelect': 'Clear selection',
+  'taskList.selectAllFiltered': 'Select all filtered',
+  'taskList.selectAllFilteredFail': 'Failed to select all filtered tasks',
   'taskList.clearFilters': 'Clear filters',
   'taskList.filterViews': 'Filter views',
   'taskList.cloneFail': 'Clone failed',

@@ -1,0 +1,10 @@
+/* R106-T2：任务列表表格行键盘导航焦点环。
+   仅键盘来源显示 2px 内嵌焦点环；指针点击不抢焦点样式，避免与行内控件重叠。 */
+.acf-task-row-keyboard[data-row-focus='keyboard']:focus-visible {
+  outline: 2px solid var(--color-cta, #1677ff);
+  outline-offset: -2px;
+}
+
+.acf-task-row-keyboard[data-row-focus='pointer']:focus-visible {
+  outline: none;
+}

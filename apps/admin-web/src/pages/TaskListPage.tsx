@@ -43,6 +43,7 @@ import { buildTaskListColumns } from './task-list-columns';
 // R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
 import { computeTaskListScrollX, TASK_LIST_COMPACT_NAME_MIN_WIDTH, TASK_LIST_NAME_MIN_WIDTH, TASK_LIST_NARROW_NAME_MIN_WIDTH, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
 import { useTaskListPageRecovery } from './task-list/useTaskListPageRecovery';
+import { useTaskRowKeyboardNav } from './task-list/useTaskRowKeyboardNav';
 // S3（R8）：<1440 收掉低优先列（1024 首屏不再内部横滚）；≥1440 全列恢复。
 import { useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级）
@@ -68,6 +69,7 @@ import {
   type TaskListViewFilters,
 } from './task-list/taskViewFilters';
 import { summarizeBatchSelection } from './task-list/batchOutcome';
+import { useTaskListSelection } from './task-list/useTaskListSelection';
 import { useTaskListTrigger } from './task-list/useTaskListTrigger';
 import { TaskTriggerReceipt } from './task-detail/TaskTriggerReceipt';
 import ParamsEditor from '../components/ParamsEditor';
@@ -86,6 +88,7 @@ import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
 // Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
 import './task-list/list-slice.css';
+import '../styles/task-list-row-keyboard.css';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌），后置确保单行工具条规约优先生效
 import '../styles/list-pages-v5.css';
 import TaskListToolbar from './task-list/TaskListToolbar';
@@ -251,11 +254,12 @@ export default function TaskListPage() {
   // P2-18（生产审查）：最近一次执行结果筛选——值班最常问"哪些任务上次跑挂了"。
   // 后端契约：GET /tasks 新增 lastStatus 查询参数（@IsEnum(ExecutionStatus)）。
   const [lastStatusFilter, setLastStatusFilter] = useState<string | undefined>(() => normalizeEnumParam(searchParams.get('lastStatus'), LAST_STATUS_PARAM_VALUES));
-  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+  // R106-T2：行键盘导航状态收敛在 useTaskRowKeyboardNav（见下方 rowKeyboardProps）。
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
   const [importOpen, setImportOpen] = useState(false);
   const [batchAction, setBatchAction] = useState<'trigger' | 'pause' | 'resume' | 'delete' | null>(null);
+  const [selectingAcross, setSelectingAcross] = useState(false);
   const deletingIdRef = useRef<string | null>(null);
   // COLSET-01：列显隐 + 顺序偏好（信封持久化；旧版纯隐藏数组存量一次性迁移读取）
   const cols = useColumnPrefs('autoflow-tasklist-columns:v1', TASK_COLUMN_REGISTRY, { legacyHiddenKey: TASKLIST_COLUMNS_STORAGE_KEY });
@@ -422,6 +426,23 @@ export default function TaskListPage() {
   }, [openTrigger, tasks]);
   const total: number = data?.total ?? 0;
 
+  const pageIds = useMemo(() => tasks.map((task) => task.id), [tasks]);
+  const {
+    selectedIds,
+    bulk,
+    summary: selectionSummary,
+    rowSelection,
+    clear: clearSelection,
+    setFailedIds,
+    selectAcross,
+    toggleId,
+  } = useTaskListSelection<Task>({
+    pageIds,
+    filteredIds: pageIds,
+    columnWidth: TASK_LIST_SELECTION_COLUMN_WIDTH,
+  });
+  const selectedRowKeys = selectedIds;
+
   useTaskListPageRecovery({
     page, pageSize, total, loading, error, stablePaging, cursorIndex: cursorState.index, setPage,
   });
@@ -480,16 +501,15 @@ export default function TaskListPage() {
   // （与 ExecutionsPage 同一约定；旧实现只随批量操作清空，筛选后残留的
   // 选中 id 会把不可见行卷进批量触发/删除）。
   useEffect(() => {
-    setSelectedRowKeys([]);
-  }, [page, pageSize, statusFilter, triggerFilter, lastStatusFilter, debouncedSearch, cursorState.index]);
+    clearSelection();
+  }, [clearSelection, page, pageSize, statusFilter, triggerFilter, lastStatusFilter, debouncedSearch, cursorState.index]);
 
-  // UX-WALK 2026-10：显式声明勾选列宽（antd v6 默认不给 width）——否则勾选列与
-  // 名称列同为无宽度列，在 table-layout:fixed 下平分剩余空间，名称列吃不满下限 220。
-  const rowSelection = useMemo(() => ({
-    selectedRowKeys,
-    columnWidth: TASK_LIST_SELECTION_COLUMN_WIDTH,
-    onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
-  }), [selectedRowKeys]);
+  // R106-T2：行 roving tabindex / 键盘选择（逻辑在 useTaskRowKeyboardNav）。
+  const rowKeyboardProps = useTaskRowKeyboardNav({
+    rowIds: pageIds,
+    selectedIds: selectedRowKeys,
+    onToggle: toggleId,
+  });
 
   /**
    * 批量操作的部分失败必须如实呈现。
@@ -521,7 +541,7 @@ export default function TaskListPage() {
     }
     // 部分失败后选中集**收敛为失败 id**（delete 的失败项仍在列表里，同样保留）；
     // 若保留成功项，用户照提示重试会把已生效的任务再次触发/暂停/恢复。
-    setSelectedRowKeys(failedIds);
+    setFailedIds(failedIds);
     refresh();
   };
 
@@ -568,7 +588,7 @@ export default function TaskListPage() {
           message.success(content);
         }
       }
-      setSelectedRowKeys(failedIds);
+      setFailedIds(failedIds);
       refresh();
     } catch (err: unknown) { showApiError(err, t('taskList.batchPauseFail')); }
     finally { setBatchAction(null); }
@@ -593,6 +613,26 @@ export default function TaskListPage() {
     }
     catch (err: unknown) { showApiError(err, t('taskList.batchDeleteFail')); }
     finally { setBatchAction(null); }
+  };
+
+  /** 全选当前筛选集（跨页，受 listAll 2000 条安全上限保护；失败不静默截断）。 */
+  const handleSelectAllFiltered = async () => {
+    if (selectingAcross || batchAction) return;
+    setSelectingAcross(true);
+    try {
+      const all = await tasksApi.listAll({
+        q: debouncedSearch || undefined,
+        status: statusFilter,
+        triggerType: triggerFilter,
+        lastStatus: effectiveLastStatus,
+        projectId: backendProjectId,
+      });
+      selectAcross(all.items.map((task) => task.id));
+    } catch (err: unknown) {
+      showApiError(err, t('taskList.selectAllFilteredFail'));
+    } finally {
+      setSelectingAcross(false);
+    }
   };
 
   const handlePause = useCallback(async (id: string) => {
@@ -900,6 +940,11 @@ export default function TaskListPage() {
                 { value: 'timeout', label: t('execs.status.timeout') },
               ]}
             />
+            {!isMobile && total > 0 && (
+              <Button size="small" loading={selectingAcross} disabled={selectingAcross || batchAction !== null} onClick={() => void handleSelectAllFiltered()}>
+                {t('taskList.selectAllFiltered')}
+              </Button>
+            )}
         </TaskListToolbar>
 
         <div className="cx-card-body cx-card-body--table">
@@ -938,6 +983,7 @@ export default function TaskListPage() {
             size={tableDensity.tableSize}
             rowKey="id"
             rowSelection={rowSelection}
+            onRow={rowKeyboardProps}
             columns={visibleColumns}
             dataSource={tasks}
             loading={loading}
@@ -1028,6 +1074,12 @@ export default function TaskListPage() {
           <span className="lpx-bulkbar-label">
             <CheckSquareOutlined />
             <Trans i18nKey="taskList.selected" values={{ count: selectedRowKeys.length }}><strong>0</strong></Trans>
+            {selectionSummary.across && !selectionSummary.allFilteredSelected
+              ? <span data-testid="tasklist-across-hint"> ({selectionSummary.offFilterCount})</span>
+              : null}
+            {bulk.partialCount > 0
+              ? <span data-testid="tasklist-partial-count"> ({bulk.partialCount})</span>
+              : null}
           </span>
           <Popconfirm title={t('taskList.batchTrigger.ask', { count: selectedRowKeys.length })} onConfirm={handleBatchTrigger} okText={t('taskList.confirm')}>
             <Button size="small" icon={<ThunderboltOutlined />} loading={batchAction === 'trigger'} disabled={batchAction !== null || !isAdmin}>{t('taskList.batchTrigger')}</Button>
@@ -1055,7 +1107,7 @@ export default function TaskListPage() {
             {t('taskList.batchDelete')}
           </Button>
           <span className="lpx-bulkbar-spacer" />
-          <Button size="small" disabled={batchAction !== null} onClick={() => setSelectedRowKeys([])}>{t('taskList.cancelSelect')}</Button>
+          <Button size="small" disabled={batchAction !== null} onClick={clearSelection}>{t('taskList.cancelSelect')}</Button>
         </div>
       )}
 

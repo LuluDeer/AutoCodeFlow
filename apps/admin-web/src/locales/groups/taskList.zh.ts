@@ -69,6 +69,8 @@ export default {
   'taskList.batchTrigger.ask': '将产生 {{count}} 次执行，确认触发？',
   'taskList.batchTriggerFail': '批量触发失败',
   'taskList.cancelSelect': '取消选择',
+  'taskList.selectAllFiltered': '全选当前筛选集',
+  'taskList.selectAllFilteredFail': '全选当前筛选集失败',
   'taskList.clearFilters': '清除筛选',
   'taskList.filterViews': '筛选视图',
   'taskList.cloneFail': '克隆失败',
