@@ -6,6 +6,7 @@ import OverviewPage from '../../pages/executor/OverviewPage';
 import LogsPage from '../../pages/executor/LogsPage';
 import HistoryPageV2 from '../../pages/executor/HistoryPageV2';
 import AppsPageV2 from '../../pages/executor/AppsPageV2';
+import { createCfgTexts, getRendererLocale } from '../../i18n';
 import type { Tab } from './nav';
 
 export interface ShellContentProps {
@@ -19,12 +20,14 @@ export interface ShellContentProps {
 export function ShellContent({
   tab, onFocusSessionSeen, sidebarWidth, onSidebarWidthResize, onSidebarWidthReset,
 }: ShellContentProps) {
+  const t = createCfgTexts(getRendererLocale());
   return (
     <>
       <div
         id="workbench-panel"
-        role="tabpanel"
-        aria-labelledby="workbench-tab"
+        role="region"
+        aria-label={t('shell.tab.workbench')}
+        tabIndex={-1}
         hidden={tab !== 'workbench'}
         className={tab === 'workbench' ? 'flex h-full w-full min-h-0 min-w-0 flex-col' : 'hidden'}
       >
@@ -38,8 +41,9 @@ export function ShellContent({
       </div>
       <div
         id="employee-panel"
-        role="tabpanel"
-        aria-labelledby="employee-tab"
+        role="region"
+        aria-label={t('shell.tab.employee')}
+        tabIndex={-1}
         hidden={tab !== 'employee'}
         className={tab === 'employee' ? 'flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden' : 'hidden'}
       >
@@ -92,8 +96,9 @@ export function ShellContent({
       </div>
       <div
         id="config-panel"
-        role="tabpanel"
-        aria-labelledby="config-tab"
+        role="region"
+        aria-label={t('cfg.page.title')}
+        tabIndex={-1}
         hidden={tab !== 'config'}
         className={tab === 'config' ? 'flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'hidden'}
       >

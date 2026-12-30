@@ -66,6 +66,10 @@ export default function SettingsNav({
 }) {
   const { active, setActive, searchQuery, setSearchQuery, searchResults, pickSearchResult, dirtySections, t } = state;
   const chrome = useShellChrome();
+  const settingsReturn = chrome?.settingsReturn;
+  const backLabel = t(settingsReturn && settingsReturn.tab !== 'workbench'
+    ? 'settings.nav.backToPreviousPage'
+    : 'settings.nav.backToWorkbench');
   const navItems = useRef<HTMLDivElement>(null);
   const activeExists = VIEWS.some((view) => view.id === active);
   const fallbackViewId = VIEWS[0]?.id;
@@ -143,9 +147,9 @@ export default function SettingsNav({
         <button
           type="button"
           data-testid="settings-back-to-workbench"
-          onClick={() => requestTabSwitch('workbench')}
-          aria-label={t('settings.nav.backToWorkbench')}
-          title={t('settings.nav.backToWorkbench')}
+          onClick={settingsReturn?.onReturn ?? (() => requestTabSwitch('workbench'))}
+          aria-label={backLabel}
+          title={backLabel}
           className="app-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-secondary transition-colors hover:bg-menu-hover hover:text-fg-primary"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />

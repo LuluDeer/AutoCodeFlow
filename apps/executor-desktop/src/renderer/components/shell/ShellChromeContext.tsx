@@ -15,6 +15,7 @@ const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
 export interface ShellChromeValue {
   tab: Tab;
   onSelectTab: (next: Tab) => void;
+  settingsReturn?: { tab: Exclude<Tab, 'config'>; onReturn: () => void };
   daemonOnline: boolean | null;
   themeMode: ThemeMode;
   onCycleTheme: () => void;

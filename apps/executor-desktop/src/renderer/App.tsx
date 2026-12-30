@@ -1,5 +1,5 @@
 // ALLOW: Wave 44–58 功能与测试集中本文件（MainWindow@L347 函数体 320 行 > 300）；拆分属独立重构任务，先登记 ALLOW 豁免。
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TooltipProvider } from './ui';
 import { ToastProvider } from './components/feedback/ToastProvider';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
@@ -43,6 +43,7 @@ import {
   type Tab,
 } from './components/shell/nav';
 import type { ShellChromeValue } from './components/shell/ShellChromeContext';
+import { focusModeSwitch } from './components/shell/ModeSwitch';
 import { resolveGlobalShortcut } from './shortcuts/workbench-shortcuts';
 import { dispatchEmployeeShortcut } from './shortcuts/employee-shortcuts';
 import {
@@ -344,9 +345,38 @@ const mainNavGroups: { key: NavItem['group']; items: NavItem[] }[] = [
   { key: 'platform', items: NAV_ITEMS.filter((i) => i.group === 'platform') },
 ];
 const systemNavItems = NAV_ITEMS.filter((i) => i.group === 'system');
+const executorTabOrder = SIDEBAR_TAB_ORDER.filter((tab) => tab !== 'config');
+
+function focusNavigationTarget(tab: Tab, returningFromSettings: boolean): void {
+  if (tab === 'workbench' || tab === 'employee') {
+    const settingsTrigger = returningFromSettings && tab === 'workbench'
+      ? document.getElementById('config-tab')
+      : null;
+    if (settingsTrigger?.getClientRects().length && !settingsTrigger.closest('[inert]')) {
+      settingsTrigger.focus();
+      return;
+    }
+    if (focusModeSwitch(tab)) return;
+  } else if (tab !== 'config') {
+    const tabTrigger = document.getElementById(`${tab}-tab`);
+    if (tabTrigger) {
+      tabTrigger.focus();
+      return;
+    }
+  }
+  document.getElementById(`${tab}-panel`)?.focus();
+}
 
 function MainWindow() {
   const [tab, setTab] = useState<Tab>(readInitialTab);
+  const lastNonSettingsTab = useRef<Exclude<Tab, 'config'>>('workbench');
+  const pendingNavigationFocus = useRef<{ tab: Tab; returningFromSettings: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (tab !== 'config') lastNonSettingsTab.current = tab;
+    const pending = pendingNavigationFocus.current;
+    pendingNavigationFocus.current = null;
+    if (pending?.tab === tab) focusNavigationTarget(tab, pending.returningFromSettings);
+  }, [tab]);
   // null = 跟随断点（窄窗自动收成图标轨）；用户手动展开/收起后写入显式覆盖。
   const [manualOverride, setManualOverride] = useState<boolean | null>(null);
   const [narrow, setNarrow] = useState<boolean>(() => window.innerWidth <= NARROW_SIDEBAR_MAX);
@@ -429,7 +459,20 @@ function MainWindow() {
   }, []);
 
   const { badge: workbenchBadge, firstNeedSessionId, markSeen } = useWorkbenchAttention(tab);
-  const selectTab = useTabSelector(setTab, workbenchBadge, firstNeedSessionId);
+  const selectAttentionTab = useTabSelector(setTab, workbenchBadge, firstNeedSessionId);
+  const selectTab = (next: Tab, focus = false): void => {
+    if (focus || next === 'config') {
+      if (next === tab) focusNavigationTarget(next, false);
+      else pendingNavigationFocus.current = { tab: next, returningFromSettings: false };
+    }
+    selectAttentionTab(next);
+  };
+  const returnFromSettings = (): void => {
+    const next = lastNonSettingsTab.current;
+    pendingNavigationFocus.current = { tab: next, returningFromSettings: true };
+    // Returning should reveal the original workbench session, not open an unread one.
+    setTab(next);
+  };
   const appRootRef = useLogViewerInert();
   // 全局 listener 只注册一次，但必须读到当前 tab / 断点 / selectTab，避免闭包拿到旧值。
   const globalShortcutStateRef = useRef({ tab, autoCollapsed, selectTab });
@@ -545,19 +588,19 @@ function MainWindow() {
       ? e.target.closest<HTMLElement>('[role="tab"]')?.id
       : undefined;
     const focusedTab = targetId
-      ? SIDEBAR_TAB_ORDER.find((key) => `${key}-tab` === targetId)
+      ? executorTabOrder.find((key) => `${key}-tab` === targetId)
       : undefined;
-    const currentTab = focusedTab ?? (SIDEBAR_TAB_ORDER.includes(tab) ? tab : SIDEBAR_TAB_ORDER[0]);
-    const idx = SIDEBAR_TAB_ORDER.indexOf(currentTab);
+    const idx = executorTabOrder.findIndex((key) => key === (focusedTab ?? tab));
+    if (idx < 0) return;
     let next: Tab | null = null;
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      next = SIDEBAR_TAB_ORDER[(idx + 1) % SIDEBAR_TAB_ORDER.length];
+      next = executorTabOrder[(idx + 1) % executorTabOrder.length];
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      next = SIDEBAR_TAB_ORDER[(idx - 1 + SIDEBAR_TAB_ORDER.length) % SIDEBAR_TAB_ORDER.length];
+      next = executorTabOrder[(idx - 1 + executorTabOrder.length) % executorTabOrder.length];
     } else if (e.key === 'Home') {
-      next = SIDEBAR_TAB_ORDER[0];
+      next = executorTabOrder[0];
     } else if (e.key === 'End') {
-      next = SIDEBAR_TAB_ORDER[SIDEBAR_TAB_ORDER.length - 1];
+      next = executorTabOrder[executorTabOrder.length - 1];
     }
     if (next) {
       e.preventDefault();
@@ -608,6 +651,7 @@ function MainWindow() {
   const chromeValue: ShellChromeValue = {
     tab,
     onSelectTab: selectTab,
+    settingsReturn: { tab: lastNonSettingsTab.current, onReturn: returnFromSettings },
     daemonOnline,
     themeMode,
     onCycleTheme: cycleTheme,

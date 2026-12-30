@@ -24,6 +24,7 @@ const TABLE: Record<RendererLocale, Record<string, string>> = {
     'settings.nav.group.agent': 'Agent 能力',
     'settings.nav.group.executor': '执行器与运维',
     'settings.nav.backToWorkbench': '返回工作台',
+    'settings.nav.backToPreviousPage': '返回上一页',
 
     'settings.general.groupPrefs': '偏好与通知',
     'settings.general.groupLanguage': '语言',
@@ -268,6 +269,7 @@ const TABLE: Record<RendererLocale, Record<string, string>> = {
     'settings.nav.group.agent': 'Agent Capabilities',
     'settings.nav.group.executor': 'Executor & Ops',
     'settings.nav.backToWorkbench': 'Back to workbench',
+    'settings.nav.backToPreviousPage': 'Back to previous page',
 
     'settings.general.groupPrefs': 'Preferences & Notifications',
     'settings.general.groupLanguage': 'Language',

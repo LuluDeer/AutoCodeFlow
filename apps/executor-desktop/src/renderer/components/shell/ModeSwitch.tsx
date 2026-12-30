@@ -38,6 +38,20 @@ export interface ModeSwitchProps {
 
 const MODES: readonly AppMode[] = ['workbench', 'employee', 'executor'];
 
+/** Find the new visible switch; compact mode exposes only its cycle action. */
+export function focusModeSwitch(mode: AppMode): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return false;
+  const usable = (button: HTMLButtonElement): boolean => (
+    button.getClientRects().length > 0 && !button.closest('[inert], [hidden]')
+  );
+  const find = (selector: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).find(usable);
+  const target = find(`[data-testid="mode-switch-${mode}"][aria-pressed="true"]`)
+    ?? find('[data-testid="mode-switch"][data-compact="true"] button')
+    ?? (mode === 'workbench' ? find('[data-testid="wb-sidebar-toggle"]') : undefined);
+  target?.focus();
+  return target !== undefined;
+}
+
 const LABEL_KEY: Record<AppMode, LtKey> = {
   workbench: 'modeSwitch.workbench',
   employee: 'modeSwitch.employee',
@@ -76,6 +90,17 @@ export default function ModeSwitch({
   const employeeBadgeCount = employeeBadge && employeeBadge > 0 ? employeeBadge : 0;
   const employeeBadgeText = employeeBadgeCount > 99 ? '99+' : String(employeeBadgeCount);
 
+  function selectMode(next: AppMode, fromKeyboard: boolean): void {
+    onSelect(next);
+    if (!fromKeyboard || next === mode || typeof requestAnimationFrame !== 'function') return;
+    requestAnimationFrame(() => {
+      if (focusModeSwitch(next)) return;
+      if (typeof document !== 'undefined') {
+        document.getElementById?.(next === 'executor' ? 'status-tab' : `${next}-panel`)?.focus();
+      }
+    });
+  }
+
   if (compact) {
     const NextIcon = MODE_ICON[nextMode];
     const nextLabel = lt(SWITCH_LABEL_KEY[nextMode]);
@@ -101,7 +126,7 @@ export default function ModeSwitch({
               aria-label={nextAria}
               title={nextAria}
               data-testid={`mode-switch-${nextMode}`}
-              onClick={() => onSelect(nextMode)}
+              onClick={(event) => selectMode(nextMode, event?.detail === 0)}
               className="app-no-drag relative inline-flex size-10 items-center justify-center rounded-lg bg-card/60 text-fg-secondary transition-colors duration-base hover:bg-menu-hover hover:text-fg-primary cursor-pointer select-none"
             >
               <NextIcon className={cn('size-[16px] shrink-0', (showBadge || showEmployeeBadge) && 'translate-y-1')} aria-hidden="true" />
@@ -141,17 +166,8 @@ export default function ModeSwitch({
     // Tab 可以先进入未选中的按钮。方向键从当前焦点出发，而非上次选中的模式。
     const focused = buttons.current.findIndex((button) => button === event.target);
     const next = MODES[((focused < 0 ? activeIndex : focused) + MODES.length + delta) % MODES.length];
-    onSelect(next);
-    buttons.current[MODES.indexOf(next)]?.focus();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
-        const candidates = document.querySelectorAll<HTMLButtonElement>(
-          `[data-testid="mode-switch-${next}"]`,
-        );
-        Array.from(candidates).find((button) => button.getClientRects().length > 0)?.focus();
-      });
-    }
+    selectMode(next, true);
+    if (next === mode) buttons.current[activeIndex]?.focus();
   }
 
   return (
@@ -183,7 +199,7 @@ export default function ModeSwitch({
             title={selected ? undefined : ariaLabel}
             data-testid={`mode-switch-${entry}`}
             data-expanded={selected ? 'true' : 'false'}
-            onClick={() => onSelect(entry)}
+            onClick={(event) => selectMode(entry, event?.detail === 0)}
             className={cn(
               'relative inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-ui-caption leading-none cursor-pointer select-none',
               'transition-[flex-grow,background-color,color] duration-base ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',

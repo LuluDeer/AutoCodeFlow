@@ -38,7 +38,8 @@ function NavButton({
 }: NavButtonProps) {
   const IconComp = meta.icon;
   const idx = NAV_ITEMS.findIndex((n) => n.key === meta.key);
-  const label = meta.key === 'config' ? shellT('cfg.page.title') : meta.label;
+  const settingsAction = meta.key === 'config';
+  const label = settingsAction ? shellT('cfg.page.title') : meta.label;
   const shortcut = shortcutLabel(String(idx + 1));
   const tooltipText = `${label} · ${shortcut}`;
 
@@ -46,13 +47,13 @@ function NavButton({
     <button
       key={meta.key}
       id={meta.id}
-      role="tab"
+      role={settingsAction ? undefined : 'tab'}
       type="button"
-      aria-selected={active}
+      aria-selected={settingsAction ? undefined : active}
       aria-controls={meta.panel}
       aria-label={tooltipText}
       aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
-      tabIndex={tabIndex}
+      tabIndex={settingsAction ? undefined : tabIndex}
       title={collapsed ? undefined : tooltipText}
       onClick={() => onSelect(meta.key)}
       className={cn(
@@ -142,10 +143,8 @@ export function ShellSidebar({
         : shellT('shell.theme.system');
   const themeAria = shellT('shell.themeAria', themeLabel);
   // 当前页签不在执行器侧栏（如 employee / workbench）时，首个侧栏项保留 tabIndex=0，避免键盘 Tab 丢失整个导航列表。
-  const firstSidebarKey = groups.flatMap((group) => group.items)[0]?.key ?? systemNavItems[0]?.key ?? null;
-  const hasActiveSidebarTab =
-    groups.some((group) => group.items.some((item) => item.key === tab)) ||
-    systemNavItems.some((item) => item.key === tab);
+  const firstSidebarKey = groups.flatMap((group) => group.items)[0]?.key ?? null;
+  const hasActiveSidebarTab = groups.some((group) => group.items.some((item) => item.key === tab));
   const tabIndexFor = (key: Tab): number => (
     tab === key || (!hasActiveSidebarTab && key === firstSidebarKey) ? 0 : -1
   );
@@ -200,38 +199,42 @@ export function ShellSidebar({
       </div>
 
       {/* Navigation Groups */}
-      <nav
-        role="tablist"
-        aria-orientation="vertical"
-        aria-label={shellT('shell.tablistAria')}
-        onKeyDown={onNavKeyDown}
+      <div
         className={cn(
           'flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto py-2.5 [@media(max-height:540px)]:gap-1.5',
           collapsed ? 'px-1.5' : 'px-2',
         )}
       >
-        {groups.map((group, gIdx) => (
-          <div key={group.key} className="flex flex-col gap-1">
-            {!collapsed ? (
-              <div className="px-3 pb-1 text-ui-xs font-medium text-fg-muted">
-                {shellT(`shell.group.${group.key}`)}
-              </div>
-            ) : (
-              gIdx > 0 && <div className="mx-2 my-1 h-px bg-border-subtle" aria-hidden="true" />
-            )}
-            {group.items.map((meta) => (
-              <NavButton
-                key={meta.key}
-                meta={meta}
-                active={tab === meta.key}
-                tabIndex={tabIndexFor(meta.key)}
-                collapsed={collapsed}
-                daemonOnline={daemonOnline}
-                onSelect={onSelect}
-              />
-            ))}
-          </div>
-        ))}
+        <nav
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={shellT('shell.tablistAria')}
+          onKeyDown={onNavKeyDown}
+          className="flex flex-col gap-3.5 [@media(max-height:540px)]:gap-1.5"
+        >
+          {groups.map((group, gIdx) => (
+            <div key={group.key} className="flex flex-col gap-1">
+              {!collapsed ? (
+                <div className="px-3 pb-1 text-ui-xs font-medium text-fg-muted">
+                  {shellT(`shell.group.${group.key}`)}
+                </div>
+              ) : (
+                gIdx > 0 && <div className="mx-2 my-1 h-px bg-border-subtle" aria-hidden="true" />
+              )}
+              {group.items.map((meta) => (
+                <NavButton
+                  key={meta.key}
+                  meta={meta}
+                  active={tab === meta.key}
+                  tabIndex={tabIndexFor(meta.key)}
+                  collapsed={collapsed}
+                  daemonOnline={daemonOnline}
+                  onSelect={onSelect}
+                />
+              ))}
+            </div>
+          ))}
+        </nav>
         <div className="mt-auto flex flex-col gap-1">
           {systemNavItems.map((meta) => (
             <NavButton
@@ -245,7 +248,7 @@ export function ShellSidebar({
             />
           ))}
         </div>
-      </nav>
+      </div>
 
       {/* Dock: executor metrics + theme + collapse */}
       <div

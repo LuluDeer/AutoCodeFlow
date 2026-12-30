@@ -49,7 +49,7 @@ export function RailChromeFooter({ chrome, collapsed, onToggleCollapse, settings
         </button>
         <div className="app-no-drag flex shrink-0 items-center gap-0.5">
           <button
-            id="config-tab" type="button" role="tab" aria-selected={chrome.tab === 'config'}
+            id="config-tab" type="button"
             aria-controls="config-panel" aria-label={settingsLabel} title={settingsLabel}
             onClick={() => chrome.onSelectTab('config')}
             className={cn(
