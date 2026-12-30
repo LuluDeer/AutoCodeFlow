@@ -61,6 +61,12 @@ export const KNOWN_READERS = {
     "展示换算（实际运行 = runningTaskCount − reservedSlots）+ 心跳采纳管线；不参与任何放行判定",
   "apps/admin-api/src/modules/executor/executor-heartbeat-report.collaborator.ts":
     "心跳采纳与自洽校验（reservedSlots <= runningTaskCount）；不参与放行判定",
+  "apps/admin-api/src/modules/executor/executor-heartbeat-body.types.ts":
+    "心跳上报入参类型声明（纯类型面，注释注明只用于展示/告警换算），不参与放行判定",
+  "apps/admin-api/src/modules/executor/executor-heartbeat-metrics.util.ts":
+    "心跳指标组装透传 reservedSlots 给展示/告警换算，不参与容量与放行判定",
+  "apps/admin-api/src/modules/executor/executor-owned-columns.util.ts":
+    "心跳采纳允许写入列白名单（列名常量表），不读取列值、不参与放行判定",
   "apps/admin-api/src/modules/executor/executor-response.dto.ts": "响应出参透出",
   "apps/admin-api/src/modules/executor/dto/executor-response.dto.ts": "响应出参透出",
   "apps/admin-api/src/modules/executor/dto/executor-heartbeat.dto.ts": "入参 DTO 文档与声明",

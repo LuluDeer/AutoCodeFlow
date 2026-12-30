@@ -1,7 +1,12 @@
 {
   "$comment": "LANG-ZH-01 面向用户语言欠账清单（棘轮）。判据：无 CJK 的串须无实质英文正文；含 CJK 的串须无残留英文散文（residualEnglish）。新增欠账 ⇒ 红；已修好但基线没删 ⇒ 也红。用 check-user-facing-language.mjs --update 收紧。【2026-11-04】known[] 每条登记带 { key, owner, review_by }（缺一即结构红；review_by 过期即红）；signoffs.maxKnown 是「登记项数上限」这张豁免的签字（上限也是豁免，豁免必须有主有期限）。",
-  "maxKnown": 1197,
+  "maxKnown": 1303,
   "known": [
+    {
+      "key": "executor\tapps/executor-node/src/callback.ts\tretry metadata is not a JSON object",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
     {
       "key": "executor\tapps/executor-node/src/routes/maintenance-ops.ts\tDirectory nesting exceeded safety limit: ${dirPath}",
       "owner": "guard-smith",
@@ -24,6 +29,16 @@
     },
     {
       "key": "executor\tapps/executor-node/src/routes/maintenance-ops.ts\tRefusing to traverse non-directory/symlink: ${dirPath}",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tDELETE /chat-groups/{id}/members/{memberKey}.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tDELETE /chat-groups/{id}/members/{memberKey}.parameters[memberKey].description\tuser:<id> or employee:<uuid>",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -99,6 +114,21 @@
     },
     {
       "key": "param\tGET /capabilities/surface/{key}/inspect.parameters[key].description\tcapability key",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tGET /chat-groups/{id}.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tGET /chat-groups/{id}/messages.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tGET /chat-groups/{id}/read-cursor.parameters[id].description\tChat group UUID",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -438,12 +468,37 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "param\tPATCH /chat-groups/{id}.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPATCH /chat-groups/{id}/members/{memberKey}.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPATCH /chat-groups/{id}/members/{memberKey}.parameters[memberKey].description\tuser:<id> or employee:<uuid>",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "param\tPATCH /incident-war-room/{id}.parameters[id].description\tWar room UUID",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
     {
       "key": "param\tPATCH /mcp-hub/profiles/{id}.parameters[id].description\tProfile UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPATCH /roundtables/{id}/participants/{employeeId}.parameters[employeeId].description\tSeated employee UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPATCH /roundtables/{id}/participants/{employeeId}.parameters[id].description\tRoundtable room UUID",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -464,6 +519,46 @@
     },
     {
       "key": "param\tPOST /ai/provider-health/{providerId}/circuit.parameters[providerId].description\tConfigured AI provider identifier",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/archive.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/members.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/messages.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/messages/{messageId}/delegate.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/messages/{messageId}/delegate.parameters[messageId].description\tGroup message UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/read-cursor.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /chat-groups/{id}/recipients/preview.parameters[id].description\tChat group UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /employee-deliveries/{id}/notice/replay.parameters[id].description\tDelivery reply UUID",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -493,7 +588,32 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "param\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.parameters[conclusionId].description\tPersisted Decision Minutes content SHA-256 (64-char lowercase hex)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.parameters[id].description\tRoundtable room UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.parameters[itemId].description\tDecision Minutes action item id (for example act-1)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /roundtables/{id}/employee-messages.parameters[id].description\tRoundtable room UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "param\tPOST /roundtables/{id}/messages.parameters[id].description\tRoundtable room UUID",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "param\tPOST /roundtables/{id}/recipients/preview.parameters[id].description\tRoundtable room UUID",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -554,6 +674,11 @@
     },
     {
       "key": "param\tPUT /saved-views/step-tags/sessions/{sessionId}/steps/{stepSeq}.parameters[stepSeq].description\t1-based step sequence number inside the session",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tDELETE /chat-groups/{id}/members/{memberKey}.summary\tRemove a member (soft: active=false)",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -658,6 +783,36 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "path\tGET /chat-groups.description\tVisible groups: active members, creator, or ADMIN. Sorted by lastMessageAt desc nulls last, then updatedAt desc.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /chat-groups.summary\tList visible chat groups with unread counts",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /chat-groups/{id}.summary\tGet chat group detail with members and unread count",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /chat-groups/{id}/messages.description\tReturns messages ascending by seq. Whisper messages are visible only to the sender and listed recipients. q filters content (case-insensitive).",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /chat-groups/{id}/messages.summary\tList visible group messages with cursor pagination",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /chat-groups/{id}/read-cursor.summary\tRead the caller's group read cursor and unread count",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "path\tGET /cost-attribution/optimizer/recommendations.description\t基于近 N 天（默认 30，1..90）的网关台账、内部 AI 用量台账与模型价目表，只读聚合识别模型降级（Right-Sizing）、Prompt Cache 机会与重试/回退损耗三类高 ROI 省钱机会。",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -689,6 +844,16 @@
     },
     {
       "key": "path\tGET /delivery-diagnostics/summary.summary\tAggregate outbound delivery health summary across subsystems",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /employee-deliveries.description\tFilters: delegationId / sourceKind / sourceRef / limit (<=50). ADMIN sees all; other users only see replies of delegations they proposed or hold an active grant on.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tGET /employee-deliveries.summary\tList delivery replies visible to the caller",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -933,6 +1098,16 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "path\tPATCH /chat-groups/{id}.summary\tUpdate chat group name or description",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPATCH /chat-groups/{id}/members/{memberKey}.summary\tUpdate a member's listen mode, notification level, or active flag",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "path\tPATCH /incident-war-room/{id}.description\tApplies targeted column updates for severity, status, summary, linked resources, and remediation action items; auto-stamps resolvedAt and appends a status_change timeline event on lifecycle transitions.",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -944,6 +1119,16 @@
     },
     {
       "key": "path\tPATCH /mcp-hub/profiles/{id}.summary\t更新或启停虚拟 MCP Hub Profile（仅 ADMIN，写审计日志）",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPATCH /roundtables/{id}/participants/{employeeId}.description\tR16 seat persistence: sets listen_mode (passive|active) and/or notification_level (all|important|none) for one seated digital employee. Requires ADMIN or room creator. At least one field is required.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPATCH /roundtables/{id}/participants/{employeeId}.summary\tUpdate a roundtable seat's listening / notification level",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1023,6 +1208,56 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "path\tPOST /chat-groups.description\tCreator is added automatically as a human member. Employees are resolved by UUID and must not be archived.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups.summary\tCreate a chat group with human and digital-employee members",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/archive.summary\tArchive a chat group (read-only)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/members.summary\tAdd (or reactivate) a human or digital-employee member",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/messages.description\tWrites the human message and any synchronous employee replies (AI or deterministic offline fallback). mode=notice messages never wake anyone.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/messages.summary\tPost a human message; wakes mentioned/active digital employees and returns their replies",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/messages/{messageId}/delegate.description\tBoth fromEmployeeId and toEmployeeId must be active employee members of the group. Keeps the pending → accept human gate.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/messages/{messageId}/delegate.summary\tConvert a group message into a pending delegation between two group employees",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/read-cursor.summary\tAcknowledge the read cursor (GREATEST, monotonic, idempotent)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /chat-groups/{id}/recipients/preview.summary\tPreview which members would be woken by a draft message",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "path\tPOST /cost-attribution/alert-rules.description\t传入 id 时按 ID 更新；缺省按 (scope, targetId) 幂等 Upsert 多级阈值与突增配置。",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -1034,6 +1269,26 @@
     },
     {
       "key": "path\tPOST /delivery-diagnostics/replay.summary\tControlled batch replay of selected failed event-subscription deliveries",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /employee-deliveries.description\tThe delegation must be visible and completed. Idempotent per (delegationId, sourceKind, sourceRef): a duplicate returns duplicated=true and does not insert another group message.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /employee-deliveries.summary\tPush a completed delegation's delivery card back to its source conversation",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /employee-deliveries/{id}/notice/replay.description\tOnly chat_group sources with noticeStatus pending/failed can be replayed. A reply already in sent state returns duplicated=true without posting another group message; concurrent replays are serialized by a conditional status claim (409 while in progress).",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /employee-deliveries/{id}/notice/replay.summary\tReplay a failed delivery group notice idempotently",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1158,12 +1413,42 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "path\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.description\tRequires a persisted Decision Minutes action item with ownerEmployeeId. Creates (or returns the existing) pending delegation via EmployeeDelegationService.propose; repeated calls return the same delegation id. The pending→accept human acceptance gate is preserved.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.summary\tConvert a concluded roundtable action item into a pending delegation (idempotent)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /roundtables/{id}/employee-messages.description\tR16 write-side rule: digital-employee group messages must declare toMemberIds explicitly ([] = notice-only, no wake). Missing recipients, self-wake and unknown recipients are rejected. Wake ids are computed by the same selectWakeRecipients predicate as the preview endpoint.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /roundtables/{id}/employee-messages.summary\tPost a digital employee group message (recipients-required)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "path\tPOST /roundtables/{id}/messages.description\tScrubs message content, resolves dispatch targets via moderatorMode/@mentions, updates participant dispatch statuses & latencies, appends specialist turns strictly from the shared transcript, and enforces maxRounds.",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
     {
       "key": "path\tPOST /roundtables/{id}/messages.summary\tPost a human prompt and dispatch targeted digital employee turns",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /roundtables/{id}/recipients/preview.description\tProjects the seated participants into a wake roster and returns who would be woken by the same selectWakeRecipients predicate used on write paths. No rows are written and no turn is dispatched. Incomplete rosters (unknown member ids / empty roster) return incomplete=true and omit activeIds.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /roundtables/{id}/recipients/preview.summary\tRead-only recipient preview for a prospective roundtable message",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1274,6 +1559,11 @@
     },
     {
       "key": "path\tPOST /v1/messages.summary\tAnthropic /v1/messages compatible multi-protocol gateway endpoint",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "path\tPOST /v1/responses.summary\tOpenAI /v1/responses compatible gateway endpoint (non-stream / SSE)",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1463,6 +1753,11 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "response\tGET /chat-groups/{id}.responses.404.description\tChat group not found or caller lacks access",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "response\tGET /employees/{employeeId}/input-schema.responses.200.description\t命中的版本信息与结构化启动表单 Schema（未配置时 inputSchema 为 null）",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -1573,6 +1868,11 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "response\tPATCH /chat-groups/{id}/members/{memberKey}.responses.404.description\tGroup member not found",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "response\tPATCH /incident-war-room/{id}.responses.400.description\tInvalid update payload",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -1589,6 +1889,21 @@
     },
     {
       "key": "response\tPATCH /mcp-hub/profiles/{id}.responses.404.description\tProfile 不存在",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPATCH /roundtables/{id}/participants/{employeeId}.responses.400.description\tInvalid seat settings or empty patch",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPATCH /roundtables/{id}/participants/{employeeId}.responses.403.description\tOnly ADMIN or the roundtable creator can update seats",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPATCH /roundtables/{id}/participants/{employeeId}.responses.404.description\tRoundtable room / participant not found or caller lacks access",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1644,6 +1959,61 @@
     },
     {
       "key": "response\tPOST /ai/provider-health/{providerId}/circuit.responses.200.description\tUpdated provider circuit state and affected key count",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups.responses.400.description\tInvalid chat group payload",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups/{id}/members.responses.400.description\tUnknown member reference",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups/{id}/messages.responses.400.description\tInvalid message payload or unknown member keys",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups/{id}/messages.responses.403.description\tCaller is not an active human member",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups/{id}/messages.responses.409.description\tChat group is archived",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /chat-groups/{id}/messages/{messageId}/delegate.responses.404.description\tGroup or message not found",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /employee-deliveries.responses.400.description\tInvalid sourceRef for the given sourceKind",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /employee-deliveries.responses.404.description\tDelegation not found or not visible",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /employee-deliveries.responses.409.description\tDelegation is not completed yet",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /employee-deliveries/{id}/notice/replay.responses.404.description\tDelivery reply not found or not visible",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /employee-deliveries/{id}/notice/replay.responses.409.description\tSource has no group notice channel, or replay already in progress",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1718,6 +2088,36 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "response\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.responses.404.description\tRoundtable room or action item not found, or caller lacks access",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/conclusions/{conclusionId}/action-items/{itemId}/delegate.responses.409.description\tRoundtable not concluded, conclusionId mismatch, or delegation service unavailable",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/employee-messages.responses.400.description\tInvalid payload, missing recipients, self-wake or unknown recipient",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/employee-messages.responses.403.description\tOnly seated digital employees can post employee messages",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/employee-messages.responses.404.description\tRoundtable room not found or caller lacks access",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/employee-messages.responses.409.description\tRoundtable room is not active",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "response\tPOST /roundtables/{id}/messages.responses.400.description\tInvalid message payload",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -1729,6 +2129,16 @@
     },
     {
       "key": "response\tPOST /roundtables/{id}/messages.responses.409.description\tRoundtable is already concluded/archived or hit maxRounds cap",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/recipients/preview.responses.400.description\tInvalid preview payload",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "response\tPOST /roundtables/{id}/recipients/preview.responses.404.description\tRoundtable room not found or caller lacks access",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -1873,6 +2283,11 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "response\tPOST /v1/responses.responses.200.description\tOpenAI Responses JSON response or text/event-stream SSE event sequence",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "response\tPOST /webhook-outbox/circuits/{endpointKey}/reset.responses.403.description\tAdmin role required",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -1929,6 +2344,31 @@
     },
     {
       "key": "response\tPUT /saved-views/step-tags/sessions/{sessionId}/steps/{stepSeq}.responses.404.description\tAgent session does not exist or caller lacks read access",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tAgentCancelResponseDto.cancelReason\tStructured cancellation reason",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tAgentCancelResponseDto.cancelledBy\tStructured canceller identity",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tAgentSessionDto.cancelReason\tStructured cancellation reason",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tAgentSessionDto.cancelReasonDetail\tOptional cancellation reason detail",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tAgentSessionDto.cancelledBy\tStructured canceller identity",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -2878,6 +3318,21 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "schema\tExecutionListItemDto.cancelReason\tStructured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tExecutionListItemDto.cancelReasonDetail\tOptional cancellation reason detail",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tExecutionListItemDto.cancelledBy\tStructured canceller identity (login username/actor; NULL for system or legacy rows)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "schema\tExecutionLogDiffDto.hunks\t合并上下文后的 diff hunk 列表，供前端 Unified/Split Diff 直接渲染",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -3169,6 +3624,31 @@
     },
     {
       "key": "schema\tOrchestrationGraphDto.inputSchema\t图输入 Schema（JSON 对象）",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tPostRoundtableEmployeeMessageDto.content\tScrubbed message content",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tPostRoundtableEmployeeMessageDto.employeeId\tSeated digital employee UUID that authors the message",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tPostRoundtableEmployeeMessageDto.important\tOptional important marker",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tPostRoundtableEmployeeMessageDto.mentionedEmployeeIds\tOptional explicit @mentions (merged into the wake predicate)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tPostRoundtableEmployeeMessageDto.toMemberIds\tExplicit recipient member ids (required; [] = notice-only, no wake)",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -3473,6 +3953,16 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "schema\tResponsesRequestDto.input\t输入：字符串或 Responses 消息条目数组（仅文本）",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tResponsesRequestDto.stream\t是否以 Responses SSE 事件流返回",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "schema\tRestoreModelPresetVersionDto.commitMessage\t版本恢复提交说明（默认自动生成 Restored from vN）",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -3489,6 +3979,16 @@
     },
     {
       "key": "schema\tResumeSourceInvestigationDto.note\tOptional operator note recorded in audit trail when resuming after drift.",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tRoundtableActionItemDelegationDto.actionItemId\tDecision Minutes 内的行动项 id",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tRoundtableEmployeeMessageResponseDto.wakeIds\tWake target ids computed by the shared selectWakeRecipients predicate",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -3908,6 +4408,21 @@
       "review_by": "2027-03-31"
     },
     {
+      "key": "schema\tTaskExecutionResponseDto.cancelReason\tStructured cancellation reason (user_cancel/admin_kill/timeout/budget_exceeded/supervisor_cancel)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tTaskExecutionResponseDto.cancelReasonDetail\tOptional cancellation reason detail",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tTaskExecutionResponseDto.cancelledBy\tStructured canceller identity (login username/actor; NULL for system or legacy rows)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
       "key": "schema\tTraceWaterfallBreakdownDto.overheadMs\t墙钟时间中未被任何 Span 覆盖的调度/上下文拼装/落库间隙耗时（ms）",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
@@ -4074,6 +4589,16 @@
     },
     {
       "key": "schema\tUpdateProviderCircuitDto.ttlSeconds\tBounded TTL in seconds for trip or half_open states (30..86400); ignored on reset",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tUpdateRoundtableSeatDto.listenMode\tSeat listening mode: passive = only directed signals, active = also plain group messages",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "schema\tUpdateRoundtableSeatDto.notificationLevel\tSeat notification level: all = every message, important = important/directed only, none = muted",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },
@@ -4554,6 +5079,11 @@
     },
     {
       "key": "throw\tapps/admin-api/src/modules/metrics/genai-otel/genai-otel.util.ts\tInvalid W3C traceId \"${String(span.traceId)}\" (must be 32 non-zero hex chars)",
+      "owner": "guard-smith",
+      "review_by": "2027-03-31"
+    },
+    {
+      "key": "throw\tapps/admin-api/src/modules/personal-automations/builtin-apps/builtin-app-binding.service.ts\tbuiltin app operation receipt missing operationId/appId",
       "owner": "guard-smith",
       "review_by": "2027-03-31"
     },

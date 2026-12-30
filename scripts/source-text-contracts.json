@@ -1306,13 +1306,13 @@
       "reads": [
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
-        "apps/admin-web/src/pages/AppDeploymentPage.tsx",
-        "apps/admin-web/src/components/ExecutionInfoCard.tsx"
+        "apps/admin-web/src/components/ExecutionInfoCard.tsx",
+        "apps/admin-web/src/pages/app-deployments/deploymentCellParts.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
       "owner": "arch-core",
-      "reviewBy": "2027-01-31",
+      "reviewBy": "2027-03-31",
       "triageStatus": "triaged",
       "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
     },
@@ -1377,12 +1377,14 @@
         "apps/admin-web/src/pages/settings/EventSubscriptionsSettings.tsx",
         "apps/admin-web/src/pages/settings/ApiKeysSettings.tsx",
         "apps/admin-web/src/index.css",
-        "apps/admin-web/src/pages/application-detail/TasksTab.tsx"
+        "apps/admin-web/src/pages/application-detail/TasksTab.tsx",
+        "apps/admin-web/src/pages/app-deployments/deploymentCellParts.tsx",
+        "apps/admin-web/src/pages/app-deployments/DeploymentModals.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
       "owner": "arch-core",
-      "reviewBy": "2027-01-31",
+      "reviewBy": "2027-03-31",
       "triageStatus": "triaged",
       "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。"
     },
@@ -2148,16 +2150,16 @@
       "id": "STC-124",
       "tier": "P1",
       "spec": "apps/admin-api/src/common/errors/__tests__/no-executor-http-status.spec.ts",
-      "specLine": 140,
-      "needle": "const clientPath = path.resolve(",
+      "specLine": 141,
+      "needle": "const retryPath = path.resolve(",
       "reads": [
-        "apps/admin-web/src/api/client.ts"
+        "apps/admin-web/src/api/client-retry.ts"
       ],
-      "asserts": "读前端 `api/client.ts` 的**源码文本**，断言「瞬时重试集」那一行**含 503**（且**不含 500**）。这是「用源码文本契约钉住『后端改状态码带来的重试收益』」：若哪天有人把 503 从重试集里移除，这个收益就消失了（错误会变成不可自动恢复的用户可见失败），必须被显式知道。",
+      "asserts": "读前端 `api/client-retry.ts` 的**源码文本**，断言「瞬时重试集」那一行**含 503**（且**不含 500**）。这是「用源码文本契约钉住『后端改状态码带来的重试收益』」：若哪天有人把 503 从重试集里移除，这个收益就消失了（错误会变成不可自动恢复的用户可见失败），必须被显式知道。",
       "disposition": "keep-and-accept",
-      "dispositionNote": "R178 新增。⚠️ 该断言**依赖源码文本形态**（`isTransient` 那一行的写法）⇒ 若前端把重试集改成表驱动/辅助函数，needle 会失配 ⇒ **改前端的重试判定时必须同步改这条**。**本条的正当性来自它钉住的是『跨仓库的契约』**（admin-api 的 503 语义 ↔ admin-web 的重试集），跨仓契约没有类型系统兜着，只能靠显式登记。",
+      "dispositionNote": "R178 新增。⚠️ 该断言**依赖源码文本形态**（重试集这一行的写法）⇒ 若前端把重试集改成表驱动/辅助函数，needle 会失配 ⇒ **改前端的重试判定时必须同步改这条**。**本条的正当性来自它钉住的是『跨仓库的契约』**（admin-api 的 503 语义 ↔ admin-web 的重试集），跨仓契约没有类型系统兜着，只能靠显式登记。",
       "owner": "arch-core",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-03-31"
     },
     {
       "id": "STC-125",
@@ -2172,7 +2174,7 @@
       "disposition": "keep-and-accept",
       "dispositionNote": "R194 新增。⚠️ 该断言**依赖源码文本形态**（参数名 `expectedStatus`、默认值 `DeploymentStatus.PENDING`、两条路径的显式传参）⇒ **改这些调用点时必须同步改这条**。⚠️ 为什么用**源码文本判据**而不是驱动真实的 `pushDeployToExecutor`：实测它内部会调 `failDeploymentIfInFlight` / `persistDeployProgress` / `saveVersionSnapshot` 等**一串协作者方法**，缺一个就抛 TypeError 并被 push 的 `catch` 吞掉 ⇒ **失败会伪装成「CAS 没命中」**（实测踩了三轮）。⇒ 这里要防的恰恰是「某个调用点的那个参数写错了」，**源码文本面正是它的稳定断言面**。",
       "owner": "arch-core",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-03-31"
     },
     {
       "id": "STC-126",

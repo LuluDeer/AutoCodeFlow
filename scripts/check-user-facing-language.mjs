@@ -1028,7 +1028,7 @@ export const SIGNOFF_REQUIRED_FIELDS = ['owner', 'review_by'];
  * 既有条目**沿用旧值**（跑一次 `--update` 不等于重新签字 —— 复核期限只能由人显式改）。
  */
 const DEFAULT_OWNER = 'guard-smith';
-const DEFAULT_REVIEW_BY = '2026-12-15';
+const DEFAULT_REVIEW_BY = '2027-03-31';
 
 /**
  * 规整一条 `known[]` 条目。

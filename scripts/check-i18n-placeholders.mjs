@@ -15,8 +15,8 @@
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { createRequire } from 'node:module';
 import vm from 'node:vm';
+import { isMainEntry } from './lib/script-entry.mjs';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const WEB_ROOT = join(REPO_ROOT, 'apps', 'admin-web');
@@ -24,17 +24,25 @@ const ZH_LOCALE = join(WEB_ROOT, 'src', 'locales', 'zh.ts');
 const EN_LOCALE = join(WEB_ROOT, 'src', 'locales', 'en.ts');
 const PLACEHOLDER_RE = /\{\{([^{}]*)\}\}/g;
 
-const webRequire = createRequire(join(WEB_ROOT, 'package.json'));
 
-/** 加载纯对象字面量 TS 词典（transpile + vm 沙箱，递归穿透相对导入）。 */
+/**
+ * 纯对象字面量 TS 词典的零依赖轻量转译：
+ *   · 只支持 locale 文件实际使用的 `import x from './x'` / `export default` / `as const`；
+ *   · 不需要 typescript 包（CI check-migrations job 没有安装 admin-web 依赖）。
+ */
+export function transpileLocaleModule(src) {
+  return src
+    .replace(/^\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"];?\s*$/gm, "const $1 = __import('$2');")
+    .replace(/\bexport\s+default\s+/g, 'module.exports.default = ')
+    .replace(/\s+as\s+const\b/g, '');
+}
+
+/** 加载纯对象字面量 TS 词典（轻量转译 + vm 沙箱，递归穿透相对导入）。 */
 export function loadLocaleDict(file, seen = new Set()) {
   if (seen.has(file)) throw new Error(`locale 文件循环导入: ${file}`);
   seen.add(file);
-  const ts = webRequire('typescript');
   const src = readFileSync(file, 'utf-8');
-  const js = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
+  const js = transpileLocaleModule(src);
   const sandboxRequire = (spec) => {
     if (!String(spec).startsWith('.')) return {};
     const base = resolve(dirname(file), spec);
@@ -45,7 +53,12 @@ export function loadLocaleDict(file, seen = new Set()) {
     }
     throw new Error(`locale 片段未找到: ${spec}（来自 ${file}）`);
   };
-  const sandbox = { exports: {}, module: { exports: {} }, require: sandboxRequire };
+  const sandbox = {
+    exports: {},
+    module: { exports: {} },
+    require: sandboxRequire,
+    __import: (spec) => sandboxRequire(spec).default,
+  };
   sandbox.module.exports = sandbox.exports;
   vm.runInNewContext(js, sandbox, { filename: file });
   const dict = sandbox.exports.default ?? sandbox.module.exports.default;
@@ -177,6 +190,6 @@ function run() {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (process.argv[1] && isMainEntry(import.meta.url)) {
   process.exitCode = run();
 }

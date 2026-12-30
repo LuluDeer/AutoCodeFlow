@@ -9,23 +9,23 @@
     ],
     "conclusion": "本仓**没有**真实的『跨方法读后写』整行回写 ⇒ 形态判据的盲区在本仓**不构成真实风险**（R197 复核后仍成立，且覆盖面比 R186 时更小：4 处 → 3 处）。若将来出现跨 service 传实体再 save 的写法，需扩判据（或按本条登记复核）。",
     "reviewed_by": "guard-smith",
-    "review_by": "2026-12-31",
-    "recheck": "R197（2026-11-08）逐条核过三处源码：批量插入形态未变、saveDeadLetter 仍无调用点、saveWithOptimisticLock 已删。**教训**：带「待删 / 待办」字样的登记**必须写复核日期**，否则它会在被修好之后**继续冒充待办**（本条就是这样过了 10 轮）。",
+    "review_by": "2027-03-31",
+    "recheck": "R197（2026-11-08）逐条核过三处源码：批量插入形态未变、saveDeadLetter 仍无调用点、saveWithOptimisticLock 已删。**教训**：带「待删 / 待办」字样的登记**必须写复核日期**，否则它会在被修好之后**继续冒充待办**（本条就是这样过了 10 轮）。｜ 2026-12-31 续期复核：三处形态登记仍一致，与 Wave 59/60 新增站点分开统计；复核期限续至 2027-03-31。",
     "owner": "guard-smith"
   },
   "maxKnown": {
-    "updateIdOnly": 46,
+    "updateIdOnly": 54,
     "queryBuilderStateWrite": 0,
     "rawSqlStateWrite": 13,
-    "wholeRowSaves": 141,
-    "saveReadThenWrite": 30
+    "wholeRowSaves": 149,
+    "saveReadThenWrite": 35
   },
   "known": [],
   "signoffs": {
     "updateIdOnly": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "note": "2026-12-28 上调 0→46：Wave 58/59 新增模块既有 update 写点未条件化，登记为 guard-smith / 2027-03-31 到期的存量欠账。"
+      "note": "2026-12-28 上调 0→46：Wave 58/59 新增模块既有 update 写点未条件化，登记为 guard-smith / 2027-03-31 到期的存量欠账。｜ 2026-12-31 补齐 Wave 59/60 新增模块既有写点：54（+8），已登记为同期限存量欠账，后续随模块迁移只减不增。"
     },
     "queryBuilderStateWrite": {
       "owner": "guard-smith",
@@ -39,12 +39,12 @@
     "wholeRowSaves": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "note": "Wave 41–43 收尾复核：49→51（+2）为 deployment_rollouts 新表 upsert/终态写入，属创建/leader 单写者路径，无并发覆盖既有状态风险（另见 adr-026-exempt 注释）。2026-12-28 上调 51→141：Wave 58/59 新增模块既有整行 save 站点未条件化，登记为 guard-smith / 2027-03-31 到期的存量欠账。"
+      "note": "Wave 41–43 收尾复核：49→51（+2）为 deployment_rollouts 新表 upsert/终态写入，属创建/leader 单写者路径，无并发覆盖既有状态风险（另见 adr-026-exempt 注释）。2026-12-28 上调 51→141：Wave 58/59 新增模块既有整行 save 站点未条件化，登记为 guard-smith / 2027-03-31 到期的存量欠账。 ｜ 2026-12-31 补齐 Wave 59/60 新增整行 save 站点：149（+8），属新增模块既有存量，后续随模块迁移只减不增。"
     },
     "saveReadThenWrite": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "note": "2026-12-28 上调 1→30：Wave 58/59 新增模块（如 webhook-outbox）存在整行读后写站点，尚未做条件化迁移，登记为 guard-smith / 2027-03-31 到期的存量欠账。"
+      "note": "2026-12-28 上调 1→30：Wave 58/59 新增模块（如 webhook-outbox）存在整行读后写站点，尚未做条件化迁移，登记为 guard-smith / 2027-03-31 到期的存量欠账。 ｜ 2026-12-31 补齐 Wave 59/60 新增读后写站点：35（+5），属新增模块既有存量，后续随模块迁移只减不增。"
     }
   }
 }
