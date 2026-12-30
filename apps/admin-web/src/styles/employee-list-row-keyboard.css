@@ -1,0 +1,14 @@
+/* R107-U2：员工列表表格行键盘导航焦点环与已选行高亮。
+   仅键盘来源显示 2px 内嵌焦点环；指针点击不抢焦点样式，避免与行内控件重叠。 */
+.acf-employee-row-keyboard[data-row-focus='keyboard']:focus-visible {
+  outline: 2px solid var(--color-cta, #1677ff);
+  outline-offset: -2px;
+}
+
+.acf-employee-row-keyboard[data-row-focus='pointer']:focus-visible {
+  outline: none;
+}
+
+.acf-employee-row-keyboard[aria-selected='true'] > td {
+  background-color: var(--color-primary-bg, rgba(22, 119, 255, 0.06));
+}

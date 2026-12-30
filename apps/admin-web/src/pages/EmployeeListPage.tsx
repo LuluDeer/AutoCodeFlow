@@ -30,6 +30,7 @@ import { useRaceGuard } from '../utils/raceGuard';
 import { listQueryKey } from '../lib/list-scroll-anchor';
 import { useEmployeeListFocusFallback } from './employee-list/useEmployeeListFocusFallback';
 import { useEmployeeListScrollAnchor } from './employee-list/useEmployeeListScrollAnchor';
+import { useEmployeeRowKeyboardNav } from './employee-list/useEmployeeRowKeyboardNav';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import { isAdminUser, useAuthStore } from '../store/auth';
 import PageHeader from '../components/PageHeader';
@@ -51,6 +52,7 @@ import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/viewport-pages-r13.css';
 import './employee-list/employee-list.css';
+import '../styles/employee-list-row-keyboard.css';
 
 const STATUS_COLORS: Record<EmployeeStatus, string> = {
   draft: 'default',
@@ -179,10 +181,7 @@ export default function EmployeeListPage() {
     setLoadError(null);
     try {
       const envelope = await employeesApi.list({
-        projectId: backendProjectId,
-        status: statusFilter,
-        page: 1,
-        pageSize: 100,
+        projectId: backendProjectId, status: statusFilter, page: 1, pageSize: 100,
       });
       if (!raceGuard.isLatest(seq)) return;
       setRows(envelope.items ?? []);
@@ -196,9 +195,7 @@ export default function EmployeeListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raceGuard, backendProjectId, statusFilter]);
 
-  useEffect(() => {
-    void fetchList();
-  }, [fetchList]);
+  useEffect(() => { void fetchList(); }, [fetchList]);
 
   const refreshAfterMutation = useCallback(() => {
     void fetchList();
@@ -227,6 +224,8 @@ export default function EmployeeListPage() {
     queryKey: anchorQueryKey, enabled: !loading && filtered.length > 0,
   });
   const scheduleFocusFallback = useEmployeeListFocusFallback(filtered, tableBodyRef);
+  // R107-U2：行 roving tabindex + 键盘选择（逻辑在 useEmployeeRowKeyboardNav）。
+  const rowKeyboardProps = useEmployeeRowKeyboardNav({ rowIds: filtered.map((r) => r.id) });
 
   const statusLabel = useCallback((status: EmployeeStatus): string =>
     t(`empList.status.${status}`), [t]);
@@ -411,6 +410,7 @@ export default function EmployeeListPage() {
                 columns={tableColumns}
                 dataSource={filtered}
                 rowKey="id"
+                onRow={rowKeyboardProps}
                 loading={loading}
                 scroll={{ x: isNarrowTable ? 570 : isCompactTable ? 700 : 980 }}
                 pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }),
