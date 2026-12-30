@@ -150,4 +150,12 @@ describe('WorkbenchShell restore banner', () => {
     expect(screen.getByTestId('workbench-shell').getAttribute('data-pane-restore-state')).toBe('valid');
     expect(screen.queryByTestId('workbench-pane-restore-banner')).toBeNull();
   });
+
+  it('does not nag on first-ever restore (no stored layout) while keeping unvalidated state', () => {
+    render(<WorkbenchShell {...shellProps({ livePaneSessionIds: [] })} />);
+    expect(screen.queryByTestId('workbench-pane-restore-banner')).toBeNull();
+    const shell = screen.getByTestId('workbench-shell');
+    expect(shell.getAttribute('data-pane-restore-reason')).toBe('first-restore');
+    expect(shell.getAttribute('data-pane-restore-state')).toBe('unvalidated');
+  });
 });

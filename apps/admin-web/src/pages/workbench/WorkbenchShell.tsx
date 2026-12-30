@@ -401,7 +401,9 @@ export default function WorkbenchShell({
             : paneTreeRestore.reason === 'first-restore'
               ? t('workbenchPrefs.restore.reason.first-restore')
               : t('workbenchPrefs.restore.reason.valid');
-  const showRestoreBanner = paneTreeRestore.unvalidated && !restoreBannerDismissed;
+  // 首次恢复（从未存过布局）不是故障，不弹恢复告警；失败/未验证态才提示。
+  const showRestoreBanner =
+    paneTreeRestore.unvalidated && paneTreeRestore.reason !== 'first-restore' && !restoreBannerDismissed;
   const singleColumn = shellLayout === 'one';
   const paneTreeActive = paneTreeMode && !singleColumn;
   const paneTreeModeLabel = paneTreeMode
