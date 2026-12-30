@@ -877,7 +877,7 @@ function WorkspaceDeleteDialog({
   );
 }
 
-/** R16：列表顶部常驻的「类型 × 状态」正交多选芯片。 */
+/** 类型和快捷状态在各自组内取并集，两个组之间取交集。 */
 function RailChips({
   typeFilter, statusChips, kindCounts, chipCounts, onToggleKind, onToggleStatus, locale,
 }: {
@@ -893,7 +893,7 @@ function RailChips({
   const chips: SessionRailStatusChip[] = ['unread', 'running'];
   return (
     <div
-      className="flex flex-wrap items-center gap-1 px-2.5 pb-1.5"
+      className="flex flex-wrap items-center gap-1 px-1.5 pb-0.5"
       role="group"
       aria-label={R16_CHIPS_ARIA[locale]}
       data-testid="wb-rail-chips"
@@ -909,6 +909,7 @@ function RailChips({
               active ? 'border-accent/60 bg-accent-soft font-medium text-accent' : 'border-border-subtle text-fg-muted hover:text-fg-primary',
             )}
             data-testid={`wb-rail-kind-${kind}`}
+            aria-label={`${R16_KIND_LABELS[locale][kind]} (${kindCounts[kind]})`}
             aria-pressed={active}
             onClick={() => onToggleKind(kind)}
           >
@@ -917,7 +918,7 @@ function RailChips({
           </button>
         );
       })}
-      <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-border-subtle" />
+      <span aria-hidden="true" className="basis-full" />
       {chips.map((chip) => {
         const active = statusChips.has(chip);
         return (
@@ -929,14 +930,10 @@ function RailChips({
               active ? 'border-accent/60 bg-accent-soft font-medium text-accent' : 'border-border-subtle text-fg-muted hover:text-fg-primary',
             )}
             data-testid={`wb-rail-chip-${chip}`}
+            aria-label={`${R16_CHIP_LABELS[locale][chip]} (${chipCounts[chip]})`}
             aria-pressed={active}
             onClick={() => onToggleStatus(chip)}
           >
-            {chip === 'unread' ? (
-              <span aria-hidden="true" className={cn('size-1.5 rounded-full', active ? 'bg-accent' : 'bg-fg-subtle')} />
-            ) : (
-              <span aria-hidden="true" className={cn('size-1.5 rounded-full', active ? 'bg-accent' : 'bg-fg-subtle')} />
-            )}
             <span>{R16_CHIP_LABELS[locale][chip]}</span>
             <span className="tabular-nums text-ui-xs text-fg-subtle" aria-hidden="true">{chipCounts[chip]}</span>
           </button>
@@ -1070,6 +1067,16 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     c.setView('all');
     c.state.clearChips();
   }
+  function resetFilters(): void {
+    resetScope();
+    if (statusFilter !== 'all') props.onStatusFilterChange('all');
+    if (showDeleted) onToggleShowDeleted();
+  }
+  const facetLocale = r16Locale();
+  const facetLabels = [
+    ...Array.from(c.state.typeFilter, (key) => R16_KIND_LABELS[facetLocale][key]),
+    ...Array.from(c.state.statusChips, (key) => R16_CHIP_LABELS[facetLocale][key]),
+  ];
 
   function renameWorkspace(root: string, name: string): void {
     setWorkspaceNames((prev) => ({ ...prev, [root]: name }));
@@ -1178,6 +1185,20 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         resultCount={c.visible.length}
         groupName={c.state.view === 'groups' ? c.state.organization.groups.find((group) => group.id === c.state.activeGroupId)?.name : undefined}
         onResetScope={localMiss ? resetScope : undefined}
+        onResetFilters={resetFilters}
+        facetLabels={facetLabels}
+        facetTitle={facetLocale === 'zh' ? '类型与快捷状态' : 'Type and quick status'}
+        facets={(
+          <RailChips
+            typeFilter={c.state.typeFilter}
+            statusChips={c.state.statusChips}
+            kindCounts={c.kindCounts}
+            chipCounts={c.chipCounts}
+            onToggleKind={c.state.toggleTypeFilter}
+            onToggleStatus={c.state.toggleStatusChip}
+            locale={facetLocale}
+          />
+        )}
         onFiltersExpandedChange={setFiltersExpanded}
         filtersExpanded={filtersExpanded}
         view={c.state.view}
@@ -1190,15 +1211,6 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
         onUnreadToggle={() => c.setUnreadOnly(!c.state.unreadOnly)}
       />
 
-      <RailChips
-        typeFilter={c.state.typeFilter}
-        statusChips={c.state.statusChips}
-        kindCounts={c.kindCounts}
-        chipCounts={c.chipCounts}
-        onToggleKind={c.state.toggleTypeFilter}
-        onToggleStatus={c.state.toggleStatusChip}
-        locale={r16Locale()}
-      />
       {livePending.length > 0 ? (
         <ul className="wb-rail-pending-list" data-testid="wb-rail-pending" aria-live="polite">
           {livePending.map((pending) => (

@@ -115,7 +115,7 @@ try {
   eq(railMod.livePendingSessions(pending, [s1], now, 20_000).map((p) => p.id), ['p1'], '占位行：真会话到达剔除、超时清理、去重');
   eq(railMod.PENDING_SESSION_TIMEOUT_MS, 20_000, '占位超时常量');
 
-  // 渲染：芯片常驻 + 占位行
+  // 渲染：筛选弹层承载 chips，侧栏默认不展开 + 占位行
   globalThis.window = { requestAnimationFrame: (fn) => fn(), localStorage: { getItem: () => null } };
   const props = {
     sessions: [s1, s2], selectedId: null, query: '', statusFilter: 'all', deletedCount: 0, showDeleted: false,
@@ -130,7 +130,13 @@ try {
   }
   const byTestId = (id) => nodes.filter((n) => n.props?.['data-testid'] === id);
   render();
-  eq(byTestId('wb-rail-chips').length, 1, '筛选芯片常驻列表顶部');
+  eq(byTestId('wb-filter-panel')[0].props.hidden, true, '默认隐藏筛选弹层');
+  eq(byTestId('wb-rail-scope').length, 0, '无筛选时无摘要');
+  eq(byTestId('wb-workspace-filter')[0].props['aria-pressed'], false, '按钮默认无已选筛选');
+  byTestId('wb-workspace-filter')[0].props.onClick();
+  render();
+  eq(byTestId('wb-filter-panel')[0].props.hidden, false, '现有筛选入口打开同一个弹层');
+  eq(walk(byTestId('wb-filter-panel')[0]).filter((n) => n.props?.['data-testid'] === 'wb-rail-chips').length, 1, '芯片属于筛选弹层');
   eq(byTestId('wb-rail-kind-session').length, 1, '类型芯片：会话');
   eq(byTestId('wb-rail-kind-employee').length, 1, '类型芯片：员工');
   eq(byTestId('wb-rail-kind-localTask').length, 1, '类型芯片：本地任务');
@@ -149,6 +155,8 @@ try {
   eq(byTestId('wb-rail-chip-running')[0].props['aria-pressed'], true, '状态芯片选中');
   const titles = () => byTestId('wb-session-title').map((n) => text(n));
   eq(titles(), ['Beta'], '运行芯片过滤掉失败会话');
+  eq(byTestId('wb-workspace-filter')[0].props['aria-pressed'], true, '单独选择快捷状态也标记筛选已激活');
+  ok(/运行|Running/.test(text(byTestId('wb-rail-scope')[0])), '摘要展示选中的快捷状态');
   byTestId('wb-rail-chip-unread')[0].props.onClick();
   render();
   eq(titles(), ['Beta'], '状态多选为 OR，不把未读运行会话过滤掉');
@@ -174,6 +182,15 @@ try {
   byTestId('wb-rail-chip-running')[0].props.onClick();
   render();
   eq(titles().sort(), ['Alpha', 'Beta'], '同面多选 OR');
+  byTestId('wb-rail-chip-running')[0].props.onClick();
+  render();
+  byTestId('wb-rail-reset-filters')[0].props.onClick();
+  render();
+  eq(byTestId('wb-filter-panel')[0].props.hidden, true, '全量重置关闭弹层');
+  eq(byTestId('wb-rail-scope').length, 0, '全量重置清除摘要');
+  eq(byTestId('wb-rail-kind-employee')[0].props['aria-pressed'], false, '重置清除类型芯片');
+  eq(byTestId('wb-rail-chip-running')[0].props['aria-pressed'], false, '重置清除快捷状态');
+  eq(titles().sort(), ['Alpha', 'Beta'], '重置恢复列表');
   console.log('ok - SessionRail chips + optimistic placeholders');
 
   // ── MessageQueuePanel：未连接锁定 / 已送达待确认 / 单行失败原因 + 原地重试 ──

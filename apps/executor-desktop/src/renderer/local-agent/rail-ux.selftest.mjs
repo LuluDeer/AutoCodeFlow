@@ -98,6 +98,7 @@ try {
   render();
   assert.equal(nodes.filter((n) => n.props['data-testid'] === 'wb-project-group').length, 2);
   click('wb-workspace-search');
+  assert.equal(byId('wb-rail-scope'), undefined, '打开空搜索框不应显示筛选摘要');
   byId('wb-search').props.onChange({ target: { value: ' Api ' } });
   render();
   assert.match(text(byId('wb-rail-scope')), /2 个会话/);
@@ -116,7 +117,7 @@ try {
   const filterArea = nodes.find((node) => node.children.includes(byId('wb-filter-panel')));
   escape(filterArea);
   assert.equal(byId('wb-filter-panel').props.hidden, true);
-  assert.match(text(byId('wb-rail-scope')), /failed · 未读0 个会话/);
+  assert.match(text(byId('wb-rail-scope')), /“Api” · localWb4\.rail\.filter\.failed · 按未读0 个会话/);
   assert.equal(byId('wb-rail-empty-new'), undefined);
   assert.equal(byId('wb-rail-drawer-clear'), undefined);
   click('wb-rail-reset-scope');

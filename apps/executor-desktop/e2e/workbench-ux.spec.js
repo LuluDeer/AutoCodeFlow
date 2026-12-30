@@ -687,6 +687,56 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
     }
   });
 
+  test('窄窗筛选弹层：多选归入同一入口、可以键盘滚动和重置', async () => {
+    const ctx = await launchWith('session', { width: 800, height: 560 });
+    try {
+      const { panel, win } = ctx;
+      await panel.getByTestId('wb-sidebar-toggle').click();
+      const trigger = panel.getByTestId('wb-workspace-filter');
+      const filter = panel.getByTestId('wb-filter-panel');
+      const facets = filter.getByTestId('wb-rail-chips');
+      const scope = panel.getByTestId('wb-rail-scope');
+      await expect(facets).toBeHidden();
+      await expect(scope).toHaveCount(0);
+      await trigger.focus();
+      await win.keyboard.press('Enter');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(filter.getByTestId('wb-status-filter-all')).toBeFocused();
+      await win.keyboard.press('Tab');
+      const sessions = facets.getByTestId('wb-rail-kind-session');
+      await expect(sessions).toBeFocused();
+      await win.keyboard.press('Space');
+      await expect(sessions).toHaveAttribute('aria-pressed', 'true');
+      await expect(trigger).toHaveAttribute('aria-pressed', 'true');
+      await expect(scope).toContainText(/会话|Sessions/);
+
+      const sort = filter.getByTestId('wb-rail-sort').getByRole('button').nth(1);
+      await sort.scrollIntoViewIfNeeded();
+      const room = await filter.evaluate((el) => ({
+        bottom: el.getBoundingClientRect().bottom, viewport: window.innerHeight,
+        scrolled: el.scrollTop > 0,
+        undersized: [...el.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().height < 24).length,
+      }));
+      expect(room.bottom).toBeLessThanOrEqual(room.viewport);
+      expect(room.scrolled).toBe(true);
+      expect(room.undersized).toBe(0);
+      await sort.focus();
+      await win.keyboard.press('Escape');
+      await expect(filter).toBeHidden();
+      await expect(trigger).toBeFocused();
+
+      await trigger.click();
+      await expect(sessions).toHaveAttribute('aria-pressed', 'true');
+      await filter.getByTestId('wb-rail-reset-filters').click();
+      await expect(filter).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toHaveAttribute('aria-pressed', 'false');
+      await expect(scope).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test('R5 REG-02 状态筛选联动主区：失败筛选自动选中可见失败会话', async () => {
     const failed = {
       ...SESSION,

@@ -500,6 +500,10 @@ export interface RailToolbarProps {
   resultCount: number;
   groupName?: string;
   onResetScope?: () => void;
+  onResetFilters: () => void;
+  facetLabels: readonly string[];
+  facetTitle: string;
+  facets: React.ReactNode;
   onFiltersExpandedChange: (expanded: boolean) => void;
   filtersExpanded: boolean;
   view: RailViewMode;
@@ -523,29 +527,43 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
     props.onQueryChange('');
     window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
   };
-  const filtered = props.statusFilter !== 'all' || props.unreadOnly || props.view !== 'all' || props.showDeleted;
+  const query = props.query.trim();
+  const filtered = props.statusFilter !== 'all' || props.unreadOnly || props.view !== 'all' || props.showDeleted || props.facetLabels.length > 0;
   const scope = [
+    query && `“${query}”`,
     props.view !== 'all' && (props.groupName || railText(`rail.view.${props.view}`)),
     props.statusFilter !== 'all' && lt(`localWb4.rail.filter.${props.statusFilter}`),
-    props.unreadOnly && railText('rail.unread'),
+    props.unreadOnly && railText('rail.filter.unread'),
     props.showDeleted && lt('localWb4.rail.showDeleted'),
-  ].filter(Boolean).join(' · ') || (props.query.trim() ? props.searchPlaceholder : railText(`rail.view.${props.listMode}`));
+    ...props.facetLabels,
+  ].filter(Boolean).join(' · ');
   const { filtersExpanded, onFiltersExpandedChange } = props;
   useEffect(() => {
     if (!filtersExpanded || typeof document === 'undefined') return undefined;
-    filterAreaRef.current?.querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-pressed="true"]')?.focus();
+    const area = filterAreaRef.current;
+    const panel = area?.querySelector<HTMLElement>('[data-testid="wb-filter-panel"]');
+    const rail = area?.closest('aside');
+    const fitPanel = (): void => {
+      if (!panel) return;
+      const bottom = Math.min(window.innerHeight, rail?.getBoundingClientRect().bottom ?? window.innerHeight);
+      panel.style.setProperty('--wb-filter-room', `${Math.max(0, bottom - panel.getBoundingClientRect().top - 8)}px`);
+    };
+    fitPanel();
+    window.addEventListener('resize', fitPanel);
+    area?.querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-pressed="true"]')?.focus();
     const closeOutside = (event: PointerEvent | FocusEvent): void => {
       if (event.target instanceof Node && !filterAreaRef.current?.contains(event.target)) onFiltersExpandedChange(false);
     };
     document.addEventListener('pointerdown', closeOutside);
     document.addEventListener('focusin', closeOutside);
     return () => {
+      window.removeEventListener('resize', fitPanel);
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('focusin', closeOutside);
     };
   }, [filtersExpanded, onFiltersExpandedChange]);
   return (
-    <div className="shrink-0 space-y-2 px-2.5 pb-2 pt-0.5">
+    <div className="shrink-0 space-y-2 px-2 pb-2 pt-0.5">
       <div className="relative flex h-8 items-center gap-1">
         {searchOpen ? (
           <div
@@ -568,7 +586,7 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
               closeSearch();
             }}
           >
-            <Search className="wb-search-overlay-icon size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
+            <Search className="wb-search-overlay-icon size-[14px] shrink-0 text-fg-subtle" aria-hidden="true" />
             <Input
               ref={searchInputRef}
               autoFocus
@@ -589,17 +607,17 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
           </div>
         ) : (
           <>
-            <h2 className="min-w-0 flex-1 truncate px-1 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
+            <h2 className="min-w-0 flex-1 truncate px-[6px] text-ui-sm leading-[16px] font-semibold text-fg-muted">
               {props.workspaceLabel}
             </h2>
             <IconButton
               ref={searchTriggerRef}
               type="button" variant="ghost" size="sm"
-              className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+              className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary [&_svg]:size-[14px]"
               data-testid="wb-workspace-search" label={props.searchPlaceholder} aria-label={props.searchPlaceholder}
               title={props.searchPlaceholder} onClick={() => setSearchOpen(true)}
             >
-              <Search className="size-3.5" />
+              <Search className="size-[14px]" />
             </IconButton>
           </>
         )}
@@ -616,17 +634,23 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
           <IconButton
             ref={filterTriggerRef}
             type="button" variant="ghost" size="sm"
-            className={cn('size-[26px] rounded-md hover:bg-menu-hover hover:text-fg-primary',
+            className={cn('size-[26px] rounded-md hover:bg-menu-hover hover:text-fg-primary [&_svg]:size-[14px]',
               filtered ? 'bg-accent-soft text-accent' : 'text-fg-muted')}
             data-testid="wb-workspace-filter" label={lt('localWb4.rail.filter.label')}
             title={lt('localWb4.rail.filter.label')} aria-pressed={filtered}
             aria-expanded={filtersExpanded} aria-haspopup="dialog"
             onClick={() => onFiltersExpandedChange(!filtersExpanded)}
           >
-            <Filter className="size-3.5" />
+            <Filter className="size-[14px]" />
           </IconButton>
           <RailFilterPanel
             {...props}
+            filtered={filtered}
+            onResetFilters={() => {
+              filterTriggerRef.current?.focus();
+              onFiltersExpandedChange(false);
+              props.onResetFilters();
+            }}
             onToggleShowDeleted={() => {
               // “已删除”入口切换后会卸载，先把焦点带回稳定的筛选按钮。
               filterTriggerRef.current?.focus();
@@ -638,24 +662,24 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
         {!searchOpen && props.onAddWorkspace ? (
           <IconButton
             type="button" variant="ghost" size="sm"
-            className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary"
+            className="size-[26px] rounded-md text-fg-muted hover:bg-menu-hover hover:text-fg-primary [&_svg]:size-[14px]"
             data-testid="wb-workspace-add" label={props.addWorkspaceLabel} aria-label={props.addWorkspaceLabel}
             title={props.addWorkspaceLabel} onClick={props.onAddWorkspace}
           >
-            <FolderPlus className="size-3.5" />
+            <FolderPlus className="size-[14px]" />
           </IconButton>
         ) : null}
       </div>
-      {(searchOpen || filtered) && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-ui-xs text-fg-muted">
-          <span role="status" aria-atomic="true" data-testid="wb-rail-scope" className="flex min-w-0 flex-[1_1_8rem] items-center justify-between gap-1">
+      {(query || filtered) && (
+        <div className="flex min-w-0 items-center gap-2 px-1 text-ui-xs text-fg-muted">
+          <span role="status" aria-atomic="true" data-testid="wb-rail-scope" className="flex min-w-0 flex-1 items-center justify-between gap-1">
             <span className="truncate" title={scope}>{scope}</span>
             {props.view !== 'archived' && <span className="shrink-0 tabular-nums">{railText('rail.group.memberCount', props.resultCount)}</span>}
           </span>
           {props.onResetScope && (
             <button
               type="button" data-testid="wb-rail-reset-scope"
-              className="cursor-pointer rounded-sm font-medium text-fg-primary underline underline-offset-2"
+              className="min-h-[24px] shrink-0 cursor-pointer rounded-sm font-medium text-fg-primary underline underline-offset-2"
               onClick={() => {
                 props.onResetScope?.();
                 (searchInputRef.current ?? filterTriggerRef.current)?.focus();
@@ -670,14 +694,14 @@ export function RailToolbar(props: RailToolbarProps): React.JSX.Element {
   );
 }
 
-function RailFilterPanel(props: RailToolbarProps): React.JSX.Element {
+function RailFilterPanel(props: RailToolbarProps & { filtered: boolean }): React.JSX.Element {
   return (
       <div
         hidden={!props.filtersExpanded}
         data-testid="wb-filter-panel"
         role="dialog"
         aria-label={lt('localWb4.rail.filter.label')}
-        className="absolute right-0 top-full z-30 mt-1 max-h-[min(70vh,calc(100vh-10rem))] w-60 max-w-full overflow-y-auto rounded-xl border border-border-default bg-popover p-2 shadow-lg"
+        className="absolute right-0 top-full z-30 mt-1 max-h-[min(70vh,var(--wb-filter-room,calc(100vh-10rem)))] w-60 max-w-full overflow-y-auto overscroll-contain rounded-xl border border-border-default bg-popover p-2 shadow-lg [&_button]:min-h-[26px]"
       >
         <section className="space-y-0.5">
           <h3 className="px-1.5 pb-0.5 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
@@ -686,18 +710,30 @@ function RailFilterPanel(props: RailToolbarProps): React.JSX.Element {
           <div
             role="toolbar"
             aria-orientation="vertical"
-            aria-label={lt('localWb4.rail.filter.label')}
+            aria-label={lt('localWb4.rail.filter.status')}
             data-testid="wb-status-filter"
             className="flex flex-col gap-0.5"
           >
             <StatusFilterChips statusFilter={props.statusFilter} counts={props.counts} onChange={props.onStatusFilterChange} />
           </div>
         </section>
+        <section className="mt-2 space-y-1 border-t border-border-subtle pt-1.5">
+          <h3 className="px-1.5 text-ui-xs font-semibold text-fg-subtle">{props.facetTitle}</h3>
+          {props.facets}
+        </section>
         <section className="mt-2 space-y-0.5 border-t border-border-subtle pt-1.5">
           <h3 className="px-1.5 pb-0.5 text-ui-xs font-semibold uppercase tracking-wider text-fg-subtle">
             {lt('localWb4.rail.filter.other')}
           </h3>
           <RailUnreadChip active={props.unreadOnly} count={props.unreadCount} onToggle={props.onUnreadToggle} />
+          {props.filtered ? (
+            <button
+              type="button" data-testid="wb-rail-reset-filters" onClick={props.onResetFilters}
+              className="flex min-h-[26px] w-full items-center rounded-md px-1.5 text-left text-ui-xs font-medium text-fg-primary hover:bg-menu-hover cursor-pointer"
+            >
+              {lt('localWb4.rail.clearFilter')}
+            </button>
+          ) : null}
           {!props.showDeleted && props.deletedCount > 0 ? (
             <button
               type="button"

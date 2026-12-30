@@ -267,7 +267,7 @@ export const ZH = {
   // WB-14：确实无会话（含删除最后一个）时不说「没有匹配的会话」。
   'localWb4.rail.emptySessionTitle': '暂无会话',
   'localWb4.rail.emptySessionBody': '新建一个任务即可开始。',
-  'localWb4.rail.filter.label': '会话状态筛选',
+  'localWb4.rail.filter.label': '筛选会话',
   'localWb4.rail.filter.status': '状态',
   'localWb4.rail.filter.other': '其他',
   'localWb4.rail.filter.view': '视图',
@@ -725,7 +725,7 @@ export const EN = {
   // WB-14: no sessions at all (including deleting the last one) must not claim a filter mismatch.
   'localWb4.rail.emptySessionTitle': 'No sessions',
   'localWb4.rail.emptySessionBody': 'Create a task to get started.',
-  'localWb4.rail.filter.label': 'Filter sessions by status',
+  'localWb4.rail.filter.label': 'Filter sessions',
   'localWb4.rail.filter.status': 'Status',
   'localWb4.rail.filter.other': 'Other',
   'localWb4.rail.filter.view': 'View',
