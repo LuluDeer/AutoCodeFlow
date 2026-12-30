@@ -17,7 +17,6 @@ import { UserRole } from "../../users/entities/user.entity";
 import { ExecutorService } from "../../executor/executor.service";
 import { AuditService } from "../../audit/audit.service";
 // DEEP-AUDIT B·4.3: 扇出失败通知的测试替身
-import { NotificationService } from "../../notification/notification.service";
 // ARCH-33（ADR-016）：控制面 pull 通道的测试替身（默认 push）
 import { controlPlaneMocks } from "../../../common/testing/control-plane-mocks";
 // R1：findAll 走 QueryBuilder（列投影 + 可见性下推）——替身与对拍夹具见该文件。
@@ -38,75 +37,13 @@ import { EventEmitter } from "events";
 const mockedSpawn = spawn as unknown as jest.Mock;
 const mockedLookup = lookup as unknown as jest.Mock;
 
-/**
- * R4: the service now uses async child_process.spawn wrapped in a Promise.
- * The fake mimics the real child surface the wrapper consumes: stdout/stderr
- * streams that emit buffered data, plus error/close events. The `result`
- * option preloads the stream payload and exit code; an `error` option
- * simulates a spawn failure (ENOENT). Timing is async so the wrapper's
- * promise path is exercised.
- */
-const fakeSpawn = (opts: {
-  status?: number;
-  stdout?: string;
-  stderr?: string;
-  error?: Error;
-}) => {
-  const child = new EventEmitter() as EventEmitter & {
-    stdout: EventEmitter;
-    stderr: EventEmitter;
-    kill: jest.Mock;
-  };
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  child.kill = jest.fn();
-  setImmediate(() => {
-    if (opts.error) {
-      child.emit("error", opts.error);
-      child.emit("close", null);
-      return;
-    }
-    if (opts.stdout) child.stdout.emit("data", Buffer.from(opts.stdout));
-    if (opts.stderr) child.stderr.emit("data", Buffer.from(opts.stderr));
-    child.emit("close", opts.status ?? 0);
-  });
-  return child;
-};
-
-const makeRepo = (overrides: Partial<Record<string, jest.Mock>> = {}) => ({
-  findOne: jest.fn(),
-  find: jest.fn(),
-  create: jest.fn((d: any) => d),
-  save: jest.fn((e: any) => Promise.resolve(e)),
-  // R54：deployFromGit 的部署头/收尾改为列级 update（ADR-026 规则 4）——假仓储必须
-  // 提供 update，否则这条路径在测试里等于不存在（ADR-027 的同一教训）。
-  update: jest.fn().mockResolvedValue({ affected: 1 }),
-  remove: jest.fn(),
-  delete: jest.fn().mockResolvedValue({ affected: 0 }),
-  // R5a：remove() 的包清理引用计数走 createQueryBuilder——缺省计数 0
-  //（无其他引用，允许 unlink）；需要「仍被引用/查询失败」语义的用例用
-  // overrides 覆盖。链式桩与 A-7 describe 的 versionRepo 同构。
-  createQueryBuilder: jest.fn(() => ({
-    where: jest.fn().mockReturnThis(),
-    andWhere: jest.fn().mockReturnThis(),
-    getCount: jest.fn().mockResolvedValue(0),
-  })),
-  ...overrides,
-});
-
-/**
- * R54：deployFromGit 的部署头/收尾改用**列级 update**（ADR-026 规则 4），因此
- * 「最后一次状态写入」要从 update 的 patch 读（save 的实参里已经没有它了）。
- * 没有 update 记录时回落到 save 实参，兼容尚未改写的路径。
- */
-const lastStatusPatch = (
-  appRepo: ReturnType<typeof makeRepo>,
-): Record<string, any> => {
-  const updates = (appRepo.update as jest.Mock).mock.calls;
-  if (updates.length > 0) return updates[updates.length - 1]?.[1] ?? {};
-  const saves = (appRepo.save as jest.Mock).mock.calls;
-  return saves[saves.length - 1]?.[0] ?? {};
-};
+import {
+  buildAppServiceModuleProviders,
+  fakeSpawn,
+  lastStatusPatch,
+  makeRepo,
+  optionalDeps,
+} from "./application.service.spec-helpers";
 
 describe("ApplicationService", () => {
   let service: ApplicationService;
@@ -647,16 +584,22 @@ describe("ApplicationService", () => {
         path.join(__dirname, "..", "application.service.ts"),
         "utf-8",
       );
-      expect(src).toContain('import { spawn } from "child_process"');
+      // R88-B3: spawnAsync 已抽到相邻 util 模块（纯搬迁，行为不变）。
+      const spawnSrc = fs.readFileSync(
+        path.join(__dirname, "..", "application-spawn.util.ts"),
+        "utf-8",
+      );
+      expect(spawnSrc).toContain('import { spawn } from "child_process"');
       // no synchronous spawn call sites remain (doc-comment mentions excluded)
       expect(src).not.toContain("spawnSync(");
+      expect(spawnSrc).not.toContain("spawnSync(");
     });
 
     // QA8: runaway children must not balloon the admin-api heap and must not
     // survive the timeout as detached process groups.
     describe("QA8: spawnAsync output cap + process-group timeout", () => {
       const SERVICE_SRC = fs.readFileSync(
-        path.join(__dirname, "..", "application.service.ts"),
+        path.join(__dirname, "..", "application-spawn.util.ts"),
         "utf-8",
       );
 
@@ -1446,6 +1389,7 @@ describe("ApplicationService.remove — R5a 内容寻址包清理", () => {
         provide: getRepositoryToken(ApplicationVersion),
         useValue: versionRepo,
       });
+      providers.push(optionalDeps({ versionRepo }));
     }
     const module = await Test.createTestingModule({
       providers: providers as never,
@@ -1631,6 +1575,7 @@ describe("ApplicationService.remove — executor cleanup fanout (NETOPT-8③)", 
           useValue: deploymentRepo,
         },
         { provide: ExecutorService, useValue: executorService },
+        optionalDeps({ deploymentRepo, executorService }),
         { provide: ModuleRef, useValue: { get: jest.fn() } },
         {
           provide: AiService,
@@ -1833,26 +1778,13 @@ describe("ApplicationService.remove — fanout audit + notify (DEEP-AUDIT B·4.3
     if (axiosImpl) mockedAxiosPost.mockImplementation(axiosImpl);
     else mockedAxiosPost.mockResolvedValue({ status: 200 });
     const module = await Test.createTestingModule({
-      providers: [
-        ApplicationService,
-        { provide: getRepositoryToken(Application), useValue: appRepo },
-        {
-          provide: getRepositoryToken(AppDeployment),
-          useValue: deploymentRepo,
-        },
-        { provide: ExecutorService, useValue: executorService },
-        { provide: ModuleRef, useValue: { get: jest.fn() } },
-        {
-          provide: AiService,
-          useValue: { analyzeAppHealth: jest.fn().mockResolvedValue("") },
-        },
-        {
-          provide: AiAnalysisService,
-          useValue: { analyzeFailure: jest.fn().mockResolvedValue("") },
-        },
-        { provide: AuditService, useValue: audit },
-        { provide: NotificationService, useValue: notifier },
-      ],
+      providers: buildAppServiceModuleProviders({
+        appRepo,
+        deploymentRepo,
+        executorService,
+        audit,
+        notifier,
+      }) as never,
     }).compile();
     service = module.get(ApplicationService);
   };
@@ -2023,6 +1955,7 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
           useValue: { analyzeFailure: jest.fn().mockResolvedValue("") },
         },
         { provide: AuditService, useValue: audit },
+        optionalDeps({ audit }),
       ],
     }).compile();
     service = module.get(ApplicationService);
@@ -2168,6 +2101,7 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
             provide: getRepositoryToken(ApplicationVersion),
             useValue: versionRepo,
           },
+          optionalDeps({ versionRepo }),
           { provide: ModuleRef, useValue: { get: jest.fn() } },
           {
             provide: AiService,
@@ -2575,8 +2509,10 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
         appRepo as never,
         {} as never,
         {} as never,
-        deploymentRepo as never,
-        null as never,
+        {
+          deploymentRepo: deploymentRepo as never,
+          executorService: null as never,
+        },
       );
       return { svc, appRepo };
     };
@@ -2647,8 +2583,10 @@ describe("ApplicationService — D3-B-P1-2 审计落证", () => {
         appRepo as never,
         {} as never,
         {} as never,
-        null as never,
-        null as never,
+        {
+          deploymentRepo: null as never,
+          executorService: null as never,
+        },
       );
 
       await expect(svc.remove("app-1", admin)).resolves.toBeUndefined();

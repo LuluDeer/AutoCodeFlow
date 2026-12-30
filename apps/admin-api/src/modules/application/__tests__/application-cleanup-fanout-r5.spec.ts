@@ -104,11 +104,10 @@ function build(opts: {
     appRepo as any,
     { get: jest.fn() } as any,
     { analyzeAppHealth: jest.fn() } as any,
-    deploymentRepo as any,
-    executorService as any,
-    null,
-    null,
-    null,
+    {
+      deploymentRepo: deploymentRepo as any,
+      executorService: executorService as any,
+    },
   );
   return { svc, appRepo, deploymentRepo, executorService };
 }

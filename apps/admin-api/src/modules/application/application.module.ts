@@ -1,5 +1,10 @@
 import { Module, forwardRef } from "@nestjs/common";
-import { TypeOrmModule } from "@nestjs/typeorm";
+import { TypeOrmModule, getRepositoryToken } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { ExecutorService } from "../executor/executor.service";
+import { ExecutorBindingService } from "../executor/executor-binding.service";
+import { AuditService } from "../audit/audit.service";
+import { NotificationService } from "../notification/notification.service";
 import { Application } from "./entities/application.entity";
 import { AppDeployment } from "./entities/app-deployment.entity";
 import { ApplicationVersion } from "./entities/application-version.entity";
@@ -14,6 +19,10 @@ import { WebhookDelivery } from "./entities/webhook-delivery.entity";
 // ADR-013：应用成员分享（viewer / editor，迁移 1790000000453）。
 import { ApplicationShare } from "./entities/application-share.entity";
 import { ApplicationService } from "./application.service";
+import {
+  APPLICATION_SERVICE_OPTIONAL_DEPS,
+  type ApplicationServiceOptionalDeps,
+} from "./application-service-optional-deps";
 import { ApplicationShareService } from "./application-share.service";
 // SEC-R3-4：CI 发布回调去重（每模块自带实例，与 task/notification 同款）
 import { RedisLockService } from "../../common/services/redis-lock.service";
@@ -63,6 +72,37 @@ import { ExecutorPackageModule } from "../executor-package/executor-package.modu
     MutexGroupController,
   ],
   providers: [
+    // R88-B3: 7 个 @Optional 协作者聚合注入对象（构造器位置参数 10 → 4）。
+    // 逐项 optional：token 缺席时该项为 undefined ⇒ service 侧 ?? null 走既有降级。
+    {
+      provide: APPLICATION_SERVICE_OPTIONAL_DEPS,
+      useFactory: (
+        deploymentRepo: Repository<AppDeployment> | null,
+        executorService: ExecutorService | null,
+        audit: AuditService | null,
+        versionRepo: Repository<ApplicationVersion> | null,
+        notificationService: NotificationService | null,
+        bindings: ExecutorBindingService | null,
+        shareRepo: Repository<ApplicationShare> | null,
+      ): ApplicationServiceOptionalDeps => ({
+        deploymentRepo,
+        executorService,
+        audit,
+        versionRepo,
+        notificationService,
+        bindings,
+        shareRepo,
+      }),
+      inject: [
+        { token: getRepositoryToken(AppDeployment), optional: true },
+        { token: ExecutorService, optional: true },
+        { token: AuditService, optional: true },
+        { token: getRepositoryToken(ApplicationVersion), optional: true },
+        { token: NotificationService, optional: true },
+        { token: ExecutorBindingService, optional: true },
+        { token: getRepositoryToken(ApplicationShare), optional: true },
+      ],
+    },
     ApplicationService,
     ApplicationShareService,
     AppDeploymentService,

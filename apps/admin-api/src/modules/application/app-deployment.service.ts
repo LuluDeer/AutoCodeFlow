@@ -67,11 +67,19 @@ import { AppDeploymentStatsDto } from "./dto/app-deployment-response.dto";
 // FEAT-07: deployment.completed 出站事件（总线 @Global；Optional 注入先例 task.service）
 import {
   DOMAIN_EVENTS,
-  DeploymentCompletedEventPayload,
   ExecutorAddressDriftedEventPayload,
   ExecutorCommandFailedEventPayload,
 } from "../../common/events/domain-events";
 import { DomainEventBus } from "../../common/services/domain-event-bus.service";
+import {
+  buildSnapshot as buildSnapshotUtil,
+  claimReusableDeployment as claimReusableDeploymentUtil,
+  emitDeploymentCompleted as emitDeploymentCompletedUtil,
+  isUniqueViolationWithConstraint as isUniqueViolationWithConstraintUtil,
+  maskDeploymentForRead as maskDeploymentForReadUtil,
+  stampApproverKind as stampApproverKindUtil,
+  validateExecutorAddress as validateExecutorAddressUtil,
+} from "./app-deployment-helpers.util";
 
 // DEP-04: 审批留痕（AuditService @Optional 注入，先例 executor.service——
 // 存量单测未提供 AuditModule 时降级为仅日志，主链不因审计故障中断）。
@@ -118,8 +126,8 @@ export {
 import { RELEASES_DEFAULT_PAGE_SIZE } from "./app-deployment-release-view.collaborator";
 
 /** R4（§4.1A）：/events 分页参数（默认 50、上限 200，对齐 /releases 口径）。 */
-export const DEPLOYMENT_EVENTS_DEFAULT_PAGE_SIZE = 50;
-export const DEPLOYMENT_EVENTS_MAX_PAGE_SIZE = 200;
+const DEPLOYMENT_EVENTS_DEFAULT_PAGE_SIZE = 50;
+const DEPLOYMENT_EVENTS_MAX_PAGE_SIZE = 200;
 
 /**
  * stop() 未能把停机信号送达执行器时，写进 statusMessage 的前缀。
@@ -143,13 +151,12 @@ export const STOP_NOT_DELIVERED_PREFIX = "[Stop not delivered] ";
  * 过后执行器侧本就会按 issuedAt 丢弃载荷，此时再扫死是安全的。
  * 改这里必须同步改 detectStuckDeployments 的豁免判定（跨端同文件契约）。
  */
-export const PULL_QUEUED_MESSAGE_PREFIX =
-  "Deploy command queued for pull executor";
+const PULL_QUEUED_MESSAGE_PREFIX = "Deploy command queued for pull executor";
 
 /** A-2①：detectStuckDeployments 读取的命令 TTL（与 ExecutorPullService
  *  commandTtlMs 同键同缺省——30min。两处读同一 ConfigService 键，调参一处生效）。 */
-export const DEPLOYMENT_CMD_TTL_MS_DEFAULT = 1_800_000;
-export const EXECUTOR_CMD_TTL_CONFIG_KEY = "executor.cmdTtlMs";
+const DEPLOYMENT_CMD_TTL_MS_DEFAULT = 1_800_000;
+const EXECUTOR_CMD_TTL_CONFIG_KEY = "executor.cmdTtlMs";
 
 /**
  * P1-A2（2026-10-25 真机审计）：卡死扫描阈值——PENDING 行 5 分钟。
@@ -754,39 +761,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     reusable: AppDeployment,
     originalStatus: DeploymentStatus,
   ): Promise<void> {
-    const expectedVersion = reusable.version;
-    const claim = await this.repo
-      .createQueryBuilder()
-      .update(AppDeployment)
-      .set({
-        executorAddress: reusable.executorAddress,
-        runMode: reusable.runMode,
-        env: reusable.env,
-        startCommand: reusable.startCommand,
-        status: reusable.status,
-        statusMessage: reusable.statusMessage,
-        triggerType: reusable.triggerType,
-        operator: reusable.operator,
-        pid: reusable.pid,
-        approvalStatus: reusable.approvalStatus,
-        approvalMeta: reusable.approvalMeta,
-        rolloutState: reusable.rolloutState,
-        rolloutMeta: reusable.rolloutMeta,
-        rolloutBatchClaimId: reusable.rolloutBatchClaimId,
-        version: () => '"version" + 1',
-      })
-      .where('"id" = :id', { id: reusable.id })
-      .andWhere('"version" = :expected', { expected: expectedVersion })
-      .andWhere('"status" = :expectedStatus', {
-        expectedStatus: originalStatus,
-      })
-      .execute();
-    if ((claim?.affected ?? 0) === 0) {
-      throw new AppError(ErrorCode.APP_DEPLOYMENT_CONCURRENT_MODIFICATION, {
-        deploymentId: reusable.id,
-      });
-    }
-    reusable.version = expectedVersion + 1;
+    return claimReusableDeploymentUtil(this.repo, reusable, originalStatus);
   }
 
   async findById(id: string): Promise<AppDeployment> {
@@ -806,17 +781,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
    *  read surface masks. Mask every env occurrence (row env, nested
    *  application env) so a sibling GET cannot bypass application masking. */
   private maskDeploymentForRead(d: AppDeployment): AppDeployment {
-    const masked: AppDeployment = {
-      ...d,
-      env: (this.appService.maskEnvForRead(d.env) ?? d.env) as Record<
-        string,
-        string
-      > | null,
-    };
-    if (masked.application) {
-      masked.application = this.appService.maskReadSurface(masked.application);
-    }
-    return masked;
+    return maskDeploymentForReadUtil(d, this.appService);
   }
 
   /**
@@ -1623,23 +1588,13 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     row: AppDeployment,
     kind?: "owner" | "admin",
   ): Promise<void> {
-    if (!kind) return;
-    const approvalMeta: Record<string, any> = {
-      ...(row.approvalMeta ?? {}),
-      approverKind: kind,
-    };
-    row.approvalMeta = approvalMeta;
-    try {
-      // adr-026-exempt: 审批决策本身已由协作者 CAS（approvalStatus=PENDING_APPROVAL
-      // 谓词）提交；这里只补 jsonb 审计标记 approverKind（非状态列），best-effort
-      // 不回滚已生效决策——按 id 单键更新不会覆盖并发写入的状态列。
-      await this.repo.update({ id: deploymentId }, { approvalMeta });
-    } catch (err: unknown) {
-      this.logger.warn(
-        `Approver kind stamp failed for deployment ${deploymentId}: ` +
-          (err instanceof Error ? err.message : String(err)),
-      );
-    }
+    return stampApproverKindUtil(
+      this.repo,
+      this.logger,
+      deploymentId,
+      row,
+      kind,
+    );
   }
 
   async approveDeployment(
@@ -2261,22 +2216,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
    * 原始类型，与 domain-events.ts 设计约束一致）。
    */
   private emitDeploymentCompleted(deployment: AppDeployment): void {
-    if (!this.eventBus) return;
-    if (deployment.status !== DeploymentStatus.RUNNING) return;
-    const payload: DeploymentCompletedEventPayload = {
-      deploymentId: deployment.id,
-      applicationId: deployment.applicationId,
-      executorAddress: deployment.executorAddress,
-      status: deployment.status,
-      deployedVersion: deployment.deployedVersion ?? null,
-      deployedCommit: deployment.deployedCommit ?? null,
-      occurredAt: new Date().toISOString(),
-    };
-    try {
-      this.eventBus.emit(DOMAIN_EVENTS.DEPLOYMENT_COMPLETED, payload);
-    } catch {
-      /* bus contract is fail-open; second fuse */
-    }
+    emitDeploymentCompletedUtil(deployment, this.eventBus);
   }
 
   // -----------------------------------------------------------------------
@@ -2296,27 +2236,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     err: unknown,
     constraint: string,
   ): boolean {
-    const candidates: Array<Record<string, unknown> | unknown> = [err];
-    if (err && typeof err === "object") {
-      candidates.push((err as any).driverError, (err as any).cause);
-    }
-    for (const e of candidates) {
-      if (!e || typeof e !== "object") continue;
-      const anyErr = e as {
-        code?: string;
-        constraint?: string;
-        message?: string;
-      };
-      if (anyErr.constraint === constraint) return true;
-      if (
-        anyErr.code === "23505" &&
-        typeof anyErr.message === "string" &&
-        anyErr.message.includes(constraint)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return isUniqueViolationWithConstraintUtil(err, constraint);
   }
 
   private isInFlightUniqueViolation(err: unknown): boolean {
@@ -2343,20 +2263,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
    * Allows IPv4, IPv6 brackets, and hostnames.
    */
   private validateExecutorAddress(address: string): void {
-    // Must match host:port where port is numeric 1-65535
-    const re = /^(\[?[a-zA-Z0-9._:-]+\]?):([0-9]{1,5})$/;
-    const m = address.match(re);
-    if (!m) {
-      throw new AppError(ErrorCode.EXECUTOR_ADDRESS_FORMAT_INVALID, {
-        address,
-      });
-    }
-    const port = parseInt(m[2], 10);
-    if (port < 1 || port > 65535) {
-      throw new AppError(ErrorCode.EXECUTOR_ADDRESS_PORT_OUT_OF_RANGE, {
-        port,
-      });
-    }
+    validateExecutorAddressUtil(address);
   }
 
   /**
@@ -2753,21 +2660,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     return true;
   }
   private buildSnapshot(app: Application): Record<string, any> {
-    return {
-      id: app.id,
-      name: app.name,
-      description: app.description,
-      version: app.version,
-      runtime: app.runtime,
-      status: app.status,
-      gitRepo: app.gitRepo,
-      gitBranch: app.gitBranch,
-      gitCommit: app.gitCommit,
-      packageUrl: app.packageUrl,
-      manifest: app.manifest,
-      env: app.env,
-      entrypoint: app.entrypoint,
-    };
+    return buildSnapshotUtil(app);
   }
 
   /**

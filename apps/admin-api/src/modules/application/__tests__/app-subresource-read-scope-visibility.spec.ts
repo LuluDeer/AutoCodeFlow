@@ -118,12 +118,10 @@ async function buildApp(opts?: { bound?: string[] }) {
     appRepo as any,
     { get: jest.fn() } as any,
     { analyzeAppHealth: jest.fn() } as any,
-    { find: jest.fn() } as any,
-    null,
-    null,
-    null,
-    null,
-    bindings as any,
+    {
+      deploymentRepo: { find: jest.fn() } as any,
+      bindings: bindings as any,
+    },
   );
   const deploymentSvc = {
     getVersionHistory: jest.fn().mockResolvedValue([{ version: "v1" }]),

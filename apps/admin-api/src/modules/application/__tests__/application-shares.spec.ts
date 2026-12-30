@@ -319,17 +319,15 @@ async function buildApp(opts?: {
     appRepo as any,
     { get: jest.fn() } as any,
     { analyzeAppHealth: jest.fn() } as any,
-    { find: jest.fn(async () => []) } as any,
-    null,
-    null,
-    null,
-    null,
     {
-      listBoundExecutorIds: jest.fn(
-        async (userId: number) => bound[userId] ?? [],
-      ),
-    } as any,
-    shareRepo as any,
+      deploymentRepo: { find: jest.fn(async () => []) } as any,
+      bindings: {
+        listBoundExecutorIds: jest.fn(
+          async (userId: number) => bound[userId] ?? [],
+        ),
+      } as any,
+      shareRepo: shareRepo as any,
+    },
   );
   const module = await Test.createTestingModule({
     controllers: [ApplicationController],

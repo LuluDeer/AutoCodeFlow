@@ -42,13 +42,10 @@ function makeService(
   const deploymentRepo = {
     find: jest.fn().mockResolvedValue(overrides.deployments ?? []),
   };
-  const svc = new ApplicationService(
-    repo as never,
-    {} as never,
-    {} as never,
-    deploymentRepo as never,
-    {} as never,
-  );
+  const svc = new ApplicationService(repo as never, {} as never, {} as never, {
+    deploymentRepo: deploymentRepo as never,
+    executorService: {} as never,
+  });
   // 直接注入私有依赖：本用例只验 describeRemovalImpact 的聚合语义
   (svc as unknown as { _taskService: unknown })._taskService =
     overrides.taskService === undefined

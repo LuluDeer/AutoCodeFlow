@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   ForbiddenException,
@@ -33,7 +34,6 @@ import {
 // AUTH-01: 默认项目 uuid（"default" 过滤映射目标，与迁移 1790000000008
 // 回填值共享同一常量出处 project.entity.ts）。
 import { DEFAULT_PROJECT_ID } from "../project/project.entity";
-import { spawn } from "child_process";
 import {
   assertAndPinHttpUrl,
   assertSafeGitRepoUrl,
@@ -84,6 +84,17 @@ import { ExecutorBindingService } from "../executor/executor-binding.service";
 // 日志注入防线：应用名由用户经 DTO 直接写入（仅 @IsString/@MaxLength，
 // 无控制字符校验），进单行日志前必须净化。
 import { sanitizeLogText } from "../../common/utils/execution-summary.util";
+import { spawnAsync } from "./application-spawn.util";
+import { resolveLocalPackagePath } from "./application-local-package.util";
+import {
+  APPLICATION_SERVICE_OPTIONAL_DEPS,
+  type ApplicationServiceOptionalDeps,
+} from "./application-service-optional-deps";
+import {
+  maskApplicationReadSurface,
+  maskEnvSecretsForRead,
+  mergeMaskedEnvEcho,
+} from "./application-mask.util";
 
 /** Round6 读面过滤的用户形状（API-Key 主体没有 id/role，按未绑定处理）。 */
 type ReadFilterUser = { id?: number; role?: UserRole } | null | undefined;
@@ -119,95 +130,6 @@ export interface ApplicationListResult {
   limit: number;
 }
 
-/**
- * R4: Promise wrapper around async child_process.spawn. Aggregates
- * stdout/stderr as utf-8 strings, enforces a wall-clock timeout (kills the
- * child and reports a non-zero status like spawnSync's timeout option did),
- * and resolves `{ status, stdout, stderr }` — the same shape the previous
- * spawnSync call sites consumed. Spawn errors (ENOENT, ...) resolve with
- * status = -1 and the error message on stderr so callers keep one failure
- * path. The event loop stays live for the whole duration.
- *
- * QA8: output aggregation is capped at 10 MB (same budget as executor-node
- * run-command.ts) and the timeout path also signals the child's whole
- * process group on POSIX, where the child is spawned detached so git's
- * helper processes (git-remote-https etc.) do not outlive the timeout.
- */
-function spawnAsync(
-  cmd: string,
-  args: string[],
-  opts: { timeout: number },
-): Promise<{ status: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    // QA8: detached is POSIX-only, mirroring executor-node run-command.ts.
-    // On POSIX it makes the child the leader of its own process group so the
-    // timeout path can kill the whole tree; no signal semantics change for
-    // the direct child (child.kill() still targets the leader). On Windows
-    // detached would give the child its own console window while
-    // child.kill() remains a direct kill regardless — so Windows keeps the
-    // previous behavior. Trade-off accepted on POSIX: a child that survives
-    // the parent's own death is possible (same as executor-node); here the
-    // timeout still reaps the group while the process is alive.
-    const child = spawn(cmd, args, {
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    // QA8: 10 MB aggregation cap (run-command.ts parity). Appending stops
-    // once the cap is reached, so the captured tail may overshoot by at most
-    // one chunk — a runaway clone must not balloon the admin-api heap.
-    const CAP = 10 * 1024 * 1024;
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    let timer: NodeJS.Timeout | null = null;
-
-    const finish = (status: number, errMsg?: string) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      // Pull anything the child managed to write before exiting.
-      child.stdout?.destroy?.();
-      child.stderr?.destroy?.();
-      resolve({
-        status,
-        stdout,
-        stderr: errMsg ? `${errMsg}${stderr ? `\n${stderr}` : ""}` : stderr,
-      });
-    };
-
-    child.stdout?.on("data", (c: Buffer) => {
-      if (stdout.length < CAP) stdout += c.toString("utf-8");
-    });
-    child.stderr?.on("data", (c: Buffer) => {
-      if (stderr.length < CAP) stderr += c.toString("utf-8");
-    });
-    child.on("error", (err: Error) => {
-      finish(-1, err.message);
-    });
-    child.on("close", (code) => {
-      finish(code ?? -1);
-    });
-
-    timer = setTimeout(() => {
-      // Match spawnSync's timeout semantics: kill the child; the close
-      // event then resolves with a non-zero status.
-      child.kill();
-      // QA8 (POSIX, detached): also signal the child's process group so
-      // grandchildren cannot linger past the timeout. Best-effort — the
-      // group may already be gone (ESRCH) or unpermitted (EPERM), in which
-      // case the direct kill above is all we have.
-      if (process.platform !== "win32" && child.pid) {
-        try {
-          process.kill(-child.pid);
-        } catch {
-          // group already gone / not permitted — direct kill above stands
-        }
-      }
-      finish(-1, `Process timed out after ${opts.timeout}ms`);
-    }, opts.timeout);
-  });
-}
-
 @Injectable()
 export class ApplicationService implements OnModuleInit {
   private logger = new Logger(ApplicationService.name);
@@ -217,37 +139,36 @@ export class ApplicationService implements OnModuleInit {
     private readonly repo: Repository<Application>,
     private readonly moduleRef: ModuleRef,
     private readonly aiService: AiService,
-    // NETOPT-8③: 删除应用时 best-effort 通知执行器清理 apps/<appId>。
-    // @Optional 同 executor.service applicationRepo 先例——既有单测装配未
-    // 提供时为 null，扇出整体跳过（删除主链不受影响）。**必须是参数表最后
-    // 两个**，不破坏既有位置装配。
+    // R88-B3: 7 个 @Optional 协作者聚合成一个注入对象（构造器位置参数 10 → 4）。
+    // 语义不变：任一项缺席仍为 null 并走既有降级路径；DI 由 ApplicationModule 的
+    // APPLICATION_SERVICE_OPTIONAL_DEPS 工厂提供（逐项 optional，缺 token 不炸）。
     @Optional()
-    @InjectRepository(AppDeployment)
-    private readonly deploymentRepo: Repository<AppDeployment> | null = null,
-    @Optional()
-    private readonly executorService: ExecutorService | null = null,
-    // D3-B-P1-2: 审计落证（@Optional 同上——存量 spec 未提供时降级）。
-    @Optional()
-    private readonly audit: AuditService | null = null,
-    // 上传即产生版本（方案 A）：落 application_versions 快照。@Optional
-    // 同上——存量 spec 未提供 repo 时跳过快照，不阻断上传主链。
-    @Optional()
-    @InjectRepository(ApplicationVersion)
-    private readonly versionRepo: Repository<ApplicationVersion> | null = null,
-    // DEEP-AUDIT B·4.3: 扇出失败通知（@Optional 同 audit——存量 spec 未提供
-    // 时降级为仅日志/审计）。
-    @Optional()
-    private readonly notificationService: NotificationService | null = null,
-    // Round6：设备绑定只读查询。@Optional 保持既有位置装配的单测兼容；
-    // 缺席时普通用户走 fail-closed（只看见无部署的公共应用）。
-    @Optional()
-    private readonly bindings?: ExecutorBindingService | null,
-    // ADR-013：share editor 写面放行（@Optional 保持既有位置装配兼容；
-    // 缺席时等价于旧判定，仅 ADMIN / owner / 项目 editor 可写）。
-    @Optional()
-    @InjectRepository(ApplicationShare)
-    private readonly shareRepo: Repository<ApplicationShare> | null = null,
-  ) {}
+    @Inject(APPLICATION_SERVICE_OPTIONAL_DEPS)
+    deps: Partial<ApplicationServiceOptionalDeps> = {},
+  ) {
+    this.deploymentRepo = deps.deploymentRepo;
+    this.executorService = deps.executorService;
+    this.audit = deps.audit;
+    this.versionRepo = deps.versionRepo;
+    this.notificationService = deps.notificationService;
+    this.bindings = deps.bindings;
+    this.shareRepo = deps.shareRepo;
+  }
+
+  // NETOPT-8③: 删除应用时 best-effort 通知执行器清理 apps/<appId>（@Optional，缺席为 null）。
+  private deploymentRepo: Repository<AppDeployment> | null | undefined;
+  // @Optional：存量单测装配未提供时为 null，扇出整体跳过（删除主链不受影响）。
+  private executorService: ExecutorService | null | undefined;
+  // D3-B-P1-2: 审计落证（@Optional 同上——存量 spec 未提供时降级）。
+  private audit: AuditService | null | undefined;
+  // 上传即产生版本（方案 A）：落 application_versions 快照（@Optional）。
+  private versionRepo: Repository<ApplicationVersion> | null | undefined;
+  // DEEP-AUDIT B·4.3: 扇出失败通知（@Optional 同 audit）。
+  private notificationService: NotificationService | null | undefined;
+  // Round6：设备绑定只读查询（@Optional；缺席时普通用户 fail-closed）。
+  private bindings: ExecutorBindingService | null | undefined;
+  // ADR-013：share editor 写面放行（@Optional）。
+  private shareRepo: Repository<ApplicationShare> | null | undefined;
 
   private _taskService: import("../task/task.service").TaskService | null =
     null;
@@ -538,59 +459,18 @@ export class ApplicationService implements OnModuleInit {
    *  addSelect 的查询；只靠「默认不加载」挡不住。用解构丢弃而非置 null，
    *  保持「未加载就不出现」的原语义（ApplicationResponseDto 该字段可选）。 */
   maskReadSurface(app: Application): Application {
-    const { webhookSecret: _unusedSecret, ...rest } = app as Application & {
-      webhookSecret?: string | null;
-    };
-    void _unusedSecret;
-    if (!app.env || typeof app.env !== "object") return rest as Application;
-    return { ...rest, env: this.maskEnvForRead(app.env) as any } as Application;
+    return maskApplicationReadSurface(app);
   }
 
-  /** QA1: mask secret-class keys of an arbitrary env record for HTTP read
-   *  surfaces — shared by the application surface above and the deployment /
-   *  version-snapshot surfaces (deployment.env, relations.application.env,
-   *  snapshot.env) so the same secrets cannot leak through a sibling read
-   *  path while this one is masked. */
-  maskEnvForRead(
-    env: Record<string, string> | null | undefined,
-  ): Record<string, string> | null | undefined {
-    if (!env || typeof env !== "object") return env;
-    const masked: Record<string, string> = {};
-    for (const [k, v] of Object.entries(env)) {
-      masked[k] = ApplicationService.SECRET_FIELD_RE.test(k) ? "***" : v;
-    }
-    return masked;
+  maskEnvForRead(env: Record<string, string> | null | undefined) {
+    return maskEnvSecretsForRead(env);
   }
 
-  /** Mirror of NotificationConfigService.SECRET_FIELD_RE — kept local so
-   *  the application module has no cross-module coupling on a private
-   *  field naming rule. */
-  private static readonly SECRET_FIELD_RE = /pass|secret|token|api[_-]?key/i;
-
-  /**
-   * R1: the admin form round-trips the masked read surface, so an untouched
-   * secret-class key comes back as the '***' sentinel. Writing that sentinel
-   * over the saved raw value would destroy the secret — same reason
-   * NotificationConfigService.updateChannel skips isMaskedEcho entries.
-   * Keep the saved raw value for any incoming '***' on a secret-class key;
-   * everything else passes through.
-   */
   private mergeEnvPreservingMaskedEcho(
     saved: Record<string, string> | null | undefined,
     incoming: Record<string, string>,
   ): Record<string, string> {
-    const merged: Record<string, string> = { ...incoming };
-    for (const [k, v] of Object.entries(merged)) {
-      if (
-        v === "***" &&
-        ApplicationService.SECRET_FIELD_RE.test(k) &&
-        saved &&
-        Object.prototype.hasOwnProperty.call(saved, k)
-      ) {
-        merged[k] = saved[k];
-      }
-    }
-    return merged;
+    return mergeMaskedEnvEcho(saved, incoming);
   }
 
   async findByName(name: string): Promise<Application | null> {
@@ -751,7 +631,10 @@ export class ApplicationService implements OnModuleInit {
   ): Promise<void> {
     const versionRepo = this.versionRepo;
     if (!versionRepo) return;
-    const filePath = this.resolveLocalPackagePath(packageUrl);
+    const filePath = resolveLocalPackagePath(
+      packageUrl,
+      ApplicationService.PACKAGE_UPLOAD_ROOT,
+    );
     if (!filePath) return; // 远程/越界 URL 不归本服务清理
     try {
       const referenced = await versionRepo
@@ -1246,7 +1129,11 @@ export class ApplicationService implements OnModuleInit {
       deploymentCount: deployments.length,
       // 只对"本地托管的包"为真——远程/用户自带 URL 不会被 unlink
       packageFileWillBeDeleted: Boolean(
-        app.packageUrl && this.resolveLocalPackagePath(app.packageUrl),
+        app.packageUrl &&
+        resolveLocalPackagePath(
+          app.packageUrl,
+          ApplicationService.PACKAGE_UPLOAD_ROOT,
+        ),
       ),
     };
   }
@@ -1297,7 +1184,10 @@ export class ApplicationService implements OnModuleInit {
     // 引用才删（查询失败按有引用处理：宁留孤儿，不误删，同
     // unlinkSupersededPackage 哲学）。
     for (const url of packageUrls) {
-      const toDelete = this.resolveLocalPackagePath(url);
+      const toDelete = resolveLocalPackagePath(
+        url,
+        ApplicationService.PACKAGE_UPLOAD_ROOT,
+      );
       if (!toDelete) continue;
       try {
         if (await this.isPackageUrlReferencedElsewhere(url)) continue;
@@ -1737,50 +1627,6 @@ export class ApplicationService implements OnModuleInit {
       return token ? { Authorization: `Bearer ${token}` } : {};
     } catch {
       return {};
-    }
-  }
-
-  /**
-   * R18/R9c: map a stored packageUrl to a local file path under
-   * uploads/packages, or return null when the URL is remote, malformed, or
-   * escapes the upload root (path-traversal / arbitrary-delete guard).
-   * R5a：两种并存形态——旧扁平 `uploads/packages/<name>_<ts>.zip`（单段，
-   * 存量数据原地保留）与新内容寻址 `uploads/packages/<appId>/<sha256>/<name>.zip`
-   * （三段）。其余段数（含更深层嵌套）一律拒绝，路径穿越守卫逐段生效。
-   */
-  private resolveLocalPackagePath(packageUrl: string): string | null {
-    try {
-      const url = new URL(packageUrl);
-      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-      const decoded = decodeURIComponent(url.pathname);
-      const marker = "/uploads/packages/";
-      const idx = decoded.indexOf(marker);
-      if (idx === -1) return null;
-      const segments = decoded.slice(idx + marker.length).split("/");
-      // 只认两种合法段数：旧扁平（1 段）与新内容寻址（3 段）。两段或更深
-      //（含构造性的半嵌套形态）都不属于任何一版上传写入过的布局，拒绝。
-      if (segments.length !== 1 && segments.length !== 3) return null;
-      if (
-        segments.some(
-          (segment) =>
-            !segment || segment.includes("..") || segment.includes("\\"),
-        )
-      ) {
-        return null;
-      }
-      const resolved = path.normalize(
-        path.join(ApplicationService.PACKAGE_UPLOAD_ROOT, ...segments),
-      );
-      // Containment check: the resolved path must stay inside the upload root.
-      if (
-        resolved !== ApplicationService.PACKAGE_UPLOAD_ROOT &&
-        !resolved.startsWith(ApplicationService.PACKAGE_UPLOAD_ROOT + path.sep)
-      ) {
-        return null;
-      }
-      return resolved;
-    } catch {
-      return null;
     }
   }
 

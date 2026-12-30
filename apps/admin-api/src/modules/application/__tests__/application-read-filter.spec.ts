@@ -88,12 +88,10 @@ function build(opts?: {
     appRepo as any,
     { get: jest.fn() } as any,
     { analyzeAppHealth: jest.fn() } as any,
-    deploymentRepo as any,
-    null,
-    null,
-    null,
-    null,
-    bindings as any,
+    {
+      deploymentRepo: deploymentRepo as any,
+      bindings: bindings as any,
+    },
   );
   return { svc, appRepo, deploymentRepo, bindings };
 }
@@ -203,11 +201,9 @@ describe("Round6 applications 读面按绑定设备过滤", () => {
       makeAppRepo(APPS, DEPLOYMENTS) as any,
       { get: jest.fn() } as any,
       { analyzeAppHealth: jest.fn() } as any,
-      makeDeploymentRepo(DEPLOYMENTS) as any,
-      null,
-      null,
-      null,
-      null,
+      {
+        deploymentRepo: makeDeploymentRepo(DEPLOYMENTS) as any,
+      },
     );
     expect(ids(await noBindings.findAll(undefined, USER))).toEqual([
       "public",

@@ -425,14 +425,11 @@ function makeApplicationService(
     db.getRepository(Application),
     {} as unknown as ModuleRef,
     {} as never,
-    null,
-    null,
-    null,
-    null,
-    null,
     {
-      listBoundExecutorIds: async () => boundExecutorIds,
-    } as never,
+      bindings: {
+        listBoundExecutorIds: async () => boundExecutorIds,
+      } as never,
+    },
   );
 }
 

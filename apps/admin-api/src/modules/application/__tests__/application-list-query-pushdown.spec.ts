@@ -134,12 +134,10 @@ function build(opts?: {
     appRepo as any,
     { get: jest.fn() } as any,
     { analyzeAppHealth: jest.fn() } as any,
-    { find: deploymentFind } as any,
-    null,
-    null,
-    null,
-    null,
-    bindings as any,
+    {
+      deploymentRepo: { find: deploymentFind } as any,
+      bindings: bindings as any,
+    },
   );
   return { svc, appRepo, deploymentFind, fake, bindings };
 }
@@ -400,12 +398,12 @@ describe("R1 GET /applications — 生产代码真实发出的 SQL（离线元�
       probe.repo as any,
       { get: jest.fn() } as any,
       { analyzeAppHealth: jest.fn() } as any,
-      { find: jest.fn(async () => []) } as any,
-      null,
-      null,
-      null,
-      null,
-      { listBoundExecutorIds: jest.fn(async () => ["dev-me"]) } as any,
+      {
+        deploymentRepo: { find: jest.fn(async () => []) } as any,
+        bindings: {
+          listBoundExecutorIds: jest.fn(async () => ["dev-me"]),
+        } as any,
+      },
     );
     await svc.findAll(undefined, USER);
     expect(probe.captured.length).toBe(1);
@@ -442,12 +440,10 @@ describe("R1 GET /applications — 生产代码真实发出的 SQL（离线元�
       probe.repo as any,
       { get: jest.fn() } as any,
       { analyzeAppHealth: jest.fn() } as any,
-      { find: jest.fn(async () => []) } as any,
-      null,
-      null,
-      null,
-      null,
-      { listBoundExecutorIds: jest.fn(async () => []) } as any,
+      {
+        deploymentRepo: { find: jest.fn(async () => []) } as any,
+        bindings: { listBoundExecutorIds: jest.fn(async () => []) } as any,
+      },
     );
     await svc.findAll(undefined, USER);
     const { sql, params } = probe.captured[0];
@@ -467,12 +463,12 @@ describe("R1 GET /applications — 生产代码真实发出的 SQL（离线元�
       probe.repo as any,
       { get: jest.fn() } as any,
       { analyzeAppHealth: jest.fn() } as any,
-      { find: jest.fn(async () => []) } as any,
-      null,
-      null,
-      null,
-      null,
-      { listBoundExecutorIds: jest.fn(async () => ["dev-me"]) } as any,
+      {
+        deploymentRepo: { find: jest.fn(async () => []) } as any,
+        bindings: {
+          listBoundExecutorIds: jest.fn(async () => ["dev-me"]),
+        } as any,
+      },
     );
     await svc.findAll("default", USER);
     const { sql } = probe.captured[0];
