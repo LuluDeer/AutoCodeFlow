@@ -142,7 +142,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'tasks/new',
-          element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')),
+          element: gatedPage(['taskForm', 'taskDetail'], () => import('./pages/TaskFormPage')),
         },
         {
           path: 'tasks/:id',
@@ -150,7 +150,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'tasks/:id/edit',
-          element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')),
+          element: gatedPage(['taskForm', 'taskDetail'], () => import('./pages/TaskFormPage')),
         },
         {
           path: 'tasks/:taskId/executions/:execId',
@@ -359,7 +359,7 @@ export const router = createBrowserRouter(
           path: 'agent-sessions',
           element: (
             <RequireAdmin>
-              {gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}
+              {gatedPage(['agentSessions', 'execDetail'], () => import('./pages/AgentSessionsPage'))}
             </RequireAdmin>
           ),
         },

@@ -200,4 +200,12 @@ export default {
   'workbench.tabs.secondaryBadge': 'Split',
   'workbench.tabs.altCloseHint': 'Alt+W to close active tab',
   'workbench.tabs.altLastHint': 'Alt+9 to jump to last tab',
+  'appearancePreview.title': 'Appearance preview',
+  'appearancePreview.aria': 'Current theme: {{theme}}, density: {{density}}',
+  'appearancePreview.themeLight': 'Light',
+  'appearancePreview.themeDark': 'Dark',
+  'appearancePreview.themeSystem': 'System',
+  'appearancePreview.densityCompact': 'Compact',
+  'appearancePreview.densityComfortable': 'Comfortable',
+  'appearancePreview.densitySpacious': 'Spacious',
 } as const;

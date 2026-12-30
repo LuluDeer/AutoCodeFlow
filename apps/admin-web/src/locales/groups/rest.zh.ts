@@ -200,4 +200,12 @@ export default {
   'workbench.tabs.secondaryBadge': '对比',
   'workbench.tabs.altCloseHint': 'Alt+W 关闭当前标签',
   'workbench.tabs.altLastHint': 'Alt+9 跳末标签',
+  'appearancePreview.title': '外观预览',
+  'appearancePreview.aria': '当前主题：{{theme}}，界面密度：{{density}}',
+  'appearancePreview.themeLight': '浅色',
+  'appearancePreview.themeDark': '深色',
+  'appearancePreview.themeSystem': '跟随系统',
+  'appearancePreview.densityCompact': '紧凑',
+  'appearancePreview.densityComfortable': '舒适',
+  'appearancePreview.densitySpacious': '宽松',
 } as const;

@@ -53,6 +53,7 @@ import { initReactI18next } from 'react-i18next';
 // 字典改由 `./register-full-dictionary` 在 **test-setup** 里注册（不进生产图）。
 import shellEn from '../locales/groups/shell.en';
 import shellZh from '../locales/groups/shell.zh';
+import { applyDocumentLocale, normalizeLocale } from './locale-bcp47';
 import { markAllUnitsLoaded } from './units';
 
 export const STORAGE_KEY = 'autoflow-lang';
@@ -79,11 +80,11 @@ const LEGACY_STORAGE_KEYS: readonly string[] = ['i18nextLng'];
  */
 export function detectLanguage(): 'zh' | 'en' {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'zh' || saved === 'en') return saved;
+    const saved = normalizeLocale(localStorage.getItem(STORAGE_KEY));
+    if (saved) return saved;
     for (const legacy of LEGACY_STORAGE_KEYS) {
-      const migrated = localStorage.getItem(legacy);
-      if (migrated === 'zh' || migrated === 'en') {
+      const migrated = normalizeLocale(localStorage.getItem(legacy));
+      if (migrated) {
         try {
           localStorage.setItem(STORAGE_KEY, migrated);
         } catch {
@@ -96,8 +97,8 @@ export function detectLanguage(): 'zh' | 'en' {
     /* storage 不可用（隐私模式等）→ 走浏览器判定 */
   }
   try {
-    const nav = String(navigator.language ?? '').toLowerCase();
-    if (nav.startsWith('zh')) return 'zh';
+    const nav = normalizeLocale(navigator.language);
+    if (nav) return nav;
   } catch {
     /* navigator 不可用（极少数非浏览器环境）→ 走默认 */
   }
@@ -130,8 +131,8 @@ export const availableLanguages = [
  */
 function applyDocumentLang(lng: string | null | undefined): void {
   try {
-    document.documentElement.lang = lng === 'en' ? 'en' : 'zh-CN';
-    const t = i18n.getFixedT(lng === 'en' ? 'en' : 'zh');
+    const resolved = applyDocumentLocale(lng);
+    const t = i18n.getFixedT(resolved);
     const title = t('doc.title');
     if (typeof title === 'string' && title !== 'doc.title') {
       document.title = title;

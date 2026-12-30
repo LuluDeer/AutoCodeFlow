@@ -547,12 +547,4 @@ export default {
   'sysSettings.token.regenerateWarning':
     'After regeneration, all executors must update their Token to keep working',
   'sysSettings.token.show': 'Show token',
-  'appearancePreview.title': 'Appearance preview',
-  'appearancePreview.aria': 'Current theme: {{theme}}, density: {{density}}',
-  'appearancePreview.themeLight': 'Light',
-  'appearancePreview.themeDark': 'Dark',
-  'appearancePreview.themeSystem': 'System',
-  'appearancePreview.densityCompact': 'Compact',
-  'appearancePreview.densityComfortable': 'Comfortable',
-  'appearancePreview.densitySpacious': 'Spacious',
 } as const;

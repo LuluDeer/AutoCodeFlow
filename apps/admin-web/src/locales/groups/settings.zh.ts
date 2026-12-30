@@ -516,12 +516,4 @@ export default {
   'sysSettings.token.regenerate': '重新生成 Token',
   'sysSettings.token.regenerateWarning': '重新生成后，所有执行器需要更新 Token 才能继续工作',
   'sysSettings.token.show': '显示 Token',
-  'appearancePreview.title': '外观预览',
-  'appearancePreview.aria': '当前主题：{{theme}}，界面密度：{{density}}',
-  'appearancePreview.themeLight': '浅色',
-  'appearancePreview.themeDark': '深色',
-  'appearancePreview.themeSystem': '跟随系统',
-  'appearancePreview.densityCompact': '紧凑',
-  'appearancePreview.densityComfortable': '舒适',
-  'appearancePreview.densitySpacious': '宽松',
 } as const;

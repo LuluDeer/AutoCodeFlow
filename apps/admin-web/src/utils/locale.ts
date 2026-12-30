@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { intlLocaleFor } from '../i18n/locale-bcp47';
 
 /**
  * F-26（DEEP_REVIEW 0ef3bbe）：全站日期时间格式化的 locale 单一来源。
@@ -12,5 +13,5 @@ import i18n from '../i18n';
  * 测试与快照零回归。
  */
 export function currentLocale(): string {
-  return (i18n.language || 'zh').startsWith('en') ? 'en-US' : 'zh-CN';
+  return intlLocaleFor(i18n.language);
 }
