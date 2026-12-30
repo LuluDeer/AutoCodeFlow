@@ -70,6 +70,14 @@ import { useDecideApproval } from './agent-sessions/useDecideApproval';
 import { useListTableCompact } from './task-list/useListTableCompact';
 // R295-B3：审批操作列按钮组外提（纯展示，决策语义仍留在本页 confirmGrant/decideApproval）
 import ApprovalActions from '../components/agent/ApprovalActions';
+import {
+  APPROVAL_SCOPE_SUMMARY_MAX_CHARS,
+  summarizeApprovalScope,
+} from '../utils/approvalScopeSummary';
+import {
+  canPersistApprovalRemember,
+  writeApprovalRemember,
+} from '../components/agent/approval-remember-preference';
 // R295-B3：批准二次确认框正文外提（纯展示；Modal 装配与 onOk 仍留在 confirmGrant）
 import GrantConfirmBody from '../components/agent/GrantConfirmBody';
 import {
@@ -603,6 +611,24 @@ export default function AgentSessionsPage() {
       ),
     },
     {
+      // R92-F3：审批范围一句话摘要（R6 范式）——scope 缺省 / 未知（旧单 null）
+      // 时摘要函数返回 null，此处显示占位，不猜 `once`。
+      title: t('agents.col.scope'),
+      width: 200,
+      render: (_, a) => {
+        const summary = summarizeApprovalScope(
+          { scope: a.scope, toolName: a.toolName, argsDigest: a.argsDigest },
+          APPROVAL_SCOPE_SUMMARY_MAX_CHARS,
+          t,
+        );
+        return summary ? (
+          <Text style={{ fontSize: 12 }}>{summary}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        );
+      },
+    },
+    {
       // 三行折叠 + 展开：理由属「审批人必须能读全」的文本，不能截断（WEB-4 主诉之一）。
       // 不设 ellipsis:true——rc-table 的 ellipsis 只在 hover 给 title，而 title 又是
       // 同一串 children，等于什么都没多给。
@@ -669,6 +695,12 @@ export default function AgentSessionsPage() {
             grantSession: t('agents.approval.grantSession'),
             grant: t('agents.approval.grant'),
             deny: t('agents.approval.deny'),
+            rememberChoice: t('agents.approval.rememberChoice'),
+          }}
+          grantRequiresConfirm
+          rememberChoice={{
+            available: canPersistApprovalRemember(),
+            onChange: (v) => { writeApprovalRemember(v); },
           }}
           onGrant={(ap, scope) => confirmGrant(ap, scope)}
           onDeny={(ap) => void decideApproval(ap.approvalKey, 'deny')}

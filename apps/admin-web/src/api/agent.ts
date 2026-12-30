@@ -177,6 +177,13 @@ export interface AgentApproval {
    * 旧后端 / 旧响应不带此字段（undefined）⇒ 页面维持旧的单个「批准」行为。
    */
   sessionGrantEligible?: boolean;
+  /**
+   * R92-F3：审批范围（`agent_approvals.scope`）。`once` = 仅本次放行；
+   * `session` = 本会话同参免审（派生授权行）。后端 `listApprovals` 的白名单
+   * 投影一直带这一列（`projectApprovalHistoryRow`），只是前端类型此前没声明；
+   * 旧单 / 旧响应可为 null 或缺失 ⇒ 摘要函数按「未知」返回 null，不猜 `once`。
+   */
+  scope?: string | null;
 }
 
 /**

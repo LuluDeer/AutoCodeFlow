@@ -11,6 +11,7 @@
  * 单元静态耦合。
  */
 import '../../styles/ux-approval-urgency.css';
+import { formatApprovalTimeLeft } from '../agent/approval-answer';
 
 export const URGENCY_WAIT_ELEVATED_MS = 10 * 60 * 1000;
 export const URGENCY_WAIT_URGENT_MS = 30 * 60 * 1000;
@@ -119,8 +120,11 @@ export default function ApprovalUrgencyBadge({
   labels,
   className,
 }: ApprovalUrgencyBadgeProps) {
-  const info = computeApprovalUrgency({ waitingSince, dueAt, now });
+  const nowMs = now ?? Date.now();
+  const info = computeApprovalUrgency({ waitingSince, dueAt, now: nowMs });
   const effectiveLevel = level ?? info.level;
+  // R92-F2（R15 范式）：剩余时间 m:ss；过期/未知返回 null（不显示 0:00 假倒计时）。
+  const timeLeft = dueAt ? formatApprovalTimeLeft(nowMs, dueAt) : null;
 
   if (effectiveLevel === 'normal') return null;
 
@@ -149,6 +153,11 @@ export default function ApprovalUrgencyBadge({
         />
       ) : null}
       <span className="acf-urgency-label">{text}</span>
+      {timeLeft ? (
+        <span className="acf-urgency-countdown" data-testid="approval-urgency-countdown">
+          {timeLeft}
+        </span>
+      ) : null}
     </span>
   );
 }
