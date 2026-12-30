@@ -198,7 +198,7 @@
 .acf-undo-toast__track {
   display: block;
   width: 100%;
-  height: 3px;
+  height: 2px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--cx-border);
@@ -212,7 +212,7 @@
   background: var(--acf-color-primary);
   transform-origin: left center;
   animation-name: acf-undo-countdown;
-  animation-duration: var(--acf-undo-duration, 6000ms);
+  animation-duration: var(--acf-undo-duration, 8000ms);
   animation-timing-function: linear;
   animation-fill-mode: forwards;
 }
@@ -221,8 +221,31 @@
 .acf-undo-toast:hover .acf-undo-toast__bar,
 .acf-undo-toast:focus-within .acf-undo-toast__bar,
 .acf-undo-toast-notice:hover .acf-undo-toast__bar,
-.acf-undo-toast-notice:focus-within .acf-undo-toast__bar {
+.acf-undo-toast-notice:focus-within .acf-undo-toast__bar,
+.acf-undo-toast[data-paused='true'] .acf-undo-toast__bar {
   animation-play-state: paused;
+}
+
+/* "Where to find it again" entry (link when href is set, plain hint otherwise). */
+.acf-undo-toast__find {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 0 2px;
+  color: var(--acf-color-link);
+  font-size: var(--acf-font-xs);
+  font-weight: var(--acf-fw-medium);
+  line-height: 1.3;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+a.acf-undo-toast__find:focus-visible {
+  outline: 2px solid var(--acf-color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--acf-radius-sm);
 }
 
 /* Dark theme high-contrast boost for Undo CTA and progress bar. */

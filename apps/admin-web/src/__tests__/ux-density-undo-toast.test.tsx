@@ -347,9 +347,12 @@ describe('2. showUndoToast 可撤销提示与防连点幂等锁', () => {
     expect(toastBridge!.openCalls).toHaveLength(1);
     expect(toastBridge!.openCalls[0]).toMatchObject({
       key: 'u-1',
-      duration: DEFAULT_UNDO_TOAST_DURATION_MS / 1000,
+      // R92: the countdown is self-managed inside the toast (hover/focus pause),
+      // so antd message must not run its own auto-dismiss timer.
+      duration: 0,
       className: 'acf-undo-toast-notice',
     });
+    expect(DEFAULT_UNDO_TOAST_DURATION_MS).toBe(8000);
     expect(screen.getByTestId('undo-toast-text').textContent).toBe('已暂停任务「备份任务」');
     expect(screen.getByTestId('undo-toast-btn').textContent).toContain('撤销');
     expect(screen.getByTestId('undo-toast-track')).toBeTruthy();
@@ -405,6 +408,111 @@ describe('2. showUndoToast 可撤销提示与防连点幂等锁', () => {
     fireEvent.click(screen.getByTestId('undo-toast-btn'));
     await waitFor(() => expect(onUndoError).toHaveBeenCalledWith(boom));
     expect(toastBridge!.destroyCalls).toContain('u-err');
+  });
+});
+
+describe('2b. R92: self-managed 8s countdown, hover/focus pause and find-again entry', () => {
+  it('auto-dismisses after 8s via the self-managed timer (antd duration=0)', () => {
+    vi.useFakeTimers();
+    try {
+      showUndoToast({ key: 'r92-t1', content: 'Paused', onUndo: vi.fn() });
+      expect(toastBridge!.openCalls[0]).toMatchObject({ key: 'r92-t1', duration: 0 });
+      expect(screen.getByTestId('undo-toast')).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(7999);
+      });
+      expect(toastBridge!.destroyCalls).not.toContain('r92-t1');
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(toastBridge!.destroyCalls).toContain('r92-t1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hover pauses the countdown and resumes the remaining time after mouse leave', () => {
+    vi.useFakeTimers();
+    try {
+      showUndoToast({ key: 'r92-t2', content: 'Paused', onUndo: vi.fn() });
+      const toast = screen.getByTestId('undo-toast');
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      fireEvent.mouseEnter(toast);
+      expect(toast.getAttribute('data-paused')).toBe('true');
+      act(() => {
+        vi.advanceTimersByTime(20000);
+      });
+      expect(toastBridge!.destroyCalls).not.toContain('r92-t2');
+      fireEvent.mouseLeave(toast);
+      expect(toast.getAttribute('data-paused')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(4999);
+      });
+      expect(toastBridge!.destroyCalls).not.toContain('r92-t2');
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(toastBridge!.destroyCalls).toContain('r92-t2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keyboard focus on the undo button also pauses the countdown', () => {
+    vi.useFakeTimers();
+    try {
+      showUndoToast({ key: 'r92-t3', content: 'Paused', onUndo: vi.fn() });
+      const toast = screen.getByTestId('undo-toast');
+      const btn = screen.getByTestId('undo-toast-btn');
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      fireEvent.focus(btn);
+      expect(toast.getAttribute('data-paused')).toBe('true');
+      act(() => {
+        vi.advanceTimersByTime(20000);
+      });
+      expect(toastBridge!.destroyCalls).not.toContain('r92-t3');
+      fireEvent.blur(btn);
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(toastBridge!.destroyCalls).toContain('r92-t3');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders the find-again entry as a link when href is given and as a hint otherwise', () => {
+    showUndoToast({
+      key: 'r92-f1',
+      content: 'Paused',
+      onUndo: vi.fn(),
+      findAgain: { label: 'View paused tasks', href: '/tasks?status=paused' },
+    });
+    const link = screen.getByTestId('undo-toast-find');
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('/tasks?status=paused');
+    expect(link.textContent).toBe('View paused tasks');
+  });
+
+  it('renders the find-again hint as plain text when no href is provided', () => {
+    showUndoToast({
+      key: 'r92-f2',
+      content: 'Archived',
+      onUndo: vi.fn(),
+      findAgain: { label: 'Enable Show archived in the filter' },
+    });
+    const hint = screen.getByTestId('undo-toast-find');
+    expect(hint.tagName).toBe('SPAN');
+    expect(hint.textContent).toBe('Enable Show archived in the filter');
+  });
+
+  it('does not render a find-again entry when omitted', () => {
+    showUndoToast({ key: 'r92-f3', content: 'Paused', onUndo: vi.fn() });
+    expect(screen.queryByTestId('undo-toast-find')).toBeNull();
   });
 });
 
@@ -471,6 +579,10 @@ describe('3. TaskListPage：密度切换 + 单行/批量暂停 6s Undo + 批量�
     await waitFor(() => expect(tasksApi.pause).toHaveBeenCalledWith('t-1'));
     const undoBtn = await screen.findByTestId('undo-toast-btn');
     expect(screen.getByTestId('undo-toast-text').textContent).toContain('已暂停该任务');
+    // R92: find-again entry links to the paused filter.
+    const findLink = screen.getByTestId('undo-toast-find');
+    expect(findLink.getAttribute('href')).toBe('/tasks?status=paused');
+    expect(findLink.textContent).toBe('查看已暂停任务');
 
     fireEvent.click(undoBtn);
     await waitFor(() => expect(tasksApi.resume).toHaveBeenCalledWith('t-1'));
@@ -664,6 +776,8 @@ describe('6. WorkbenchSessionRail：会话归档即弹 Undo Toast，点撤销秒
     // 立即弹出 Undo Toast
     const undoBtn = await screen.findByTestId('undo-toast-btn');
     expect(screen.getByTestId('undo-toast-text').textContent).toContain('数据库慢查询排查');
+    // R92: archived undo toast explains where to find the session again.
+    expect(screen.getByTestId('undo-toast-find').textContent).toContain('显示已归档');
 
     // 快速连点两次撤销：秒还原且不会再归档
     fireEvent.click(undoBtn);

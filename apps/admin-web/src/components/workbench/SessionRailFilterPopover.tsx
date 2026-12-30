@@ -460,6 +460,7 @@ export function toggleSessionArchiveWithUndo(
       if (isStillArchived()) toggleArchive(sessionId);
     },
     onUndoSuccess: t('workbench.session.archiveRestored'),
+    findAgain: { label: t('workbench.session.archiveFindAgain') },
   });
 }
 

@@ -561,6 +561,7 @@ export default function TaskListPage() {
               reportBatch(resumeResults, 'taskList.batchResumed');
             },
             onUndoError: (err) => showApiError(err, t('taskList.batchResumeFail')),
+            findAgain: { label: t('taskList.pausedFindAgain'), href: '/tasks?status=paused' },
           });
         } else {
           message.success(content);
@@ -611,6 +612,7 @@ export default function TaskListPage() {
         },
         onUndoSuccess: t('taskList.resumed'),
         onUndoError: (err) => showApiError(err, t('taskList.resumeFail')),
+        findAgain: { label: t('taskList.pausedFindAgain'), href: '/tasks?status=paused' },
       });
     } catch (err: unknown) {
       showApiError(err, t('taskList.pauseFail'));
