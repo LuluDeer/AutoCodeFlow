@@ -431,9 +431,7 @@ export default function ApplicationListPage() {
     }
     const lines: string[] = [];
     if (impact) {
-      if (impact.tasksLosingSource > 0) {
-        lines.push(t('appList.deleteImpact.tasks', { count: impact.tasksLosingSource }));
-      }
+      if (impact.tasksLosingSource > 0) lines.push(t('appList.deleteImpact.tasks', { count: impact.tasksLosingSource }));
       if (impact.deploymentCount > 0) {
         lines.push(t('appList.deleteImpact.deployments', { count: impact.deploymentCount }));
       }
@@ -458,6 +456,7 @@ export default function ApplicationListPage() {
       ),
       confirmText: t('appList.deleteOk'),
       cancelText: t('appList.deploy.cancel'),
+      noDefaultButton: true,
     });
     if (!confirmed) {
       // 放弃删除：释放锁，允许对该行再次发起删除

@@ -470,6 +470,7 @@ export default function UserManagementPage() {
               description: t('users.deleteConfirmDesc', { name: record.username }),
               okText: t('users.action.delete'),
               cancelText: t('users.cancel'),
+              noDefaultButton: true,
               event,
             }).then((confirmed) => {
               if (confirmed) deleteMutation.mutate(record.id);

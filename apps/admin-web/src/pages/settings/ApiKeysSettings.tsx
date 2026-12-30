@@ -330,6 +330,7 @@ export default function ApiKeysSettings() {
               void dangerPopconfirm({
                 title: t('apiKeys.deleteConfirm'),
                 okText: t('apiKeys.delete'),
+                noDefaultButton: true,
                 event,
               }).then((confirmed) => {
                 if (confirmed) removeMut.mutate(record.id);

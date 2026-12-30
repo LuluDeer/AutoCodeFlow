@@ -42,6 +42,8 @@ export interface DangerPopconfirmOptions {
   theme?: 'light' | 'dark';
   /** 测试注入：覆盖 antd locale。 */
   locale?: 'zh' | 'en';
+  /** R108-V1：opt-in 永久删除防误触——确认按钮无默认焦点，Enter 不触发确认，须显式点击。 */
+  noDefaultButton?: boolean;
 }
 
 let activeCancel: (() => void) | null = null;
@@ -114,11 +116,20 @@ export function dangerPopconfirm(opts: DangerPopconfirmOptions): Promise<boolean
     let container: HTMLElement | null = null;
     let observer: MutationObserver | null = null;
 
+    const blockDefaultEnter = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
       observer?.disconnect();
       observer = null;
+      if (container && opts.noDefaultButton) {
+        container.removeEventListener('keydown', blockDefaultEnter, true);
+      }
       if (activeCleanup === cleanup) activeCleanup = null;
       if (activeCancel === cancel) activeCancel = null;
       const rootToUnmount = root;
@@ -152,6 +163,10 @@ export function dangerPopconfirm(opts: DangerPopconfirmOptions): Promise<boolean
       const host = opts.getContainer?.() ?? document.body;
       container = document.createElement('div');
       container.setAttribute('data-danger-popconfirm', '');
+      if (opts.noDefaultButton) {
+        container.setAttribute('data-no-default-button', '');
+        container.addEventListener('keydown', blockDefaultEnter, true);
+      }
       container.style.position = 'fixed';
       container.style.zIndex = '1060';
       container.style.width = '0';
@@ -163,7 +178,12 @@ export function dangerPopconfirm(opts: DangerPopconfirmOptions): Promise<boolean
       const localeName = resolveLocale(opts);
       const okButtonProps: ButtonProps = {
         danger: opts.danger !== false,
+        ...(opts.noDefaultButton ? { autoFocus: false } : {}),
         ...(opts.okButtonProps ?? {}),
+      };
+      const cancelButtonProps: ButtonProps = {
+        ...(opts.noDefaultButton ? { autoFocus: false } : {}),
+        ...(opts.cancelButtonProps ?? {}),
       };
       root = createRoot(container, {
         onUncaughtError: () => settle(false),
@@ -186,7 +206,7 @@ export function dangerPopconfirm(opts: DangerPopconfirmOptions): Promise<boolean
               icon: opts.icon,
               placement: opts.placement ?? 'bottomRight',
               okButtonProps,
-              cancelButtonProps: opts.cancelButtonProps,
+              cancelButtonProps,
               onConfirm: confirm,
               onCancel: cancel,
               onOpenChange: (next: boolean) => {

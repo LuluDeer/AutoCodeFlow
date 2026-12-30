@@ -44,16 +44,30 @@ export interface ConfirmDangerOptions {
   preferenceWriteFailedLabel?: string;
   /** 测试注入：偏好存储（缺省 window.localStorage）。 */
   preferenceStorage?: ConfirmPreferenceStorage | null;
+  /** R108-V1：opt-in 永久删除防误触——确认按钮无默认焦点，Enter 不触发确认，须显式点击。 */
+  noDefaultButton?: boolean;
 }
 
 export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let settled = false;
+    let detachEnterGuard: (() => void) | null = null;
     const settle = (value: boolean) => {
       if (settled) return;
       settled = true;
+      detachEnterGuard?.();
+      detachEnterGuard = null;
       resolve(value);
     };
+    if (opts.noDefaultButton && typeof document !== 'undefined') {
+      const blockDefaultEnter = (event: KeyboardEvent) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      document.addEventListener('keydown', blockDefaultEnter, true);
+      detachEnterGuard = () => document.removeEventListener('keydown', blockDefaultEnter, true);
+    }
     const prefKey =
       typeof opts.preferenceKey === 'string' && opts.preferenceKey.trim()
         ? opts.preferenceKey
@@ -96,6 +110,8 @@ export function confirmDanger(opts: ConfirmDangerOptions): Promise<boolean> {
       okText: opts.confirmText,
       cancelText: opts.cancelText,
       okButtonProps: opts.danger === false ? undefined : { danger: true },
+      // antd 6：autoFocusButton:null 使 OK/Cancel 均不自动获焦；上面的捕获态 Enter 守卫兜底。
+      autoFocusButton: opts.noDefaultButton ? null : undefined,
       onOk: () => {
         if (offerDontAsk && dontAsk && prefKey) {
           const result = rememberDontAskAgain(storage, prefKey);
