@@ -542,6 +542,9 @@ describe('EmployeeRoiScorecardPanel (INNOV-21)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Digital Employee ROI Scorecard')).toBeTruthy();
+      // 标题是静态文案、首帧即在；KPI 卡片要等 getEmployeeRoiScorecard 的异步结果落地才渲染。
+      // 只等标题会在慢机器/覆盖率插桩下断言到加载态（run 52823371080 shard 4）——等数据节点。
+      expect(screen.getByTestId('roi-kpi-hours-saved')).toBeTruthy();
     });
 
     expect(screen.getByText('Est. Hours Saved')).toBeTruthy();

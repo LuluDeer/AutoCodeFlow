@@ -720,7 +720,9 @@ describe('SourceInvestigationsAndEmailPanel (Wave 57 FE-3)', () => {
     );
 
     await screen.findByText('入站认证邮件 (IMAP) 触发器列表');
-    fireEvent.click(screen.getByTestId(`sae-email-delete-btn-${TRIGGER_ID}`));
+    // 小节标题是静态文案、首帧即在；行内删除按钮要等触发器列表异步加载完才出现。
+    // 原 getByTestId 在慢机器/覆盖率插桩下会查在加载态（run 52823371080 shard 2）——等数据节点。
+    fireEvent.click(await screen.findByTestId(`sae-email-delete-btn-${TRIGGER_ID}`));
 
     const confirmBtn = await screen.findByRole('button', { name: '删 除' }).catch(
       () => screen.findAllByRole('button', { name: /删除/ }).then((btns) => btns[btns.length - 1]),
