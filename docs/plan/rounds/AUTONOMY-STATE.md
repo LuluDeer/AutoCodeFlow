@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R108 / Wave 94 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R109 / Wave 95 收口 · 交接版 · ≤50 行）
 
-**基线**：2cf9abd16（develop）· 代码工作树干净 · 未 push · R79–R108 累计 132 个提交（自 df5772ebd 起）。
+**基线**：8b314e068（develop）· 代码工作树干净 · 未 push · R79–R109 累计 134 个提交（自 df5772ebd 起）。
 
-## Round 79–107（已提交，摘要）
+## Round 79–108（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -33,17 +33,18 @@
 - R106 Wave 92：`list-selection.ts` 接 TaskListPage（Shift/additive/across 全选筛选集）· 表格行键盘导航 · 删除后焦点就近回落模型接 EmployeeListPage · 五口径全 0/0 + 真栈 7 passed（39.5s）。
 - R107 Wave 93：滚动锚点接 TaskListPage（+3/−1 行保留 T1/T2）· 行键盘导航扩到 EmployeeListPage（未加 checkbox 保持几何）· Popconfirm 第四批 14 处（116→102，调用点 37→51）· 表单校验/脏态对照（17 范式）。
 - R108 Wave 94：confirmDanger/dangerPopconfirm opt-in noDefaultButton（Enter 不删）迁 3 处永久删除 · **V2 纠正 brief 前提（已有 useBlocker，不重造）并补三态「保存并离开」+assertUnchanged fail-closed** · 共享 formValidationA11y 接 TaskFormPage · 五口径全 0/0 + 真栈 7 passed (37.5s)。
-- R108 lead R6：web tsc 0；vitest 6 files/37 passed；lint:i18n 0（9576↔12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
-- PLAN-CLAIMS 压缩迁移 Wave 93 行（2139B→370B，原文逐字归档）并加 Wave 94 后 183292B；AGENT_HANDOFF 新增 Wave 94 段后 142010B / 375 行。
+- R109 Wave 95：noDefaultButton 精确扩 10 处不可撤销确认（9 files/100 passed）· formValidationA11y 扩 3 页并自修懒挂载 observer/异步聚焦两 bug（6 files/81）· TaskFormPage 三态未保存守卫+自修 blocker.proceed 竞态（7 files/76）· 任务进度/可观测性只读对照（16 范式）。
+- R109 lead R6：web tsc 0；vitest 5 files/31 passed；lint:i18n 0（9576↔12042）；size-caps 非豁免 0；**官方 `npm --prefix apps/admin-web run build` EXIT 0**；check-docs 10/10；ref-leak-check 0；工作树干净。
+- PLAN-CLAIMS 压缩迁移 1790000000204/1790000000092（原文逐字归档）并加 Wave 95 后 183907B；AGENT_HANDOFF rotate 归档 12 段到 agent-handoff-2026-12-18.md + 新增 Wave 95 段后 109079B / 280 行。
 ## 未结项（如实）
 - **真栈 e2e**：先 `npm run build`（旧 dist 造成 404/42P01，现由 `check-real-e2e-preflight.mjs` 拦截 3133 输入/403 迁移）；Playwright 从 `apps/admin-web` cwd 跑；隔离库 `UX_E2E_DB_NAME` + `node pg` 建/删、`UX_E2E_PASSWORD` 取 admin-api/.env 的 INITIAL_ADMIN_PASSWORD；`opensource/tools/refsearch.py` 已补 `os.chdir(d)`；ui-audit 基线默认口径 216/0/0。
-- V1 仅 3 处永久删除接 noDefaultButton；V2 仅详情页接三态（TaskFormPage 二态未改），级别 2 未跑真浏览器/真栈 e2e；V3 仅接 TaskFormPage 一页（另 16 个 useForm 未接）；V4 真机点击/真 Electron/其余 20+ real-stack/CI 复现未做；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 `recovery-navigation.ts` 未接生产。
-## 下轮第一步（Round 109 · 已立项 W1–W4）
+- W1–W3 级别 2 未跑真浏览器/ui-audit/真栈 e2e；其余 14 个 useForm 未接 formValidationA11y、announcement 未加独立 aria-live；余 16 处 Modal.confirm + 102 处 Popconfirm；size-caps 941 条 ALLOW 存量；审计检查点与 recovery-navigation.ts 未接生产；真机点击/真 Electron/其余 20+ real-stack/CI 复现未做。
+## 下轮第一步（Round 110 · 已立项 X1–X4）
 | 片 | 目标 |
 |---|---|
-| W1 | `noDefaultButton` 扩到 ≥8 处其余「不可撤销/永久删除」确认调用点，红→绿 + 守卫 |
-| W2 | `formValidationA11y` 扩到 ≥3 个高频表单（保留既有 validator 与控件 describedby token），红→绿 + 回归 |
-| W3 | 三态未保存守卫扩到 `TaskFormPage`（保留 GLUE-DIRTY-01 useBlocker 与 `assertUnchanged` fail-closed），红→绿 + 回归 |
-| W4 | 参考库对照（只读，新主题）：后台任务进度/可观测性与用户可见的错误恢复反馈 → `opensource/notes/r109-task-progress-observability.md` + 切片候选 |
+| X1 | 统一任务状态映射与轮询判据：`toUnifiedTaskStatus` + `taskDetailNeedsStatusPoll` 纯函数模型 + 单测，并接 1 处真实状态映射 |
+| X2 | 进度展示模型：`clampProgress` + `softDisplayProgress`（展示永不写回、未完成 <100、终态成功 100/失败保留 stored）+ `formatProgress` |
+| X3 | 卡住看门狗模型：`createArmableStallWatchdog`（arm/touch/disarm/stop、executionId 拒旧执行迟到事件、等待审批 vs 真卡住），可控时钟单测 |
+| X4 | R109 全量验收：五口径 ui-audit（216/108/482/216）+ 真栈 Playwright 7 passed 回归 |
 ## 方法学
 - 测试标题一律英文；PLAN-CLAIMS 加行前量余量并逐字归档压缩行；证伪式验证（还原 HEAD / mutation）拿红证据；jsdom mock 必须与真实 axios 拦截器形态一致、关键契约升到级别 4；**F-41：HTTP 500 不重试**；R100-N4 顶层 reject 形态不得回退；确认类 helper 一律 `Promise<boolean>` 单次 settle、禁 `window.confirm`；`first-restore` 不弹恢复告警但保持 `unvalidated`；**触碰 `WorkbenchShell` 必须跑 `vitest run workbench` 宽口径**；真栈后 DROP 隔离库并清 3107/5179。
