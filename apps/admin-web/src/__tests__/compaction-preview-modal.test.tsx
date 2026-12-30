@@ -434,9 +434,11 @@ describe('CompactionPreviewModal 上下文压缩预览与步骤固定弹窗', ()
     renderModal({}, { dark: true });
 
     expect(await screen.findByText('Context Compaction Preview & Step Pinning')).toBeTruthy();
-    expect(screen.getByTestId('compaction-savings-pill').textContent).toContain(
-      '-45% / ~18k tokens saved',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('compaction-savings-pill').textContent).toContain(
+        '-45% / ~18k tokens saved',
+      );
+    });
     expect(screen.getByTestId('compaction-apply-btn').textContent).toContain('Compact Now');
     expect(screen.getByTestId('compaction-step-disposition-step-1').textContent).toContain(
       'Pinned',

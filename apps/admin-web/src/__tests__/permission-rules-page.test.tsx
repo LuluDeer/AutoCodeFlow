@@ -416,6 +416,7 @@ describe('PermissionRulesPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Declarative Permission Rules Studio')).toBeTruthy();
     });
+    await screen.findByTestId('pr-toggle-rule-deny-shell');
 
     expect(screen.queryByTestId('pr-create-rule-btn')).toBeNull();
     expect(screen.queryByTestId('pr-edit-rule-deny-shell')).toBeNull();
