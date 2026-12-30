@@ -565,3 +565,203 @@ test.describe('UX browser-real R101 workbench restore state', () => {
     expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
   });
 });
+
+/**
+ * R103-Q4：真栈覆盖 R102-P3 dangerPopconfirm 与 R102-P2 未保存草稿护栏（级别 4）。
+ * ① 用户管理页删除用户：真实像素定位的 dangerPopconfirm 弹层在视口内、danger 按钮可点；
+ *    取消不删（API 复核）；确认后 DELETE 真落库并从列表消失。
+ * ② 通知模板页：改标题草稿后切换事件 → 弹窗拦截；Stay Here 保留草稿与选择；
+ *    Discard & Switch 才真正切换、丢弃草稿且不发 PUT。
+ */
+test.describe('UX browser-real R103 dangerPopconfirm & unsaved guard', () => {
+  test('删除用户 dangerPopconfirm 在视口内、取消不删、确认后真删', async ({ page }) => {
+    const username = `ux_e2e_r103_${Date.now()}`;
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const createRes = await page.request.post('/api/users', {
+      headers,
+      data: {
+        username,
+        email: `${username}@example.com`,
+        password: 'Str0ng-Pass-9!x',
+        role: 'user',
+      },
+    });
+    expect(createRes.status(), `创建测试用户失败: ${await createRes.text()}`).toBeLessThan(400);
+    const created = (await createRes.json()) as { id?: number; data?: { id?: number } };
+    const userId = created.id ?? created.data?.id;
+    expect(userId, '创建响应应含用户 id').toBeTruthy();
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+
+    await page.goto(`/users?q=${encodeURIComponent(username)}`);
+    const row = page.locator('tr', { hasText: username }).first();
+    await expect(row, '列表应出现刚创建的用户').toBeVisible({ timeout: 20_000 });
+    const deleteBtn = row.getByRole('button', { name: 'Delete', exact: true });
+    await expect(deleteBtn).toBeVisible();
+
+    // ── 第一次：打开 dangerPopconfirm，验证真实像素定位在视口内 ──
+    await deleteBtn.click();
+    const popover = page.locator('[data-danger-popconfirm] .ant-popover').last();
+    await expect(popover, 'dangerPopconfirm 应渲染确认弹层').toBeVisible({ timeout: 10_000 });
+    await expect(popover).toContainText('Confirm delete');
+    await expect(popover).toContainText(`Delete user "${username}"? This cannot be undone.`);
+    const box = await popover.boundingBox();
+    expect(box, '弹层应有非零几何（真实像素定位，非 jsdom 0 矩形）').not.toBeNull();
+    const viewport = page.viewportSize();
+    expect(viewport, '应能取到视口尺寸').not.toBeNull();
+    expect(box!.width, '弹层宽度应为正').toBeGreaterThan(80);
+    expect(box!.height, '弹层高度应为正').toBeGreaterThan(20);
+    expect(box!.x, '弹层左缘不应溢出视口').toBeGreaterThanOrEqual(-1);
+    expect(box!.y, '弹层上缘不应溢出视口').toBeGreaterThanOrEqual(-1);
+    expect(box!.x + box!.width, '弹层右缘不应溢出视口').toBeLessThanOrEqual(viewport!.width + 1);
+    expect(box!.y + box!.height, '弹层下缘不应溢出视口').toBeLessThanOrEqual(viewport!.height + 1);
+    const okBtn = popover.getByRole('button', { name: 'Delete', exact: true });
+    await expect(okBtn, '确认按钮默认应为 danger 样式').toHaveClass(/ant-btn-dangerous/);
+
+    // 取消：不删除（API 复核）
+    await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(popover).toBeHidden({ timeout: 5_000 });
+    const stillRes = await page.request.get(
+      `/api/users?page=1&pageSize=20&search=${encodeURIComponent(username)}`,
+      { headers },
+    );
+    expect(stillRes.status(), '取消后用户列表接口应成功').toBeLessThan(400);
+    const stillBody = (await stillRes.json()) as {
+      items?: Array<{ id?: number }>;
+      data?: { items?: Array<{ id?: number }> };
+    };
+    const stillItems = stillBody.items ?? stillBody.data?.items ?? [];
+    expect(stillItems.some((u) => u.id === userId), '取消后用户应仍在').toBe(true);
+    await expect(row, '取消后该行仍应可见').toBeVisible();
+
+    // ── 第二次：确认后真删 ──
+    await deleteBtn.click();
+    const popover2 = page.locator('[data-danger-popconfirm] .ant-popover').last();
+    await expect(popover2).toBeVisible({ timeout: 10_000 });
+    const delPromise = page.waitForResponse(
+      (res) => pathnameOf(res.url()) === `/api/users/${userId}` && res.request().method() === 'DELETE',
+      { timeout: 20_000 },
+    );
+    await popover2.getByRole('button', { name: 'Delete', exact: true }).click();
+    const delRes = await delPromise;
+    expect(delRes.status(), '确认删除应真实落库').toBeGreaterThanOrEqual(200);
+    expect(delRes.status()).toBeLessThan(400);
+    await expect(row, '确认后该行应从列表消失').toHaveCount(0, { timeout: 15_000 });
+    const goneRes = await page.request.get(
+      `/api/users?page=1&pageSize=20&search=${encodeURIComponent(username)}`,
+      { headers },
+    );
+    expect(goneRes.status()).toBeLessThan(400);
+    const goneBody = (await goneRes.json()) as {
+      items?: Array<{ id?: number }>;
+      data?: { items?: Array<{ id?: number }> };
+    };
+    const goneItems = goneBody.items ?? goneBody.data?.items ?? [];
+    expect(goneItems.some((u) => u.id === userId), '确认后用户应已删除').toBe(false);
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+  });
+
+  test('通知模板未保存草稿切换被拦截且显式确认后才切换', async ({ page }) => {
+    await login(page);
+    const token = await page.evaluate(() => {
+      const raw = localStorage.getItem('autoflow-auth');
+      try {
+        return (JSON.parse(raw || '{}') as { state?: { token?: string } })?.state?.token;
+      } catch {
+        return undefined;
+      }
+    });
+    expect(token, '登录后应拿到 token').toBeTruthy();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const pageErrors: string[] = [];
+    const apiFailures: string[] = [];
+    const putRequests: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+    page.on('response', (res) => {
+      const path = pathnameOf(res.url());
+      if (path.startsWith('/api/') && res.status() >= 400) {
+        apiFailures.push(`${res.request().method()} ${path} -> ${res.status()}`);
+      }
+    });
+    page.on('request', (req) => {
+      if (req.method() === 'PUT' && pathnameOf(req.url()).startsWith('/api/notification-templates/')) {
+        putRequests.push(pathnameOf(req.url()));
+      }
+    });
+
+    await page.goto('/notification-templates');
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Notification Templates' }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('nt-editor')).toBeVisible({ timeout: 20_000 });
+    const titleInput = page.getByTestId('nt-input-title');
+    await expect(titleInput).toBeVisible();
+
+    const selected = page.locator('[data-testid^="nt-event-item-"][aria-pressed="true"]').first();
+    const other = page.locator('[data-testid^="nt-event-item-"][aria-pressed="false"]').first();
+    await expect(selected, '应有一个当前选中事件').toBeVisible({ timeout: 10_000 });
+    await expect(other, '应至少有一个可切换事件').toBeVisible({ timeout: 10_000 });
+    const selectedTestId = await selected.getAttribute('data-testid');
+    const otherTestId = await other.getAttribute('data-testid');
+    expect(selectedTestId).toBeTruthy();
+    expect(otherTestId).toBeTruthy();
+    expect(selectedTestId).not.toBe(otherTestId);
+
+    const baselineTitle = await titleInput.inputValue();
+    const draft = `${baselineTitle} [draft-r103]`;
+    await titleInput.fill(draft);
+    await expect(titleInput).toHaveValue(draft);
+
+    // 切换事件 → 应被拦截并弹出未保存确认
+    await page.getByTestId(otherTestId!).click();
+    const modal = page.locator('.ant-modal:visible');
+    await expect(modal, '有未保存草稿时切换应弹确认弹窗').toBeVisible({ timeout: 10_000 });
+    await expect(modal).toContainText('Unsaved template changes');
+    await expect(modal).toContainText('Discard & Switch');
+    await expect(modal).toContainText('Stay Here');
+    // 未确认前选择不变、草稿仍在
+    await expect(page.getByTestId(selectedTestId!)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(otherTestId!)).toHaveAttribute('aria-pressed', 'false');
+    await expect(titleInput).toHaveValue(draft);
+
+    // Stay Here：关闭弹窗，草稿与选择保留
+    await modal.getByRole('button', { name: 'Stay Here' }).click();
+    await expect(modal).toBeHidden({ timeout: 5_000 });
+    await expect(titleInput).toHaveValue(draft);
+    await expect(page.getByTestId(selectedTestId!)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(otherTestId!)).toHaveAttribute('aria-pressed', 'false');
+
+    // 再次切换并显式 Discard & Switch：才真正切换、丢弃草稿
+    await page.getByTestId(otherTestId!).click();
+    const modal2 = page.locator('.ant-modal:visible');
+    await expect(modal2).toBeVisible({ timeout: 10_000 });
+    await modal2.getByRole('button', { name: 'Discard & Switch' }).click();
+    await expect(modal2).toBeHidden({ timeout: 5_000 });
+    await expect(page.getByTestId(otherTestId!)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(selectedTestId!)).toHaveAttribute('aria-pressed', 'false');
+    await expect(titleInput).not.toHaveValue(draft);
+
+    // 草稿没有通过 PUT 落库，服务端也查不到草稿标题
+    expect(putRequests, '丢弃草稿不应发出 PUT 保存请求').toEqual([]);
+    const listRes = await page.request.get('/api/notification-templates', { headers });
+    expect(listRes.status(), '模板列表接口应成功').toBeLessThan(400);
+    expect(JSON.stringify(await listRes.json()), '服务端不应出现未保存草稿').not.toContain('[draft-r103]');
+
+    expect(pageErrors, `pageerror 应为 0: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(apiFailures, `不应有 4xx/5xx: ${apiFailures.join(' | ')}`).toEqual([]);
+  });
+});
+
