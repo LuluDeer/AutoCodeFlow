@@ -1,8 +1,8 @@
-# AUTONOMY-STATE — 状态卡（2026-12-30 · R94 / Wave 80 收口 · 交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-30 · R95 / Wave 81 收口 · 交接版 · ≤50 行）
 
-**基线**：a2543f353（develop）· 代码工作树干净 · 未 push · R79–R94 累计约 80 个提交（自 df5772ebd 起）。
+**基线**：761350e05（develop）· 代码工作树干净 · 未 push · R79–R95 累计约 85 个提交（自 df5772ebd 起）。
 
-## Round 79–93（已提交，摘要）
+## Round 79–94（已提交，摘要）
 - R79 Wave 64+65「失败→降级→恢复」：群消息幂等(463) · 交付回执(464) · 桌面 lost/resync · Web 游标 · 群聊退避+gap · 流内鉴权复核 · 草稿过期 · 队列接线+needsYou · ui-audit 22→25 页。
 - R80 Wave 66 可恢复性一公里：搜索降级结构化 · 连接三态 · 桌面终态页+审批失败分流 · 员工的一天入口。
 - R81 Wave 67：桌面读游标 · 保险库只读诊断 · 清 5 条基线红 · ui-audit interactions · 连接指示器窄容器。
@@ -18,33 +18,33 @@
 - R91 Wave 77：ui-audit 三口径全绿（baseline 重签 204/0/0）· 通知保留期接运行路径 · 审批交互参考库对照 · Playwright 离线套件 10 passed。
 - R92 Wave 78：confirmDanger 统一入口 · 行内审批键盘+禁答单锁+m:ss 倒计时 · summarizeApprovalScope+精确指纹 spec · 撤销 toast 8s+找回入口。
 - R93 Wave 79：桌面 approvalRules 精确指纹+旧宽规则读即丢弃 · RollbackModal 目标版本+单飞锁 · GrantScope+reach+不再询问偏好 · 真后端 Playwright 1 passed 10.8s（级别 4）。
+- R94 Wave 80：dev-mock+selftest 同步精确指纹 · 真栈 e2e 前置 preflight（3132 输入/403 迁移）· 禁用用户确认接「不再询问」+删 PermissionGrantCard · 工具风险三档核查（已有四级，0 改动）。
 
-## Round 94（Wave 80，已提交）
+## Round 95（Wave 81，已提交 761350e05；I1/I2/I4 零主仓改动）
 | 片 | 改了什么 | 证据 |
 |---|---|---|
-| H1 | dev-mock 与 approval-scope.selftest 同步精确参数指纹；旧 tool 名规则读即丢弃；4 个 selftest 补依赖注入 | 红 RED_EXIT=1→绿 0；desktop 4 项 tsc/test 全 0 |
-| H2 | 新 check-real-e2e-preflight.mjs（3132 构建输入 mtime ≤ dist、403 源↔dist 迁移）+ playwright.ux-real.config.ts 接前置 | 红旧 dist/缺迁移 1→绿 0；lead 实跑 exit 0 |
-| H3 | UserManagementPage 禁用确认接 preferenceKey='users.disable'；删除重复 PermissionGrantCard.tsx | 新测 3 例红 2 failed→绿 3；vitest 4 files/31 + 1/29；全仓引用 0 |
-| H4 | 工具风险三档事实核查：已有四级风险+安全不变量，按「已有等价不重造」0 改动 | evaluator.util.ts:699/480/937 等源码锚点 |
+| I1 | 四条官方脚本核对 OpenAPI/api-types/附录/响应 schema：与 HEAD 字节一致（R85-W3 已覆盖 R86–R94），不制造 churn | 1285 paths / 2511 schemas / 1420 coveredKeys / 6522 x-i18n-en；相关守卫全绿 |
+| I2 | ui-audit 五口径几何回归（无缺陷、基线未重签） | selftest 25/25；204/0/0、narrow 104/0/0、extended 458/0/0、scroll 204/0/0，diff 0 上升；lead 重建 dist 补跑 I3 后仍 204/0/0 |
+| I3 | 11 处高危确认迁至 confirmDanger（Modal.confirm 49→38、调用点 3→14）；5 处测试假语义阻塞按纪律跳过 | 红 1 failed/2 passed→绿 3 passed；r95-i3 新测 + 相邻回归 33 files/259 passed |
+| I4 | 只读参考库对照 opensource/notes/r95-workspace-layout-recovery.md（86 行/16 范式/8 候选） | 真名自检 0；主仓 0 改动；级别 1 静态 |
 ## 验收（lead 自跑）
-- desktop main tsc / renderer typecheck / test:main / test:renderer 全 0；web tsc 0；vitest 4 files/31 + user-management-page 1/29；lint:i18n 0（9555 键）；size-caps 非豁免 0；preflight 0；leak-check 0；工作树干净。
-- 提交：431e9697f（H1）· 2428a3942（H2）· a2543f353（H3）；H4 无代码。PLAN-CLAIMS 压缩 185/204 行（原文逐字归档）后 183482B。
+- web tsc 0；vitest r95-i3-confirm-migration + employee-list-page 1 file/3 passed；lint:i18n 0；size-caps 非豁免 0；ref-leak-check 0；重建 dist 后 ui-audit 204/0/0 diff 0 上升；工作树干净。
+- 提交仅 761350e05（I3）；I1/I2/I4 无主仓改动。PLAN-CLAIMS 压缩 207 行（原文逐字归档）后 183698B；AGENT_HANDOFF 旋转 44 段后 107018B + Wave 81 段。
 ## 未结项（如实）
-- **真栈 e2e 前置必须先 `npm run build`**：旧 `apps/admin-api/dist` 造成 404/42P01 假失败；现由 check-real-e2e-preflight.mjs 在启动前拦截。
-- H4 无新增测试；H3 仅接 1 个 confirmDanger 调用点；R94 未跑真浏览器/ui-audit/真栈 e2e；H2 可选 env 分支未实测；H1 未起真 Electron；~690 处 Modal.confirm 未迁；EmployeeGrantsPanel 未迁（测试假语义冲突）；size-caps 941 条 ALLOW 存量；其余 20+ real-stack playwright 配置未跑。
-## 下轮第一步（Round 95 · 已派发）
-1. I1 OpenAPI / api-types / 英文映射 / api-reference 附录 / 响应 schema 基线刷新（R79–R94 DTO 变更）。
-2. I2 ui-audit 四口径几何回归（默认 204 / narrow 104 / extended 458 / SCROLL_SWEEP 204）。
-3. I3 高危 Modal.confirm → confirmDanger 有界迁移（不削弱既有测试语义）。
-4. I4 参考库对照（只读）：多窗格布局树 / 工作区状态持久化 / 启动恢复。
-
+- **真栈 e2e 前置必须先 `npm run build`**：旧 `apps/admin-api/dist` 造成 404/42P01 假失败；现由 `check-real-e2e-preflight.mjs` 在启动前拦截。
+- `check:web-type-field-drift` 仍红（LoadInboxOptions missing 15/extra 5 → J1）；I3 跳过 5 处（→ J3），余 38 处 Modal.confirm + 154 处 Popconfirm；I4 仅静态对照；未真机点击/真 Electron；size-caps 941 条 ALLOW 存量；其余 20+ real-stack playwright 配置未跑。
+## 下轮第一步（Round 96 · 已派发）
+1. J1 修 LoadInboxOptions 类型漂移（不削弱守卫、不加白名单）。
+2. J2 纯函数 pane 布局树模型 + 单测（份额归一化/最小尺寸/clamp 0.25–0.75/MAX_PANES=4/唯一焦点/全量完整性守卫/版本键），不接 UI。
+3. J3 解开 5 处 confirmDanger 迁移的测试语义阻塞，保持/加强行为断言后迁移。
+4. J4 真栈 Playwright 扩面（playwright.ux-real.config.ts 下增 1–2 条真实后端路径，带 preflight、隔离库、跑完清理）。
 ## 方法学
 - 569 中文测试标题会被 i18n-scan 判「新增硬编码中文」——测试标题一律英文。
 - 570 抽组件到新文件会搬走源码文本守卫与 i18n 基线 key；要么更新守卫/基线引用，要么把含基线串的函数留在原文件。
 - 571 新 i18n key 缺一端会让 lint:i18n 报 `[zh+en 都缺]`，并行片互测先核对是不是自己的。
-- 572 动态翻译键 t(variable) 会被 i18n-key-check 报「动态键未登记」——改静态 t('...') 映射即可，不要动基线。
 - 573 PLAN-CLAIMS 180KB 预算下每次加行前先量余量；压缩历史行必须把原文逐字归档到 archive。
 - 574 证伪式验证（还原到 HEAD 跑红 / mutation 后还原）是多数子代理拿红证据的实际手法；「已实现未接线」的测试必须在实现前就红。
 - 575 既有测试若用「同一次 confirm 先 onCancel 再 onOk」的假语义，迁移到单次 settle 的真实 helper 前先回退该文件、别改测试语义。
 - 576 真栈 e2e 前先重建 `apps/admin-api/dist` 并跑新迁移：dist 陈旧会造成 404（缺新模块）或 42P01（旧 migration-lock-cli）假失败。
 - 577 权限规则从宽匹配收紧到精确指纹时，旧宽规则必须「读取即丢弃」，不得补默认指纹静默放大权限。
+- 578 并行子代理的 ui-audit 构建可能早于另一片的源码落盘；lead 收口时若存在时序交叉，重建 dist 补跑默认口径与 diff 关缺口。
