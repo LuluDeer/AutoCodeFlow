@@ -864,6 +864,7 @@ const ccLocalApi = {
   const channelDeps = loadTs('../../dev-mock/channel-deps.ts');
   const mockChannels = loadTs('../../dev-mock/local-agent-channels.ts', {
     './channel-deps': channelDeps,
+    '../utils/workstation-playbooks': loadTs(resolve(here, '..', '..', 'utils', 'workstation-playbooks.ts')),
     './local-agent-channels-parts': { createMockProviders: () => [] },
   });
   const mkMockSession = (id, detail, deletedAt) => ({

@@ -602,6 +602,7 @@ function renderFileTree(props) {
   const mock = loadTs(resolve(here, '..', 'dev-mock', 'local-agent-channels.ts'), {
     './mock-data': {},
     './channel-deps': channelDeps,
+    '../utils/workstation-playbooks': loadTs(resolve(here, '..', 'utils', 'workstation-playbooks.ts')),
     './local-agent-channels-parts': { createMockProviders: () => [] },
   });
   const deps = {

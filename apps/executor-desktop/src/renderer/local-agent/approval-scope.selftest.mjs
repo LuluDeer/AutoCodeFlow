@@ -7,11 +7,13 @@
  *  ① api.decideApproval：scope/reason 经 view-model.decisionOptions 归一后过桥；
  *     缺省/非法/空值不产生多余键（旧三键载荷逐字节不变）；
  *  ② dev-mock decideApproval：scope 落 approval.scope（缺省 once）、deny reason 回写、
- *     session/workspace 写同 tool 覆盖的 approvalRules、无 tool/once 不写规则；
+ *     session/workspace 写按精确指纹覆盖的 approvalRules、旧 tool 名规则被拒、无 tool/once 不写规则；
  *  ③ 真实 dev-mock 桥 + api 层端到端（内存替身，不启动 Electron）；
  *  ④ 接线源码锚点。
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +65,23 @@ const api = loader.load(resolve(here, 'api.ts'));
 const viewModel = loader.load(resolve(here, 'view-model.ts'));
 const localAgentChannels = loader.load(resolve(here, '..', 'dev-mock', 'local-agent-channels.ts'));
 const devMockApi = loader.load(resolve(here, '..', 'dev-mock-api.ts'));
+
+// 直接加载 main 侧真实 approval-facts.ts（唯一外部依赖 node:crypto 由 Node 提供）
+const nodeRequire = createRequire(import.meta.url);
+const mainFactsFile = resolve(here, '..', '..', 'main', 'local-agent', 'approval-facts.ts');
+const mainFactsModule = { exports: {} };
+new Function('exports', 'module', 'require', compileTs(mainFactsFile))(
+  mainFactsModule.exports,
+  mainFactsModule,
+  (spec) => (spec === 'node:crypto' ? nodeRequire('node:crypto') : nodeRequire(spec)),
+);
+const mainFacts = mainFactsModule.exports;
+const mockFp = localAgentChannels;
+const FP_NPM_TEST = mockFp.deriveMockApprovalRuleFingerprint('run_command', 'npm test');
+const FP_BUILD_RENDERER = mockFp.deriveMockApprovalRuleFingerprint(
+  'run_command',
+  '命令：npm run typecheck:renderer && npm run build:renderer\n工作目录：/Users/zou/project/AutoCodeFlow/apps/executor-desktop',
+);
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -227,17 +246,17 @@ function createMockHarness(session) {
   assert.equal(res.ok, true, 'd1) session grant 成功');
   assert.equal(res.data.approvals[0].status, 'granted', 'd1) approval 状态 granted');
   assert.equal(res.data.approvals[0].scope, 'session', 'd1) approval.scope=session');
-  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', decision: 'grant', scope: 'session' }], 'd1) 返回 clone 含 approvalRules');
+  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'grant', scope: 'session' }], 'd1) 返回 clone 含 approvalRules');
   assert.deepEqual(
     harness.state.sessions['sess-mock'].approvalRules,
-    [{ tool: 'run_command', decision: 'grant', scope: 'session' }],
+    [{ tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'grant', scope: 'session' }],
     'd1) session 状态写入 approvalRules',
   );
   assert.notEqual(res.data, harness.state.sessions['sess-mock'], 'd1) 返回的是 clone');
   assert.notEqual(res.data.approvalRules, harness.state.sessions['sess-mock'].approvalRules, 'd1) approvalRules 也是 clone');
   const lastEvent = harness.events.at(-1);
   assert.equal(lastEvent.type, 'done', 'd1) 仍发 done 事件');
-  assert.deepEqual(lastEvent.session.approvalRules, [{ tool: 'run_command', decision: 'grant', scope: 'session' }], 'd1) 事件 session 含 approvalRules');
+  assert.deepEqual(lastEvent.session.approvalRules, [{ tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'grant', scope: 'session' }], 'd1) 事件 session 含 approvalRules');
 }
 
 // d2) deny + reason + workspace scope：approval.reason 回写、approval.scope=workspace、规则 decision=deny
@@ -253,7 +272,7 @@ function createMockHarness(session) {
   assert.equal(res.data.approvals[0].status, 'denied', 'd2) approval 状态 denied');
   assert.equal(res.data.approvals[0].reason, '理由', 'd2) deny reason 回写 approval.reason');
   assert.equal(res.data.approvals[0].scope, 'workspace', 'd2) approval.scope=workspace');
-  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', decision: 'deny', scope: 'workspace' }], 'd2) workspace scope 也记录 approvalRules');
+  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'deny', scope: 'workspace' }], 'd2) workspace scope 也记录 approvalRules');
 }
 
 // d3) 无 scope：approval.scope=once，不产生 approvalRules；非法 scope 也归一 once
@@ -284,7 +303,7 @@ function createMockHarness(session) {
     reason: '   ',
   });
   assert.equal('reason' in res.data.approvals[0], false, 'd4) 空 reason 不写 approval.reason');
-  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', decision: 'deny', scope: 'session' }], 'd4) deny + session 仍记规则');
+  assert.deepEqual(res.data.approvalRules, [{ tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'deny', scope: 'session' }], 'd4) deny + session 仍记规则');
 }
 
 // d5) 同 tool 覆盖：第二次选择覆盖第一条规则，不追加重复项
@@ -295,7 +314,7 @@ function createMockHarness(session) {
   ]));
   await harness.mockChannels.decideApproval({ id: 'sess-mock', key: 'appr-1', decision: 'grant', scope: 'session' });
   assert.deepEqual(harness.state.sessions['sess-mock'].approvalRules, [
-    { tool: 'run_command', decision: 'grant', scope: 'session' },
+    { tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'grant', scope: 'session' },
   ], 'd5) 第一条规则写入');
   const res = await harness.mockChannels.decideApproval({
     id: 'sess-mock',
@@ -305,7 +324,7 @@ function createMockHarness(session) {
     reason: '理由',
   });
   assert.deepEqual(res.data.approvalRules, [
-    { tool: 'run_command', decision: 'deny', scope: 'workspace' },
+    { tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'deny', scope: 'workspace' },
   ], 'd5) 同 tool 覆盖为最新选择（不重复）');
 }
 
@@ -322,6 +341,42 @@ function createMockHarness(session) {
   assert.equal('approvalRules' in res.data, false, 'd6) 空 tool 不写 approvalRules');
   const missingSession = await harness.mockChannels.decideApproval({ id: 'no-such', key: 'appr-1', decision: 'grant' });
   assert.deepEqual(missingSession, { ok: false, error: 'Session not found' }, 'd6) 缺 session 语义不变');
+}
+
+// d7) 同 tool 不同参：各自精确指纹，互不覆盖；旧按 tool 名规则被拒
+{
+  const harness = createMockHarness(mockSession([
+    mockApproval({ key: 'appr-1', detail: 'npm test' }),
+    mockApproval({ key: 'appr-2', detail: 'npm run build' }),
+  ], { approvalRules: [{ tool: 'run_command', decision: 'deny', scope: 'session' }] }));
+  await harness.mockChannels.decideApproval({ id: 'sess-mock', key: 'appr-1', decision: 'grant', scope: 'session' });
+  const r2 = await harness.mockChannels.decideApproval({ id: 'sess-mock', key: 'appr-2', decision: 'grant', scope: 'session' });
+  const fp2 = mockFp.deriveMockApprovalRuleFingerprint('run_command', 'npm run build');
+  assert.notEqual(FP_NPM_TEST, fp2, 'd7) 同 tool 不同参指纹不同');
+  assert.deepEqual(r2.data.approvalRules, [
+    { tool: 'run_command', fingerprint: FP_NPM_TEST, decision: 'grant', scope: 'session' },
+    { tool: 'run_command', fingerprint: fp2, decision: 'grant', scope: 'session' },
+  ], 'd7) 两条规则按精确指纹共存且旧 tool 名规则被拒');
+  assert.equal(mockFp.normalizeMockApprovalRule({ tool: 'run_command', decision: 'grant', scope: 'session' }), null, 'd7) 无指纹旧规则归一化直接为 null');
+}
+
+// ③-a) dev-mock 与 main 指纹算法逐例一致（含 CRLF / 空白归一）
+{
+  const cases = [
+    ['run_command', 'npm test'],
+    ['run_command', 'npm run build'],
+    ['  run_command  ', '  echo hi\r\nbye  '],
+    ['local.trialRun', ''],
+  ];
+  for (const [tool, detail] of cases) {
+    assert.equal(
+      mockFp.deriveMockApprovalRuleFingerprint(tool, detail),
+      mainFacts.deriveApprovalRuleFingerprint(tool, detail),
+      '③-a) dev-mock 与 main 指纹一致：' + tool,
+    );
+  }
+  const expected = createHash('sha256').update('run_command\nnpm test').digest('hex').slice(0, 16);
+  assert.equal(FP_NPM_TEST, expected, '③-a) 指纹为 sha256(tool+换行+归一化detail)[:16]');
 }
 
 // ── ③ 真实 dev-mock-api 桥 + api.decideApproval 端到端（内存替身）──────────────
@@ -353,12 +408,12 @@ function createMockHarness(session) {
     assert.equal(granted.approvals[0].status, 'granted', '③ grant 经真实 mock 落状态');
     assert.equal(granted.approvals[0].scope, 'session', '③ grant 的 scope 经真实 mock 落状态');
     assert.deepEqual(granted.approvalRules, [
-      { tool: 'run_command', decision: 'grant', scope: 'session' },
+      { tool: 'run_command', fingerprint: FP_BUILD_RENDERER, decision: 'grant', scope: 'session' },
     ], '③ grant 的 approvalRules 经真实 mock 落状态');
     const fetched = await bridge.getSession('sess-ui-redesign');
     assert.equal(fetched.ok, true);
     assert.deepEqual(fetched.data.approvalRules, [
-      { tool: 'run_command', decision: 'grant', scope: 'session' },
+      { tool: 'run_command', fingerprint: FP_BUILD_RENDERER, decision: 'grant', scope: 'session' },
     ], '③ getSession 读回 approvalRules');
 
     // deny + reason + workspace scope（重新安装一份干净 mock）
@@ -374,7 +429,7 @@ function createMockHarness(session) {
     assert.equal(denied.approvals[0].reason, '理由', '③ deny 理由经 api trim 后落到 approval.reason');
     assert.equal(denied.approvals[0].scope, 'workspace', '③ deny 的 workspace scope 落状态');
     assert.deepEqual(denied.approvalRules, [
-      { tool: 'run_command', decision: 'deny', scope: 'workspace' },
+      { tool: 'run_command', fingerprint: FP_BUILD_RENDERER, decision: 'deny', scope: 'workspace' },
     ], '③ deny 的 workspace 规则落状态');
 
     // 缺省（无 scope/reason）经真实 mock：scope=once，无 approvalRules
@@ -421,6 +476,8 @@ function createMockHarness(session) {
     '④ dev-mock decideApproval 使用 scope/reason 归一 helper',
   );
   assert.ok(channelsSrc.includes('session.approvalRules = rules'), '④ dev-mock 写 session.approvalRules');
+  assert.ok(channelsSrc.includes('computeSha256Hex'), '④ dev-mock 指纹复用纯 JS SHA-256');
+  assert.ok(channelsSrc.includes('deriveMockApprovalRuleFingerprint('), '④ dev-mock 审批决策按精确指纹落规则');
   assert.ok(
     controllerSrc.includes('decisionOptions(extras?.scope, extras?.reason)'),
     '④ controller 归一 UI scope/reason',

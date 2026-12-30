@@ -6,6 +6,41 @@ import type { Listener, MockSession } from './mock-data';
 import type { MockChannelDeps } from './channel-deps';
 import { resolveChannelAliases } from './channel-deps';
 import { createMockProviders } from './local-agent-channels-parts';
+import { computeSha256Hex } from '../utils/workstation-playbooks';
+
+/** R93：dev-mock 审批规则指纹（与 main/local-agent/approval-facts.ts 同算法；renderer 无 nodeIntegration，用纯 JS SHA-256）。 */
+export const MOCK_APPROVAL_RULE_FINGERPRINT_RE = /^[0-9a-f]{16}$/;
+
+export interface MockApprovalRule {
+  tool: string;
+  /** SHA-256(tool.trim() + '\n' + 归一化 detail) 前 16 位；旧按 tool 名的规则无此字段，读取即丢弃。 */
+  fingerprint: string;
+  decision: 'grant' | 'deny';
+  scope: 'session' | 'workspace';
+}
+
+export function normalizeMockApprovalDetail(detail: string): string {
+  return detail.replace(/\r\n?/g, '\n').trim();
+}
+
+export function deriveMockApprovalRuleFingerprint(tool: string, detail: string): string {
+  const canonical = tool.trim() + '\n' + normalizeMockApprovalDetail(detail);
+  return computeSha256Hex(canonical).slice(0, 16);
+}
+
+/** 与 main/local-agent/session-store.ts normalizeApprovalRule 同口径：无 16 位十六进制指纹即拒。 */
+export function normalizeMockApprovalRule(raw: unknown): MockApprovalRule | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const tool = typeof r.tool === 'string' ? r.tool.trim().slice(0, 120) : '';
+  if (!tool || (r.decision !== 'grant' && r.decision !== 'deny')) return null;
+  const fingerprint = typeof r.fingerprint === 'string' && MOCK_APPROVAL_RULE_FINGERPRINT_RE.test(r.fingerprint)
+    ? r.fingerprint
+    : '';
+  if (!fingerprint) return null;
+  const scope: MockApprovalRule['scope'] = r.scope === 'workspace' ? 'workspace' : 'session';
+  return { tool, fingerprint, decision: r.decision, scope };
+}
 
 interface MockForkPayload {
   id?: unknown;
@@ -18,13 +53,14 @@ type MockSessionWithSub = MockSession & {
   parentId?: string;
   originStepId?: string;
   permissionMode?: unknown;
-  approvalRules?: Array<{ tool: string; decision: 'grant' | 'deny'; scope: 'session' | 'workspace' }>;
+  approvalRules?: MockApprovalRule[];
 };
 
 /**
  * dev-mock 审批处置（与 main/local-agent/service.ts 同口径）：
  * 缺省/非法 scope 归一为 once；deny 且 reason 非空才回写 approval.reason；
- * session/workspace 且审批项有 tool 时在 session 上记同 tool 覆盖的 approvalRules。
+ * session/workspace 且审批项有 tool/ruleFingerprint 时按精确参数指纹覆盖 approvalRules；
+ * 旧按 tool 名存的规则（无 16 位十六进制 fingerprint）读取即丢弃，不静默放大权限。
  */
 function applyMockApprovalDecision(
   s: MockSession,
@@ -33,18 +69,30 @@ function applyMockApprovalDecision(
   const scope = input.scope === 'session' || input.scope === 'workspace' ? input.scope : 'once';
   const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 2_000) : '';
   let tool = '';
+  let detail = '';
+  let ruleFingerprint = '';
   for (const a of s.approvals) {
     if (a.key !== input.key) continue;
     a.status = input.decision === 'grant' ? 'granted' : 'denied';
     a.scope = scope;
     if (input.decision === 'deny' && reason) a.reason = reason;
     if (typeof a.tool === 'string' && a.tool) tool = a.tool;
+    if (typeof a.detail === 'string') detail = a.detail;
+    if (typeof a.ruleFingerprint === 'string' && MOCK_APPROVAL_RULE_FINGERPRINT_RE.test(a.ruleFingerprint)) {
+      ruleFingerprint = a.ruleFingerprint;
+    }
   }
-  if (scope === 'once' || !tool) return;
+  if (!ruleFingerprint && tool) ruleFingerprint = deriveMockApprovalRuleFingerprint(tool, detail);
+  if (ruleFingerprint) {
+    for (const a of s.approvals) if (a.key === input.key) a.ruleFingerprint = ruleFingerprint;
+  }
+  if (scope === 'once' || !tool || !ruleFingerprint) return;
   const session = s as MockSessionWithSub;
-  const rules = (Array.isArray(session.approvalRules) ? session.approvalRules : [])
-    .filter((rule) => rule && rule.tool !== tool);
-  rules.push({ tool, decision: input.decision === 'grant' ? 'grant' : 'deny', scope });
+  const existing = (Array.isArray(session.approvalRules) ? session.approvalRules : [])
+    .map((rule) => normalizeMockApprovalRule(rule))
+    .filter((rule): rule is MockApprovalRule => rule !== null);
+  const rules = existing.filter((rule) => rule.fingerprint !== ruleFingerprint);
+  rules.push({ tool, fingerprint: ruleFingerprint, decision: input.decision === 'grant' ? 'grant' : 'deny', scope });
   session.approvalRules = rules;
 }
 

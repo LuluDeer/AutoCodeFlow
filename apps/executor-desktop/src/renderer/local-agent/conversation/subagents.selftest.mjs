@@ -169,6 +169,7 @@ const api = loadTsModule(resolve(root, 'api.ts'), {
 const channelDeps = loadTsModule(resolve(root, '..', 'dev-mock', 'channel-deps.ts'));
 const mockChannels = loadTsModule(resolve(root, '..', 'dev-mock', 'local-agent-channels.ts'), {
   './channel-deps': channelDeps,
+    '../utils/workstation-playbooks': loadTsModule(resolve(root, '..', 'utils', 'workstation-playbooks.ts')),
   './local-agent-channels-parts': { createMockProviders: () => [] },
 });
 
