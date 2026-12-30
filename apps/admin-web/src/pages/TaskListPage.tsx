@@ -69,6 +69,7 @@ import {
   type TaskListViewFilters,
 } from './task-list/taskViewFilters';
 import { summarizeBatchSelection } from './task-list/batchOutcome';
+import { useTaskListScrollAnchor } from './task-list/useTaskListScrollAnchor';
 import { useTaskListSelection } from './task-list/useTaskListSelection';
 import { useTaskListTrigger } from './task-list/useTaskListTrigger';
 import { TaskTriggerReceipt } from './task-detail/TaskTriggerReceipt';
@@ -510,6 +511,7 @@ export default function TaskListPage() {
     selectedIds: selectedRowKeys,
     onToggle: toggleId,
   });
+  const { tableBodyRef, captureAnchor } = useTaskListScrollAnchor({ search: debouncedSearch, statusFilter, triggerFilter, lastStatusFilter, stablePaging, cursorIndex: cursorState.index, page, pageSize, enabled: !loading && tasks.length > 0 });
 
   /**
    * 批量操作的部分失败必须如实呈现。
@@ -947,7 +949,7 @@ export default function TaskListPage() {
             )}
         </TaskListToolbar>
 
-        <div className="cx-card-body cx-card-body--table">
+        <div className="cx-card-body cx-card-body--table" ref={tableBodyRef} onClickCapture={captureAnchor}>
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——此前 375px 下 10 列表格横向滚动、
                表头逐字竖排。卡片视觉已收敛到 .lpx-card（主标题+状态 / 次要行 /
