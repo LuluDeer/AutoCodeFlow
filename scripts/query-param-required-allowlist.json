@@ -99,6 +99,10 @@
     "GET /artifacts/hub/preview :: id": {
       "class": "undecidable",
       "reason": "DTO @Query() 绑定（ArtifactHubPreviewQueryDto），id 非可选 string，@IsString+@IsUuidShape() 必填，缺参 400；定位单条交付物必须给出主键 UUID，契约 required 与运行期一致"
+    },
+    "GET /personal-automation-schedules/session :: sessionId": {
+      "class": "undecidable",
+      "reason": "DTO @Query() 绑定（ListEmployeeSessionSchedulesQueryDto），sessionId 为非可选 string + @IsUuidShape + @ApiProperty 必填；缺参 400，契约 required 与运行期一致，静态守卫只扫具名 @Query(\"param\") 故登记"
     }
   }
 }

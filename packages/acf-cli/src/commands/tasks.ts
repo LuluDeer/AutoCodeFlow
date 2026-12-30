@@ -9,7 +9,7 @@ import * as path from 'path';
 import { get, post, put, patch, del, ANALYZE_TIMEOUT_MS } from '../client.js';
 import { encodePathParam, intOption, pageOption } from '../args.js';
 import { emitError, emitErrorJson, emitUsageError, statusColor, UsageError, confirmDestructive, broadcastLabel } from '../ui.js';
-import { TASK_WAIT_DEADLINE, pollBeforeDeadline } from './task-wait-deadline.js';
+import { TASK_WAIT_DEADLINE, pollBeforeDeadline } from '../task-wait-deadline.js';
 
 interface Task {
   id: string;

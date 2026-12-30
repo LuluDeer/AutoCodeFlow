@@ -1103,14 +1103,14 @@
       "id": "STC-064",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/application/__tests__/application.service.spec.ts",
-      "specLine": 652,
+      "specLine": 601,
       "needle": "const SERVICE_SRC = fs.readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/application/application.service.ts"
       ],
       "asserts": "逐字代码形状 toMatch（如 /const CAP = 10 \\* 1024 \\* 1024;/ 与两处 stdout 截断语句），验证 QA8 输出上限",
       "disposition": "keep-and-accept",
-      "dispositionNote": "**fix-before-B5 前提已失效（2026-11-04 实测更正）**：B5a（e3df0b4c）只搬了 release-view，`spawnAsync` 的 `const CAP = 10 * 1024 * 1024`（application.service.ts:97）**仍在原位** ⇒ 本 spec 未撞。⚠️ 含 2 处负向断言 + 多处**逐字代码形状** toMatch（`if (stdout.length < CAP) ...`）：搬 `spawnAsync` 或仅改这几行的写法（哪怕语义等价）都会让逐字形状断言红/或负向断言恒真。⇒ 搬迁前必须先把断言改成「断运行时行为（喂超量输出看是否截断）」而不是断文本。 【R74 更新：spec 因 W3 的 application 模块改动下移（419→473），已同步 specLine；needle 未变。】 【2026-12-05 R77 日志注入反证测试插入 3 用例（419/473→507），specLine 同步 473→507；needle 未变。】 【2026-12-05 R78 安全反证测试插入后 507→553，同步 specLine；needle 未变。】 【2026-12-06 R106 敏感泄露反证插行 553→592，同步 specLine；needle 未变。】 【2026-12-06 R116 409 反证插行 592→652，同步 specLine；needle 未变。】",
+      "dispositionNote": "**fix-before-B5 前提已失效（2026-11-04 实测更正）**：B5a（e3df0b4c）只搬了 release-view，`spawnAsync` 的 `const CAP = 10 * 1024 * 1024`（application.service.ts:97）**仍在原位** ⇒ 本 spec 未撞。⚠️ 含 2 处负向断言 + 多处**逐字代码形状** toMatch（`if (stdout.length < CAP) ...`）：搬 `spawnAsync` 或仅改这几行的写法（哪怕语义等价）都会让逐字形状断言红/或负向断言恒真。⇒ 搬迁前必须先把断言改成「断运行时行为（喂超量输出看是否截断）」而不是断文本。 【R74 更新：spec 因 W3 的 application 模块改动下移（419→473），已同步 specLine；needle 未变。】 【2026-12-05 R77 日志注入反证测试插入 3 用例（419/473→507），specLine 同步 473→507；needle 未变。】 【2026-12-05 R78 安全反证测试插入后 507→553，同步 specLine；needle 未变。】 【2026-12-06 R106 敏感泄露反证插行 553→592，同步 specLine；needle 未变。】 【2026-12-06 R116 409 反证插行 592→652，同步 specLine；needle 未变。】 【2026-12-30 Wave 107 后 spec 行号漂移 652→601（上方用例删减），specLine 同步；needle 未变。】",
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "scannerDiscovered": false
@@ -1594,6 +1594,7 @@
         "apps/admin-web/src/pages/agent-sessions/SessionDetailDrawer.tsx",
         "apps/admin-web/src/pages/agent-sessions/ToolColumns.tsx",
         "apps/admin-web/src/pages/sops/AssignmentClarificationsList.tsx",
+        "apps/admin-web/src/pages/sops/SopsPageParts.tsx",
         "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
@@ -1601,7 +1602,7 @@
       "owner": "arch-core",
       "reviewBy": "2027-01-31",
       "triageStatus": "triaged",
-      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 **R157 更新 reads**：`TaskDetailPage` 的「执行记录」Tab 在 R151 外提到 `pages/task-detail/ExecutionsTab.tsx` ⇒ 该 spec 的读取面同步扩到 4 个文件（否则登记表与事实不符，而这类「按文件路径读源码」的断言**不会**因为外提而自动跟随）。 **R298 更新 reads**：`sopClarResolutionLabel`/`sopMediaKindLabel` 的渲染在 SOP 子详情页外提到 `pages/sops/AssignmentClarificationsList.tsx` ⇒ 该 spec 读取面扩到含该文件（与 R157 同款同步，否则登记表低估读取面）。"
+      "dispositionNote": "与 STC-006/007/008 同类：断言对象就是「代码里不许出现某形态」⇒ 保留源文本扫描；本轮不拆 admin-web。 **R157 更新 reads**：`TaskDetailPage` 的「执行记录」Tab 在 R151 外提到 `pages/task-detail/ExecutionsTab.tsx` ⇒ 该 spec 的读取面同步扩到 4 个文件（否则登记表与事实不符，而这类「按文件路径读源码」的断言**不会**因为外提而自动跟随）。 **R298 更新 reads**：`sopClarResolutionLabel`/`sopMediaKindLabel` 的渲染在 SOP 子详情页外提到 `pages/sops/AssignmentClarificationsList.tsx` ⇒ 该 spec 读取面扩到含该文件（与 R157 同款同步，否则登记表低估读取面）。 【R121/2026-12-30 更新 reads】：SOP 页面子组件外提到 `pages/sops/SopsPageParts.tsx`，该 spec 拼接读取它 ⇒ 读取面补登记。"
     },
     {
       "id": "STC-092",
@@ -2804,6 +2805,38 @@
       "reviewBy": "2027-03-31",
       "triageStatus": "triaged",
       "dispositionNote": "jsdom 不加载完整级联样式表，直接解析 CSS AST + Element.matches() 是低成本回归真实选择器边界的唯一方式；若重命名或合并上述 CSS 文件，需同步更新本 spec 列表与 needle。"
+    },
+    {
+      "id": "STC-163",
+      "tier": "P2",
+      "spec": "apps/admin-api/src/modules/agent/runtime/__tests__/agent-prompt-app-scaffold.spec.ts",
+      "specLine": 85,
+      "needle": "const zhLocale = readFileSync(",
+      "reads": [
+        "apps/admin-web/src/locales/groups/workbench.zh.ts"
+      ],
+      "asserts": "读 admin-web 中文分组词条源文本，提取「制作自动化应用」starter prompt，断言其不命中 plan 只读关键词且 inferWorkbenchSessionKind 落到 chat",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "断言对象是跨 app 的 i18n 词条原文与后端会话 kind 推断的联动（admin-api 不能直接 import admin-web 词条，且需要提取源文件里的字面量作为真实入口文案）⇒ 保留读源码文本；若词条键名或分组迁移需同批更新 spec 与 needle。",
+      "owner": "arch-core",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
+    },
+    {
+      "id": "STC-164",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/lib/task-status-model.test.ts",
+      "specLine": 70,
+      "needle": "const source = readFileSync(",
+      "reads": [
+        "apps/admin-web/src/pages/TaskListPage.tsx"
+      ],
+      "asserts": "读 TaskListPage.tsx 源文本，断言列表状态配置改走共享 task-status-model（buildTaskListStatusPresentation/import），不再内联旧 STATUS_CONFIG 字面量",
+      "disposition": "keep-and-accept",
+      "dispositionNote": "判据对象是「页面有没有把状态配置委托给共享模型」这一接线形态；运行时渲染无法区分是否仍内联旧字面量，渲染整页成本高且脆弱 ⇒ 保留源文本断言；若迁移路径或导出名变更需同批更新 spec 与 needle。",
+      "owner": "web-ui",
+      "reviewBy": "2027-03-31",
+      "triageStatus": "triaged"
     }
   ],
   "discipline": [

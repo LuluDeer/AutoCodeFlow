@@ -646,6 +646,41 @@
       "file": "apps/admin-api/src/modules/event-subscriptions/__tests__/event-subscription-health.service.spec.ts",
       "kind": "test-fixture",
       "reason": "离线构建 TypeORM 元数据（buildMetadatas）校验生成 SQL，不建立数据库连接，不涉及 PG 会话时区。"
+    },
+    {
+      "file": "apps/admin-api/src/modules/task/__tests__/block-strategy-gate-pull-delivery-real-stack.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 拉取投递门禁单测夹具：独立测试库直连，只验证门禁逻辑，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/task/__tests__/block-strategy-gate-real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 阻塞策略门禁单测夹具：独立测试库直连，只验证门禁逻辑，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/executions-export-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 执行导出 e2e 夹具：独立测试库直连，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/r116-cancel-attribution-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R116 取消归因真 PG e2e 夹具：独立测试库直连（含两处 DataSource 创建点），不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/r86-migration-463-464-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R86 迁移 463/464 真 PG e2e 夹具：独立测试库直连，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/r86-new-endpoints-http.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R86 新端点 HTTP e2e 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/r87-a2.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R87-A2 真 PG e2e 夹具：独立测试库 + 自己的 Nest 装配，不写生产表"
     }
   ]
 }

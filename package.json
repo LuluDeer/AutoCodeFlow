@@ -275,6 +275,8 @@
     "//check:i18n-zh-translation": "zh 翻译质量守卫：判据复用 apps/admin-web/src/__tests__/i18n-zh-translation-quality.test.ts（zh 值无 CJK + 非多行 + 剥占位符/URL 后含 ≥2 小写单词 ⇒ 疑似整句未翻译英文）。那份 spec 只在 test:web 跑，若 test:web 被跳过则这条不变量无人守；零依赖 CLI 形态接进 lint:i18n / test:guards:repo / ci.yml guards job。--selftest 4 例真子进程反证（注入历史缺陷⇒红、当前真仓⇒绿、技术标识/品牌名/多行不误报、字典塌方结构红）。与 vitest spec 两处判据并存（spec 在 apps/admin-web 之下、本切片无权改），改判据必须两处同步。",
     "check:i18n-zh-translation": "node scripts/check-i18n-zh-translation.mjs --selftest && node scripts/check-i18n-zh-translation.mjs",
     "check:i18n-zh-translation:selftest": "node scripts/check-i18n-zh-translation.mjs --selftest",
+    "//check:i18n-placeholders": "R118-F2 i18n 占位符一致性守卫：zh/en 全词典占位符集合必须相等（漏/多/非法占位符即红）。已由 apps/admin-web lint:i18n 调用，同时在根守卫链接入 test:guards:repo 与 ci.yml guards job，保证本地/CI 双面真跑 --selftest 8/8 例。",
+    "check:i18n-placeholders": "node scripts/check-i18n-placeholders.mjs --selftest && node scripts/check-i18n-placeholders.mjs",
     "gen:error-i18n": "node scripts/gen-error-i18n.mjs",
     "check:error-i18n-drift": "node scripts/gen-error-i18n.mjs --check",
     "check:i18n-units": "node apps/admin-web/scripts/gen-i18n-units.mjs --check",

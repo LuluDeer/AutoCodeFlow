@@ -130,6 +130,13 @@ import {
  *     指向**仓库内真实存在**的文件（防止「理由是一句假设」）。
  */
 export const ALLOWLIST = {
+  "apps/admin-web/scripts/check-real-e2e-preflight.mjs": {
+    kind: "covered-elsewhere",
+    reason:
+      "真栈 Playwright 前置检查：由 apps/admin-web/scripts/playwright.ux-real.config.ts 的 webServer 命令在启动 admin-api 前直接调用（CI admin-web-e2e-authoritative browser-real 等真栈 job 走该 config）；它依赖 admin-api dist 构建产物，不能放进零依赖守卫 job",
+    mustProve:
+      "apps/admin-web/scripts/playwright.ux-real.config.ts",
+  },
   "apps/admin-api/scripts/check-route-authz-matrix.mjs": {
     kind: "covered-elsewhere",
     reason:
