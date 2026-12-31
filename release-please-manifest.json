@@ -1,7 +1,7 @@
 {
-  ".": "2.8.0",
-  "packages/autocodeflow-http": "0.4.1",
-  "packages/autocodeflow-ai": "0.4.1",
-  "packages/autocodeflow-db": "0.4.1",
-  "packages/autocodeflow-notify": "0.4.1"
+  ".": "2.8.1",
+  "packages/autocodeflow-http": "0.4.2",
+  "packages/autocodeflow-ai": "0.4.2",
+  "packages/autocodeflow-db": "0.4.2",
+  "packages/autocodeflow-notify": "0.4.2"
 }

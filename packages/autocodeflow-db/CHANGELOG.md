@@ -2,6 +2,13 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.4.2](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.4.1...autocodeflow-db-v0.4.2) (2026-12-31)
+
+
+### Documentation
+
+* **packages:** 同步各应用与包 README 并补 workbench-ui 包说明 ([c99b9c3](https://github.com/LuluDeer/AutoCodeFlow/commit/c99b9c3070251a83bc5911ea50b3060a402ae1f9))
+
 ## [0.4.1](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.4.0...autocodeflow-db-v0.4.1) (2026-12-28)
 
 

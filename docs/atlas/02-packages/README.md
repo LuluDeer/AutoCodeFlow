@@ -58,7 +58,7 @@
 
 ## lockstep 版本发布策略（证据：`release-please-config.json` + `.github/workflows/`）
 
-四个**对外发布**的包走 **lockstep 单版本线**（`@autocodeflow/sdk`、`autocodeflow-mcp-server`、`@autocodeflow/cli`、`autoflow-sdk`，当前均 2.8.0）：<!-- x-release-please-version -->
+四个**对外发布**的包走 **lockstep 单版本线**（`@autocodeflow/sdk`、`autocodeflow-mcp-server`、`@autocodeflow/cli`、`autoflow-sdk`，当前均 2.8.1）：<!-- x-release-please-version -->
 
 1. **`release-please.yml`**（push main 触发）：以单一 root 条目（`.`，`release-type: simple` + `version-file: version.txt`）承担主版本线，`include-component-in-tag: false` 输出裸 tag `vX.Y.Z`，并通过 `extra-files` 广播同步三 npm 包的 `package.json`/`package-lock.json`、`autoflow-sdk` 的 `pyproject.toml` 与 `__init__.py`、`workbench-ui/package.json` 及文档站版本落点。
 2. **`release.yml`**（push tag `v*` 触发）：`version-guard` 强校验 tag 与四发布包五处版本号完全一致后，经 `environment: release` 人工审批分别发布 npm（`@autocodeflow/sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）与 PyPI（`autoflow-sdk`）。

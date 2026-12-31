@@ -5,14 +5,14 @@
 ## 版本矩阵
 
 <!-- x-release-please-version -->
-当前 lockstep 版本 **2.8.0**，四包版本号一致、同批发布：<!-- x-release-please-version -->
+当前 lockstep 版本 **2.8.1**，四包版本号一致、同批发布：<!-- x-release-please-version -->
 
 | 包 | 注册表 | 当前版本 | 版本元数据单一来源 |
 |----|--------|---------|-------------------|
-| `@autocodeflow/sdk` | npm（scoped 公开包） | **2.8.0**<!-- x-release-please-version --> | `packages/autocodeflow-node-sdk/package.json` |
-| `autoflow-sdk` | PyPI | **2.8.0**<!-- x-release-please-version --> | `packages/autoflow-sdk/pyproject.toml`（+ `autoflow_sdk.__version__`） |
-| `autocodeflow-mcp-server` | npm | **2.8.0**<!-- x-release-please-version --> | `packages/mcp-server/package.json` |
-| `@autocodeflow/cli` | npm（scoped 公开包，原 `acf-cli`） | **2.8.0**<!-- x-release-please-version --> | `packages/acf-cli/package.json` |
+| `@autocodeflow/sdk` | npm（scoped 公开包） | **2.8.1**<!-- x-release-please-version --> | `packages/autocodeflow-node-sdk/package.json` |
+| `autoflow-sdk` | PyPI | **2.8.1**<!-- x-release-please-version --> | `packages/autoflow-sdk/pyproject.toml`（+ `autoflow_sdk.__version__`） |
+| `autocodeflow-mcp-server` | npm | **2.8.1**<!-- x-release-please-version --> | `packages/mcp-server/package.json` |
+| `@autocodeflow/cli` | npm（scoped 公开包，原 `acf-cli`） | **2.8.1**<!-- x-release-please-version --> | `packages/acf-cli/package.json` |
 
 上表对应仓库源码。CLI 的安装名为 `@autocodeflow/cli`，不要使用目录名 `acf-cli`。Python 任务辅助库 `autocodeflow-ai`、`autocodeflow-db`、`autocodeflow-http`、`autocodeflow-notify` 使用独立的版本线。
 
