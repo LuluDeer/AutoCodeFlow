@@ -146,7 +146,7 @@
 ### 版本与发布流程
 
 四包（`@autocodeflow/sdk`、`autoflow-sdk`、`autocodeflow-mcp-server`、
-`@autocodeflow/cli`）走 **lockstep** 单版本线（当前 `2.8.0`）。<!-- x-release-please-version -->
+`@autocodeflow/cli`）走 **lockstep** 单版本线（当前 `2.8.1`）。<!-- x-release-please-version -->
 
 这里的版本指本次检出的源码，不代表你当前环境已安装或私有镜像已同步。查看安装版本用上方 [SDK 矩阵](#sdk-矩阵)中的命令；查询已发布的包用 [npm](https://www.npmjs.com/package/@autocodeflow/sdk) 或 [PyPI](https://pypi.org/project/autoflow-sdk/)。GitHub 的 **Latest** 留给桌面端更新，不能用来判断 SDK 版本。
 

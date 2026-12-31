@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.8.1](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.8.0...v2.8.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **acf-cli:** 等待截止与中断收尾并保留已接受执行编号 ([f8109c0](https://github.com/LuluDeer/AutoCodeFlow/commit/f8109c081bf932f58a16645cbf5c7d73728d7d59))
+* **acf-cli:** 终态分页日志、tail 排空与观察板刷新顺序 ([0134ddf](https://github.com/LuluDeer/AutoCodeFlow/commit/0134ddfe1cbbb92f06f3987419feb918f13d701d))
+* **acf-cli:** 补全审批中心校验错误码匹配 ([02ddd3e](https://github.com/LuluDeer/AutoCodeFlow/commit/02ddd3e324734cb72e39835a21846f2cd44212d7))
+
+
+### Performance Improvements
+
+* **ci:** 拆分静态守卫与 admin-api 覆盖率两个长尾 job ([1231219](https://github.com/LuluDeer/AutoCodeFlow/commit/1231219029a425cd7ae36eb1954787bfec0296f4))
+
 ## [2.8.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.7.0...v2.8.0) (2026-12-28)
 
 
