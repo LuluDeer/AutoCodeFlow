@@ -858,3 +858,8 @@ source-digest: 71c69e885fe240b9a50af56c3068a4ada6e70edf75e68068d700fb9f0a24fff6
 # 2026-12-31：按 CI run 52794710032 desktop-bundle-drift 实测 actual 回填（本机重建值与
 #   CI Ubuntu runner 不一致，既定口径以 CI 产物为权威，source-digest 两边一致）。
 ce99ea063a3e9ccc63feb6fa71ec7bcbfa9698f72e54ca491bb3c0a491fb6741  index.js
+
+# 2026-12-31（吸收 dependabot PR #279：executor-node js-yaml 5.6.1 → 5.6.2）：
+#   ncc 把依赖树内联进产物，executor-node/src 零改动（source-digest 不变，92 个输入文件），
+#   字节哈希按 CI desktop-bundle-drift 实测 actual 回填（run 52901421824）。
+c589d0b649cae55dab6be7ff271a04587da105ade0f62c13a9614cd8a92d22fd  index.js
