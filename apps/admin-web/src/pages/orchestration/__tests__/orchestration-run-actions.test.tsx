@@ -267,7 +267,7 @@ describe('run 级动作条：失败语义', () => {
     expect(banner.textContent).toContain('该操作与 run 当前状态冲突（409），下方数据保持原样。');
     expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
     expect(screen.getByTestId('orch-run-actions')).toBeTruthy();
-    expect(document.activeElement).toBe(banner);
+    await waitFor(() => expect(document.activeElement).toBe(banner));
   });
 
   it('403 → 明说无权；错误条可关闭', async () => {
