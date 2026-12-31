@@ -863,3 +863,10 @@ ce99ea063a3e9ccc63feb6fa71ec7bcbfa9698f72e54ca491bb3c0a491fb6741  index.js
 #   ncc 把依赖树内联进产物，executor-node/src 零改动（source-digest 不变，92 个输入文件），
 #   字节哈希按 CI desktop-bundle-drift 实测 actual 回填（run 52901421824）。
 c589d0b649cae55dab6be7ff271a04587da105ade0f62c13a9614cd8a92d22fd  index.js
+
+# 2026-12-31（同批安全升级：glob 15.0.20 / js-yaml 3.15.3 / tar 8.2.3）：
+#   executor-node/package.json 的 overrides 字符串变更（glob、@istanbuljs/load-nyc-config 等）
+#   与 2026-11-08 记录同型：ncc 会把 package.json 整个内联进产物，src 零改动
+#   （source-digest 不变，92 个输入文件），字节哈希必变。按 CI desktop-bundle-drift
+#   实测 actual 回填（run 52902984531），覆盖上一行 c589d0b6…（仅 js-yaml 5.6.2 生效时的值）。
+c4ec10770a34c38f016f4935ad755078caea34b24707eb95b07d5328e4644e36  index.js
