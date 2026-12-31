@@ -25,25 +25,28 @@
   "overrides": {
     "argparse": "2.0.1",
     "@jest/reporters": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "jest-config": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "jest-runtime": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "qs": "^6.16.0",
     "test-exclude": {
-      "glob": "14.0.6",
+      "glob": "15.0.20",
       "brace-expansion": "^2.1.7"
     },
     "rimraf": {
       ".": "4.4.1",
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "follow-redirects": "^1.16.2",
-    "minimatch": "^11.0.25"
+    "minimatch": "^11.0.25",
+    "@istanbuljs/load-nyc-config": {
+      "js-yaml": "3.15.3"
+    }
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

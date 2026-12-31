@@ -42,16 +42,16 @@
   "overrides": {
     "argparse": "2.0.1",
     "@jest/reporters": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "jest-config": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "jest-runtime": {
-      "glob": "14.0.6"
+      "glob": "15.0.20"
     },
     "test-exclude": {
-      "glob": "14.0.6",
+      "glob": "15.0.20",
       "brace-expansion": "^2.1.7"
     },
     "esbuild": "^0.28.2",

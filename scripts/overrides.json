@@ -29,32 +29,38 @@
       "decode-uri-component": "0.5.1",
       "argparse": "2.0.1",
       "@jest/reporters": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-config": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-runtime": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "fast-uri": "^3.1.9",
       "test-exclude": {
-        "glob": "14.0.6",
+        "glob": "15.0.20",
         "brace-expansion": "^2.1.7"
       },
       "follow-redirects": "^1.16.2",
-      "minimatch": "^11.0.25"
+      "minimatch": "^11.0.25",
+      "@istanbuljs/load-nyc-config": {
+        "js-yaml": "3.15.3"
+      }
     },
     "apps/admin-web": {
       "basic-ftp": "6.2.6",
-      "js-yaml": "^4.3.2",
+      "js-yaml": "^4.3.3",
       "tmp": "^0.2.6",
       "dompurify": "^3.4.16",
       "uuid": "^11.1.1",
       "@lhci/cli": {
         "chrome-launcher": "1.2.3"
       },
-      "minimatch": "^11.0.25"
+      "minimatch": "^11.0.25",
+      "@sentry/bundler-plugins": {
+        "glob": "15.0.20"
+      }
     },
     "apps/executor-desktop": {
       "http-cache-semantics": "4.3.0",
@@ -62,50 +68,56 @@
       "fast-uri": "^3.1.9",
       "undici": "^7.29.1",
       "app-builder-lib": {
-        "js-yaml": "^4.3.2",
+        "js-yaml": "^4.3.3",
         "semver": "7.8.6"
       },
       "builder-util": {
-        "js-yaml": "^4.3.2"
+        "js-yaml": "^4.3.3"
       },
       "dmg-builder": {
-        "js-yaml": "^4.3.2"
+        "js-yaml": "^4.3.3"
       },
       "electron-updater": {
-        "js-yaml": "^4.3.2",
+        "js-yaml": "^4.3.3",
         "semver": "7.8.6"
       },
-      "@electron/asar": "4.3.4",
+      "@electron/asar": {
+        ".": "4.3.4",
+        "glob": "15.0.20"
+      },
       "@electron/universal": "3.0.6",
       "rimraf": {
         ".": "4.4.1",
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "minimatch": "^11.0.25",
-      "tar": "8.1.9"
+      "tar": "8.2.3"
     },
     "apps/executor-node": {
       "argparse": "2.0.1",
       "@jest/reporters": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-config": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-runtime": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "qs": "^6.16.0",
       "test-exclude": {
-        "glob": "14.0.6",
+        "glob": "15.0.20",
         "brace-expansion": "^2.1.7"
       },
       "rimraf": {
         ".": "4.4.1",
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "follow-redirects": "^1.16.2",
-      "minimatch": "^11.0.25"
+      "minimatch": "^11.0.25",
+      "@istanbuljs/load-nyc-config": {
+        "js-yaml": "3.15.3"
+      }
     },
     "packages/acf-cli": {
       "follow-redirects": "^1.16.2",
@@ -114,16 +126,16 @@
     "packages/autocodeflow-node-sdk": {
       "argparse": "2.0.1",
       "@jest/reporters": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-config": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "jest-runtime": {
-        "glob": "14.0.6"
+        "glob": "15.0.20"
       },
       "test-exclude": {
-        "glob": "14.0.6",
+        "glob": "15.0.20",
         "brace-expansion": "^2.1.7"
       },
       "esbuild": "^0.28.2",
@@ -164,11 +176,22 @@
     {
       "key": "test-exclude",
       "before": {
-        "apps/admin-api": { "glob": "^10.5.0", "brace-expansion": "^2.1.7" },
-        "apps/executor-node": { "glob": "^10.5.0", "brace-expansion": "^2.1.7" },
-        "packages/autocodeflow-node-sdk": { "glob": "^10.5.0" }
+        "apps/admin-api": {
+          "glob": "^10.5.0",
+          "brace-expansion": "^2.1.7"
+        },
+        "apps/executor-node": {
+          "glob": "^10.5.0",
+          "brace-expansion": "^2.1.7"
+        },
+        "packages/autocodeflow-node-sdk": {
+          "glob": "^10.5.0"
+        }
       },
-      "unified": { "glob": "14.0.6", "brace-expansion": "^2.1.7" },
+      "unified": {
+        "glob": "14.0.6",
+        "brace-expansion": "^2.1.7"
+      },
       "reason": "node-sdk 只覆盖了 glob、漏了 brace-expansion 嵌套键；补齐到与 admin-api / executor-node 同一对象，避免同一份 jest 工具链在 node-sdk 树里仍解析旧 brace-expansion。2026-12-16：glob <=14.0.5 命中 GHSA-c6wh-w8c3-cv3g（CVE-2026-144291），首修版 14.0.6；test-exclude 7.0.2 的 glob()/glob.sync() 调用与 glob 14 的 .sync 别名兼容，故从 ^10.5.0 抬到 14.0.6。"
     },
     {
@@ -180,6 +203,33 @@
       "key": "glob（非 test-exclude 链）",
       "unified": "14.0.6 / @electron/asar 4.3.4 / @electron/universal 3.0.6 / rimraf 4.4.1 / chrome-launcher 1.2.3",
       "reason": "同一 GHSA-c6wh-w8c3-cv3g 的剩余可达链：admin-web 的 @lhci/cli → chrome-launcher 0.13.4 → rimraf 3 → glob 7，改 chrome-launcher 1.2.3（已与 lighthouse 同版）；executor-node 的 ts-node-dev → rimraf 2 → glob 7，抬 rimraf 4.4.1 + glob 14.0.6（仅用 .sync，兼容）；executor-desktop 的 @electron/asar 3.4.1 与 @electron/universal 2.0.3 改 4.3.4 / 3.0.6（createPackageFromStreams/statFile/extractFile/makeUniversalApp 接口实测兼容），temp → rimraf 2 → glob 7 同法抬到 rimraf 4.4.1 + glob 14.0.6。"
+    },
+    {
+      "key": "glob（2026-12-31 四条新通告）",
+      "before": {
+        "glob": "14.0.6（admin-api/executor-node/node-sdk/executor-desktop rimraf 链）、14.0.9（executor-desktop @electron/asar 链）、14.0.6（admin-web @sentry/bundler-plugins 链，先前未覆盖）"
+      },
+      "unified": "15.0.20",
+      "reason": "2026-12-31 同日披露四条（GHSA-ph72-6qx5-m2gq <=15.0.4、GHSA-c2rc-mfgr-7g6v <14.0.9、GHSA-hp5p-9wvv-f553 14.0.6–14.0.7、GHSA-w4g8-mp59-hhc3 <15.0.14，均 dev-only），统一抬到 15.0.20（latest，四条的公共修复线为 15.0.14）。glob 15 仍导出 glob.sync 别名，与 test-exclude 7.0.2 / rimraf 4.4.1 调用兼容；admin-web 与 executor-desktop 的 @sentry/bundler-plugins / @electron/asar 链以嵌套 override 钉住。"
+    },
+    {
+      "key": "js-yaml（3.x / 4.x 线）",
+      "before": {
+        "admin-api @istanbuljs/load-nyc-config": "3.15.2",
+        "executor-node @istanbuljs/load-nyc-config": "3.15.2",
+        "admin-web override": "^4.3.2",
+        "executor-desktop 四个嵌套 override": "^4.3.2"
+      },
+      "unified": "3.15.3 / ^4.3.3",
+      "reason": "2026-12-31 披露 GHSA-2xrw-5p2q-h55j（js-yaml 3.x <3.15.3、4.x <4.3.3，high，dev-only）：@istanbuljs/load-nyc-config ^3.13.1 允许 3.15.3，用嵌套 override 钉 3.15.3；admin-web / executor-desktop 的 4.x 覆盖线抬到 ^4.3.3（lock 已落 4.3.3）。5.x 不在通告范围内。"
+    },
+    {
+      "key": "tar",
+      "before": {
+        "apps/executor-desktop": "8.1.9"
+      },
+      "unified": "8.2.3",
+      "reason": "2026-12-31 披露 GHSA-q375-c72j-q2hj（tar <=8.2.0，low，dev-only，经 app-builder-lib / node-gyp 传递）：override 抬到 8.2.3（latest，修复线 8.2.1）。"
     }
   ],
   "membership_note": "某 overrides 键只在部分单元出现是有意保留：npm override 只在该单元依赖树拉到目标包时生效；未声明单元不覆盖。成员差异已逐单元显式落在上方 overrides[unit]，不得在清单里隐蔽增删。",
